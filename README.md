@@ -1,0 +1,82 @@
+# TeachOnce
+
+**Show the task once. Automate it from then on.**
+
+TeachOnce helps non-technical employees turn repetitive work into safe, editable n8n workflows. A user records a task, confirms the goal and business rules, tests the generated workflow without affecting production systems, and then activates it.
+
+## Problem
+
+Companies still perform many repetitive tasks manually: checking email, downloading attachments, updating spreadsheets, collecting market information, preparing reports, and moving data between systems.
+
+n8n can automate these tasks, but building workflows still requires knowledge of nodes, APIs, credentials, triggers, and data mapping. TeachOnce adds a human-friendly AI layer above n8n so users can demonstrate a task instead of describing its technical implementation.
+
+## Core experience
+
+1. **Record** a repetitive task.
+2. **Review** the steps understood by AI.
+3. **Clarify** the goal, schedule, conditions, and exceptions.
+4. **Generate** an n8n workflow through a specialized workflow agent.
+5. **Edit** it visually or by chatting with the editor agent.
+6. **Test** it in a safe preview without changing production data.
+7. **Activate and manage** schedules, sharing, history, and later edits.
+
+## Main features
+
+| Feature | Description | MVP |
+|---|---|:---:|
+| Workflow recording | Capture the steps a user performs and turn them into structured actions | Yes |
+| Goal detection | Identify what the user wants to achieve and ask for missing rules | Yes |
+| Happy-path phases | Divide the recorded task into understandable business phases | Yes |
+| Credential manager | Connect company and third-party services without exposing secrets to AI | Yes |
+| AI workflow generator | Generate an n8n workflow from the confirmed process | Yes |
+| Visual workflow editor | Present business actions instead of technical n8n nodes | Yes |
+| Editor agent | Modify the workflow through natural-language instructions | Yes |
+| Safe test run | Preview inputs, outputs, and planned actions without affecting production | Yes |
+| Workflow management | Activate, pause, schedule, share, and edit workflows | Yes |
+| Workflow templates | Start quickly from common automation patterns | Yes |
+| Version snapshots | Save revisions for debugging and rollback | Later |
+
+## Example
+
+The user demonstrates this task:
+
+> Open Outlook, find the newest daily report, download the Excel attachment, remove duplicate rows, update the team spreadsheet, and notify the manager.
+
+TeachOnce produces this workflow:
+
+> When a daily report arrives → validate the sender and attachment → extract the spreadsheet data → remove duplicates → preview the changes → update the team spreadsheet → send a notification.
+
+## Safety principles
+
+- AI never receives raw passwords or access tokens.
+- Sensitive values are redacted during recording.
+- New workflows start in test mode.
+- Destructive or external actions require explicit approval.
+- Every workflow has an owner, execution history, and audit trail.
+- Users can inspect the exact input, output, and planned side effects.
+
+## Repository structure
+
+```text
+teachonce/
+├── docs/
+│   ├── architecture.md
+│   ├── mvp-backlog.md
+│   └── product-requirements.md
+├── .gitignore
+└── README.md
+```
+
+## Proposed technology
+
+- **Automation engine:** self-hosted n8n
+- **Agent orchestration:** LangGraph
+- **AI integrations:** LangChain
+- **Language model:** configurable Llama/GLM-compatible provider
+- **Application:** web interface plus recording component
+- **Security:** encrypted credentials, scoped access, redaction, approvals, and audit logs
+
+## Hackathon success criteria
+
+The MVP is successful when a non-technical user can record one supported task, confirm the interpreted steps, generate an n8n workflow, test it safely, and edit it by chat without seeing technical node configuration.
+
