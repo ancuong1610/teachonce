@@ -59,13 +59,17 @@ TeachOnce produces this workflow:
 
 ```text
 teachonce/
+├── backend/
+│   └── README.md
 ├── CONTRIBUTING.md
 ├── docs/
 │   ├── architecture.md
 │   ├── mvp-backlog.md
 │   └── product-requirements.md
-├── prototypes/
-│   └── rrweb-demo/
+├── frontend/
+│   ├── src/
+│   ├── package.json
+│   └── README.md
 ├── .gitignore
 └── README.md
 ```
@@ -81,7 +85,8 @@ teachonce/
 
 ## Prototypes
 
-- [`prototypes/rrweb-demo`](prototypes/rrweb-demo/README.md) demonstrates privacy-first browser recording and replay with rrweb.
+- [`frontend`](frontend/README.md) contains the privacy-first rrweb recording and replay prototype.
+- [`backend`](backend/README.md) defines the server boundary for accepting privacy-reviewed recording sessions. The backend framework has not been selected yet.
 
 ## Contributing
 

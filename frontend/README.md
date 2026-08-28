@@ -16,7 +16,7 @@ This prototype demonstrates privacy-first browser recording and replay for Teach
 ## Install and run
 
 ```bash
-cd prototypes/rrweb-demo
+cd frontend
 npm install
 npm run dev
 ```
@@ -66,4 +66,3 @@ rrweb records the page in which its recorder script runs. This prototype records
 - Add retention and deletion controls.
 - Never record credentials, authentication pages, or unrestricted company screens.
 - Treat exported session JSON as potentially sensitive.
-
