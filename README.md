@@ -64,8 +64,6 @@ teachonce/
 │   ├── architecture.md
 │   ├── mvp-backlog.md
 │   └── product-requirements.md
-├── prototypes/
-│   └── rrweb-demo/
 ├── .gitignore
 └── README.md
 ```
@@ -78,10 +76,6 @@ teachonce/
 - **Language model:** configurable Llama/GLM-compatible provider
 - **Application:** web interface plus recording component
 - **Security:** encrypted credentials, scoped access, redaction, approvals, and audit logs
-
-## Prototypes
-
-- [`prototypes/rrweb-demo`](prototypes/rrweb-demo/README.md) demonstrates privacy-first browser recording and replay with rrweb.
 
 ## Contributing
 
