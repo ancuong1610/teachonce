@@ -1,0 +1,429 @@
+{
+  "schemaVersion": "1.0.0",
+  "packageType": "teachonce.raw-phased-recording",
+  "packageId": "raw-package-20260829-001",
+  "createdAt": "2026-08-29T10:10:00.000Z",
+  "workflowId": "workflow-001",
+  "session": {
+    "sessionId": "session-001",
+    "startedAt": 1787997600000,
+    "finishedAt": 1787997734000,
+    "timezone": "Europe/Berlin",
+    "browser": "Chrome",
+    "extensionVersion": "0.1.0",
+    "rrwebVersion": "2.1.1",
+    "viewport": {
+      "width": 1440,
+      "height": 900,
+      "devicePixelRatio": 2
+    }
+  },
+  "phaseOrder": [
+    "phase-001",
+    "phase-002",
+    "phase-003"
+  ],
+  "phases": [
+    {
+      "phaseId": "phase-001",
+      "phaseVersion": 1,
+      "sequence": 1,
+      "startedAt": 1787997605000,
+      "finishedAt": 1787997640000,
+      "durationMs": 35000,
+      "pageContext": {
+        "initialUrl": "https://mail.example.com/inbox",
+        "initialTitle": "Inbox",
+        "tabId": 271,
+        "windowId": 12
+      },
+      "rrweb": {
+        "encoding": "json",
+        "compression": "none",
+        "eventCount": 4,
+        "events": [
+          {
+            "type": 4,
+            "data": {
+              "href": "https://mail.example.com/inbox",
+              "width": 1440,
+              "height": 900
+            },
+            "timestamp": 1787997605000
+          },
+          {
+            "type": 2,
+            "data": {
+              "node": {
+                "type": 0,
+                "childNodes": []
+              },
+              "initialOffset": {
+                "left": 0,
+                "top": 0
+              }
+            },
+            "timestamp": 1787997605050
+          },
+          {
+            "type": 3,
+            "data": {
+              "source": 2,
+              "type": 2,
+              "id": 153,
+              "x": 624,
+              "y": 348
+            },
+            "timestamp": 1787997607123
+          },
+          {
+            "type": 3,
+            "data": {
+              "source": 3,
+              "id": 181,
+              "text": "********",
+              "isChecked": false
+            },
+            "timestamp": 1787997610200
+          }
+        ]
+      },
+      "captures": [
+        {
+          "captureId": "capture-001",
+          "timestamp": 1787997607000,
+          "trigger": "pointerdown",
+          "phase": "before",
+          "tabId": 271,
+          "pageUrl": "https://mail.example.com/inbox",
+          "format": "png",
+          "mimeType": "image/png",
+          "encoding": "base64",
+          "width": 1,
+          "height": 1,
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+          "captureStatus": "success",
+          "retryCount": 0
+        },
+        {
+          "captureId": "capture-002",
+          "timestamp": 1787997608000,
+          "trigger": "dom-stable",
+          "phase": "after",
+          "tabId": 271,
+          "pageUrl": "https://mail.example.com/inbox/message/masked",
+          "format": "png",
+          "mimeType": "image/png",
+          "encoding": "base64",
+          "width": 1,
+          "height": 1,
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+          "captureStatus": "success",
+          "retryCount": 0
+        }
+      ]
+    },
+    {
+      "phaseId": "phase-002",
+      "phaseVersion": 1,
+      "sequence": 2,
+      "startedAt": 1787997650000,
+      "finishedAt": 1787997685000,
+      "durationMs": 35000,
+      "pageContext": {
+        "initialUrl": "https://excel.example.com/orders",
+        "initialTitle": "Orders.xlsx",
+        "tabId": 284,
+        "windowId": 12
+      },
+      "rrweb": {
+        "encoding": "json",
+        "compression": "none",
+        "eventCount": 4,
+        "events": [
+          {
+            "type": 4,
+            "data": {
+              "href": "https://excel.example.com/orders",
+              "width": 1440,
+              "height": 900
+            },
+            "timestamp": 1787997650000
+          },
+          {
+            "type": 2,
+            "data": {
+              "node": {
+                "type": 0,
+                "childNodes": []
+              },
+              "initialOffset": {
+                "left": 0,
+                "top": 0
+              }
+            },
+            "timestamp": 1787997650050
+          },
+          {
+            "type": 3,
+            "data": {
+              "source": 2,
+              "type": 2,
+              "id": 341,
+              "x": 512,
+              "y": 420
+            },
+            "timestamp": 1787997654200
+          },
+          {
+            "type": 3,
+            "data": {
+              "source": 3,
+              "id": 341,
+              "text": "********",
+              "isChecked": false
+            },
+            "timestamp": 1787997655300
+          }
+        ]
+      },
+      "captures": [
+        {
+          "captureId": "capture-003",
+          "timestamp": 1787997654000,
+          "trigger": "pointerdown",
+          "phase": "before",
+          "tabId": 284,
+          "pageUrl": "https://excel.example.com/orders",
+          "format": "png",
+          "mimeType": "image/png",
+          "encoding": "base64",
+          "width": 1,
+          "height": 1,
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+          "captureStatus": "success",
+          "retryCount": 0
+        },
+        {
+          "captureId": "capture-004",
+          "timestamp": 1787997656200,
+          "trigger": "dom-stable",
+          "phase": "after",
+          "tabId": 284,
+          "pageUrl": "https://excel.example.com/orders",
+          "format": "png",
+          "mimeType": "image/png",
+          "encoding": "base64",
+          "width": 1,
+          "height": 1,
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+          "captureStatus": "retry-success",
+          "retryCount": 1
+        }
+      ]
+    },
+    {
+      "phaseId": "phase-003",
+      "phaseVersion": 1,
+      "sequence": 3,
+      "startedAt": 1787997695000,
+      "finishedAt": 1787997730000,
+      "durationMs": 35000,
+      "pageContext": {
+        "initialUrl": "https://excel.example.com/orders",
+        "initialTitle": "Orders.xlsx",
+        "tabId": 284,
+        "windowId": 12
+      },
+      "rrweb": {
+        "encoding": "json",
+        "compression": "none",
+        "eventCount": 3,
+        "events": [
+          {
+            "type": 4,
+            "data": {
+              "href": "https://excel.example.com/orders",
+              "width": 1440,
+              "height": 900
+            },
+            "timestamp": 1787997695000
+          },
+          {
+            "type": 2,
+            "data": {
+              "node": {
+                "type": 0,
+                "childNodes": []
+              },
+              "initialOffset": {
+                "left": 0,
+                "top": 0
+              }
+            },
+            "timestamp": 1787997695050
+          },
+          {
+            "type": 3,
+            "data": {
+              "source": 2,
+              "type": 2,
+              "id": 520,
+              "x": 1180,
+              "y": 96
+            },
+            "timestamp": 1787997697100
+          }
+        ]
+      },
+      "captures": [
+        {
+          "captureId": "capture-005",
+          "timestamp": 1787997698000,
+          "trigger": "dom-stable",
+          "phase": "after",
+          "tabId": 284,
+          "pageUrl": "https://excel.example.com/orders",
+          "format": "png",
+          "mimeType": "image/png",
+          "encoding": "base64",
+          "width": 1,
+          "height": 1,
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+          "captureStatus": "success",
+          "retryCount": 0
+        }
+      ]
+    }
+  ],
+  "mergedRawTimeline": [
+    {
+      "timestamp": 1787997605000,
+      "phaseId": "phase-001",
+      "source": "rrweb",
+      "eventIndex": 0
+    },
+    {
+      "timestamp": 1787997605050,
+      "phaseId": "phase-001",
+      "source": "rrweb",
+      "eventIndex": 1
+    },
+    {
+      "timestamp": 1787997607000,
+      "phaseId": "phase-001",
+      "source": "capture",
+      "captureId": "capture-001"
+    },
+    {
+      "timestamp": 1787997607123,
+      "phaseId": "phase-001",
+      "source": "rrweb",
+      "eventIndex": 2
+    },
+    {
+      "timestamp": 1787997608000,
+      "phaseId": "phase-001",
+      "source": "capture",
+      "captureId": "capture-002"
+    },
+    {
+      "timestamp": 1787997610200,
+      "phaseId": "phase-001",
+      "source": "rrweb",
+      "eventIndex": 3
+    },
+    {
+      "timestamp": 1787997650000,
+      "phaseId": "phase-002",
+      "source": "rrweb",
+      "eventIndex": 0
+    },
+    {
+      "timestamp": 1787997650050,
+      "phaseId": "phase-002",
+      "source": "rrweb",
+      "eventIndex": 1
+    },
+    {
+      "timestamp": 1787997654000,
+      "phaseId": "phase-002",
+      "source": "capture",
+      "captureId": "capture-003"
+    },
+    {
+      "timestamp": 1787997654200,
+      "phaseId": "phase-002",
+      "source": "rrweb",
+      "eventIndex": 2
+    },
+    {
+      "timestamp": 1787997655300,
+      "phaseId": "phase-002",
+      "source": "rrweb",
+      "eventIndex": 3
+    },
+    {
+      "timestamp": 1787997656200,
+      "phaseId": "phase-002",
+      "source": "capture",
+      "captureId": "capture-004"
+    },
+    {
+      "timestamp": 1787997695000,
+      "phaseId": "phase-003",
+      "source": "rrweb",
+      "eventIndex": 0
+    },
+    {
+      "timestamp": 1787997695050,
+      "phaseId": "phase-003",
+      "source": "rrweb",
+      "eventIndex": 1
+    },
+    {
+      "timestamp": 1787997697100,
+      "phaseId": "phase-003",
+      "source": "rrweb",
+      "eventIndex": 2
+    },
+    {
+      "timestamp": 1787997698000,
+      "phaseId": "phase-003",
+      "source": "capture",
+      "captureId": "capture-005"
+    }
+  ],
+  "privacy": {
+    "userConsent": true,
+    "reviewedByUser": true,
+    "approvedForBackend": true,
+    "maskAllInputs": true,
+    "credentialsIncluded": false,
+    "cookiesIncluded": false,
+    "accessTokensIncluded": false,
+    "blockedSelectors": [
+      "input[type='password']",
+      ".rr-block",
+      ".rr-ignore",
+      "[data-private]"
+    ]
+  },
+  "integrity": {
+    "phaseCount": 3,
+    "rrwebEventCount": 11,
+    "captureCount": 5,
+    "timelineItemCount": 16,
+    "allPhasesClosed": true,
+    "allCapturesReviewed": true,
+    "readyForBackend": true,
+    "errors": [],
+    "warnings": [
+      {
+        "code": "CAPTURE_RETRIED",
+        "captureId": "capture-004",
+        "retryCount": 1
+      }
+    ]
+  }
+}
