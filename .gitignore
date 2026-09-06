@@ -9,4 +9,5 @@ coverage/
 .next/
 *.log
 *.local
-
+.superpowers/
+.worktrees/
