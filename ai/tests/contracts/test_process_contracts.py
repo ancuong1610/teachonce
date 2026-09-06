@@ -147,6 +147,14 @@ def test_rejects_explicit_secret_keys(secret_key):
         ClarificationQuestion.model_validate(payload)
 
 
+@pytest.mark.parametrize("secret_key", ["accessToken", "refreshToken", "clientSecret"])
+def test_rejects_compound_secret_keys(secret_key):
+    payload = valid_question()
+    payload["options"] = [{"nested": {secret_key: "value"}}]
+    with pytest.raises(ValidationError, match="secret-shaped payload content"):
+        ClarificationQuestion.model_validate(payload)
+
+
 @pytest.mark.parametrize(
     "classification",
     ["secret", "credential", "password", "token", "private-key"],
@@ -173,6 +181,19 @@ def test_answer_rejects_credential_like_values(credential_like_value):
     payload["value"] = {"nested": [credential_like_value]}
     with pytest.raises(ValidationError, match="secret-shaped payload content"):
         ClarificationAnswer.model_validate(payload)
+
+
+def test_rejects_malformed_connection_reference_with_secret():
+    payload = valid_answer()
+    payload["value"] = "conn_password=secret"
+    with pytest.raises(ValidationError, match="secret-shaped payload content"):
+        ClarificationAnswer.model_validate(payload)
+
+
+def test_accepts_well_formed_connection_reference():
+    payload = valid_answer()
+    payload["value"] = "conn_gmail-test_01"
+    assert ClarificationAnswer.model_validate(payload).value == "conn_gmail-test_01"
 
 
 def test_question_rejects_secret_suggested_answer():

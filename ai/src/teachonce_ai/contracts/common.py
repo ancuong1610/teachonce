@@ -14,6 +14,7 @@ _SECRET_NAMES = {
     "apikey",
     "privatekey",
 }
+_CONNECTION_REF_PATTERN = re.compile(r"^conn_[A-Za-z0-9_-]+$")
 _CREDENTIAL_VALUE_PATTERNS = (
     re.compile(r"^bearer\s+\S{8,}$", re.IGNORECASE),
     re.compile(r"^[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}$"),
@@ -21,7 +22,8 @@ _CREDENTIAL_VALUE_PATTERNS = (
     re.compile(r"^(?:gh[pousr]_|github_pat_|xox[baprs]-)[A-Za-z0-9_-]{8,}$"),
     re.compile(r"^(?:sk-[A-Za-z0-9_-]{20,}|AIza[A-Za-z0-9_-]{20,})$"),
     re.compile(
-        r"^(?:password|secret|token|api[ _-]?key|private[ _-]?key)\s*[:=]\s*\S+.*$",
+        r"(?:^|[_-])(?:password|secret|token|api[ _-]?key|private[ _-]?key)"
+        r"\s*[:=]\s*\S+.*$",
         re.IGNORECASE,
     ),
 )
@@ -31,7 +33,7 @@ def reject_secret_payload(value):
     if isinstance(value, dict):
         for key, nested_value in value.items():
             normalized_key = re.sub(r"[^a-z0-9]", "", str(key).lower())
-            if normalized_key in _SECRET_NAMES or (
+            if any(normalized_key.endswith(name) for name in _SECRET_NAMES) or (
                 normalized_key == "classification"
                 and isinstance(nested_value, str)
                 and re.sub(r"[^a-z0-9]", "", nested_value.lower()) in _SECRET_NAMES
@@ -43,7 +45,7 @@ def reject_secret_payload(value):
             reject_secret_payload(item)
     elif (
         isinstance(value, str)
-        and not value.startswith("conn_")
+        and not _CONNECTION_REF_PATTERN.fullmatch(value)
         and any(pattern.search(value) for pattern in _CREDENTIAL_VALUE_PATTERNS)
     ):
         raise ValueError("secret-shaped payload content is not allowed")
