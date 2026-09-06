@@ -1,3 +1,4 @@
+import sys
 from copy import deepcopy
 
 import pytest
@@ -57,6 +58,92 @@ def valid_ir() -> dict:
 
 def test_accepts_write_after_approval():
     assert WorkflowIR.model_validate(valid_ir()).status == "confirmed"
+
+
+def test_accepts_chain_deeper_than_python_recursion_limit():
+    payload = valid_ir()
+    depth = sys.getrecursionlimit() + 100
+    payload["steps"] = [
+        {
+            "stepId": f"step_{index}",
+            "capability": (
+                "approval.request"
+                if index == 0
+                else "google_sheets.append_rows"
+                if index == depth - 1
+                else "table.parse"
+            ),
+            "dependsOn": [] if index == 0 else [f"step_{index - 1}"],
+            "connectionRef": "conn_sheets_test" if index == depth - 1 else None,
+            "config": {},
+            "inputMapping": {},
+            "evidenceActionIds": [],
+        }
+        for index in range(depth)
+    ]
+    payload["steps"].reverse()
+    assert len(WorkflowIR.model_validate(payload).steps) == depth
+
+
+def test_accepts_converging_dag():
+    payload = valid_ir()
+    steps = [
+        {
+            "stepId": "approval",
+            "capability": "approval.request",
+            "dependsOn": [],
+            "config": {},
+            "inputMapping": {},
+            "evidenceActionIds": [],
+        }
+    ]
+    previous = ["approval"]
+    for layer in range(16):
+        current = [f"layer_{layer}_left", f"layer_{layer}_right"]
+        steps.extend(
+            {
+                "stepId": step_id,
+                "capability": "table.parse",
+                "dependsOn": previous,
+                "config": {},
+                "inputMapping": {},
+                "evidenceActionIds": [],
+            }
+            for step_id in current
+        )
+        previous = current
+    steps.append({
+        "stepId": "write",
+        "capability": "google_sheets.append_rows",
+        "dependsOn": previous,
+        "connectionRef": "conn_sheets_test",
+        "config": {},
+        "inputMapping": {},
+        "evidenceActionIds": [],
+    })
+    payload["steps"] = steps
+    assert WorkflowIR.model_validate(payload).steps[-1].step_id == "write"
+
+
+def test_step_array_order_does_not_define_dependencies():
+    payload = valid_ir()
+    payload["steps"].reverse()
+    workflow = WorkflowIR.model_validate(payload)
+    assert workflow.steps[0].step_id == "step_003"
+
+
+def test_accepts_write_with_indirect_approval_ancestor():
+    payload = valid_ir()
+    payload["steps"].insert(2, {
+        "stepId": "step_between",
+        "capability": "table.parse",
+        "dependsOn": ["step_002"],
+        "config": {},
+        "inputMapping": {},
+        "evidenceActionIds": [],
+    })
+    payload["steps"][3]["dependsOn"] = ["step_between"]
+    assert WorkflowIR.model_validate(payload).steps[3].step_id == "step_003"
 
 
 def test_accepts_explicit_null_step_connection_reference():

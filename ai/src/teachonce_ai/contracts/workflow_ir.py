@@ -71,33 +71,38 @@ class WorkflowIR(ContractModel):
             if any(dependency not in step_by_id for dependency in step.depends_on):
                 raise ValueError("step references unknown dependency")
 
-        visiting: set[str] = set()
-        visited: set[str] = set()
-
-        def visit(step_id: str) -> None:
-            if step_id in visiting:
-                raise ValueError("workflow graph contains cycle")
-            if step_id in visited:
-                return
-            visiting.add(step_id)
-            for dependency in step_by_id[step_id].depends_on:
-                visit(dependency)
-            visiting.remove(step_id)
-            visited.add(step_id)
-
+        state: dict[str, int] = {}
         for step_id in step_by_id:
-            visit(step_id)
-
-        def ancestors(step_id: str) -> set[str]:
-            result: set[str] = set()
-            for dependency in step_by_id[step_id].depends_on:
-                result.add(dependency)
-                result.update(ancestors(dependency))
-            return result
+            if state.get(step_id) == 2:
+                continue
+            stack = [(step_id, False)]
+            while stack:
+                current, exiting = stack.pop()
+                if exiting:
+                    state[current] = 2
+                elif state.get(current) == 1:
+                    raise ValueError("workflow graph contains cycle")
+                elif state.get(current) != 2:
+                    state[current] = 1
+                    stack.append((current, True))
+                    stack.extend(
+                        (dependency, False)
+                        for dependency in step_by_id[current].depends_on
+                    )
 
         for step in self.steps:
-            if step.capability in WRITE_CAPABILITIES and APPROVAL_CAPABILITY not in {
-                step_by_id[item].capability for item in ancestors(step.step_id)
-            }:
+            if step.capability not in WRITE_CAPABILITIES:
+                continue
+            pending = list(step.depends_on)
+            visited: set[str] = set()
+            while pending:
+                ancestor = pending.pop()
+                if ancestor in visited:
+                    continue
+                visited.add(ancestor)
+                if step_by_id[ancestor].capability == APPROVAL_CAPABILITY:
+                    break
+                pending.extend(step_by_id[ancestor].depends_on)
+            else:
                 raise ValueError("write step requires an approval ancestor")
         return self
