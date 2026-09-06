@@ -120,3 +120,47 @@ def test_rejects_secret_display_value():
     }
     with pytest.raises(ValidationError, match="secret input cannot contain displayValue"):
         validate_interaction_packet(payload)
+
+
+def test_rejects_duplicate_active_phase_id():
+    payload = deepcopy(valid_packet())
+    replacement = deepcopy(payload["recordingPhases"][0])
+    replacement.update(
+        revision=3,
+        segmentId="segment_001_r3",
+        replacesRevision=2,
+        sequence=2,
+    )
+    payload["recordingPhases"].append(replacement)
+    payload["integrity"]["phaseCount"] = 2
+    with pytest.raises(ValidationError, match="duplicate active phaseId"):
+        validate_interaction_packet(payload)
+
+
+def test_rejects_non_sequential_replaces_revision():
+    payload = deepcopy(valid_packet())
+    payload["recordingPhases"][0]["replacesRevision"] = 7
+    with pytest.raises(ValidationError, match="replacesRevision must equal previous revision"):
+        validate_interaction_packet(payload)
+
+
+def test_rejects_duplicate_segment_id():
+    payload = deepcopy(valid_packet())
+    phase = deepcopy(payload["recordingPhases"][0])
+    phase.update(
+        phaseId="phase_002",
+        revision=1,
+        replacesRevision=None,
+        sequence=2,
+    )
+    payload["recordingPhases"].append(phase)
+    payload["integrity"]["phaseCount"] = 2
+    with pytest.raises(ValidationError, match="duplicate segmentId"):
+        validate_interaction_packet(payload)
+
+
+def test_rejects_base64_data_uri_access_ref():
+    payload = deepcopy(valid_packet())
+    payload["captures"][0]["accessRef"] = "data:image/webp;base64,UklGRg=="
+    with pytest.raises(ValidationError, match="accessRef cannot be a data URI"):
+        validate_interaction_packet(payload)

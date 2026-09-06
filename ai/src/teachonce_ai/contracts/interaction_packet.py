@@ -4,7 +4,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
-from pydantic import Field, HttpUrl, JsonValue, model_validator
+from pydantic import Field, HttpUrl, JsonValue, field_validator, model_validator
 
 from .common import ContractModel, SchemaVersion
 
@@ -38,6 +38,13 @@ class RecordingPhase(ContractModel):
     sequence: int = Field(ge=1)
     user_label: str | None = None
     status: PhaseStatus
+
+    @model_validator(mode="after")
+    def validate_revision_lineage(self):
+        expected_previous = self.revision - 1 if self.revision > 1 else None
+        if self.replaces_revision != expected_previous:
+            raise ValueError("replacesRevision must equal previous revision")
+        return self
 
 
 class Session(ContractModel):
@@ -108,6 +115,13 @@ class Capture(ContractModel):
     access_ref: str
     redaction_status: str
 
+    @field_validator("access_ref")
+    @classmethod
+    def reject_data_uri(cls, value: str) -> str:
+        if value.lstrip().lower().startswith("data:"):
+            raise ValueError("accessRef cannot be a data URI")
+        return value
+
 
 class PrivacyStatus(ContractModel):
     reviewed_by_user: bool
@@ -144,8 +158,10 @@ class InteractionPacket(ContractModel):
             raise ValueError("packet integrity check failed")
 
         phases = {(phase.phase_id, phase.revision): phase for phase in self.recording_phases}
-        if len(phases) != len(self.recording_phases):
-            raise ValueError("duplicate active phase revision")
+        if len({phase.phase_id for phase in self.recording_phases}) != len(self.recording_phases):
+            raise ValueError("duplicate active phaseId")
+        if len({phase.segment_id for phase in self.recording_phases}) != len(self.recording_phases):
+            raise ValueError("duplicate segmentId")
         phase_sequences = [phase.sequence for phase in self.recording_phases]
         if phase_sequences != list(range(1, len(phase_sequences) + 1)):
             raise ValueError("phases require contiguous logical sequence")
