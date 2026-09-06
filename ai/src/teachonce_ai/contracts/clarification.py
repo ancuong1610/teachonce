@@ -1,8 +1,8 @@
 from enum import StrEnum
 
-from pydantic import Field, JsonValue, model_validator
+from pydantic import Field, JsonValue, field_validator, model_validator
 
-from .common import ContractModel, SchemaVersion
+from .common import ContractModel, SchemaVersion, reject_secret_payload
 
 
 class AnswerType(StrEnum):
@@ -27,6 +27,11 @@ class ClarificationQuestion(ContractModel):
     options: list[JsonValue] = Field(default_factory=list)
     evidence_action_ids: list[str]
 
+    @field_validator("suggested_answer", "options")
+    @classmethod
+    def reject_secret_fields(cls, value):
+        return reject_secret_payload(value)
+
     @model_validator(mode="after")
     def require_select_options(self):
         if (
@@ -34,11 +39,19 @@ class ClarificationQuestion(ContractModel):
             and not self.options
         ):
             raise ValueError("select question requires options")
+        if self.suggested_answer is not None and not self.evidence_action_ids:
+            raise ValueError("suggested answer requires evidence")
         return self
 
 
 class ClarificationAnswer(ContractModel):
+    schema_version: SchemaVersion
     question_id: str
     value: JsonValue
     answered_by: str
     answered_at: str
+
+    @field_validator("value")
+    @classmethod
+    def reject_secret_value(cls, value):
+        return reject_secret_payload(value)

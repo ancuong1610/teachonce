@@ -1,6 +1,6 @@
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
-from .common import ContractModel, SchemaVersion
+from .common import ContractModel, SchemaVersion, reject_secret_payload
 
 
 class PacketRef(ContractModel):
@@ -47,6 +47,11 @@ class ProcessDraft(ContractModel):
     unknowns: list[Unknown]
     unsupported_actions: list[dict]
     risk_flags: list[dict]
+
+    @field_validator("observed_entities", "assumptions", "unsupported_actions", "risk_flags")
+    @classmethod
+    def reject_secret_fields(cls, value):
+        return reject_secret_payload(value)
 
     @model_validator(mode="after")
     def validate_phase_order(self):
