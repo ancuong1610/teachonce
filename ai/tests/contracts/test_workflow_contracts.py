@@ -288,6 +288,13 @@ def test_rejects_secret_shaped_n8n_artifact_payload(location):
         N8nArtifact.model_validate(payload)
 
 
+def test_rejects_secret_shaped_n8n_artifact_envelope_field():
+    payload = valid_artifact()
+    payload["validation"]["warnings"] = ["Bearer abcdefghijklmnop"]
+    with pytest.raises(ValidationError, match="secret-shaped payload content"):
+        N8nArtifact.model_validate(payload)
+
+
 @pytest.mark.parametrize(
     "validation_field",
     ["schemaValid", "graphValid", "capabilitiesValid", "warnings"],
@@ -298,7 +305,28 @@ def test_rejects_untruthful_empty_workflow_validation_state(validation_field):
         payload["validation"][validation_field] = []
     else:
         payload["validation"][validation_field] = True
-    with pytest.raises(ValidationError, match="empty n8n workflow must remain unvalidated"):
+    with pytest.raises(ValidationError, match="gated compatibility profile"):
+        N8nArtifact.model_validate(payload)
+
+
+def test_rejects_gated_profile_with_non_empty_validated_workflow():
+    payload = valid_artifact()
+    payload["workflow"]["nodes"] = [{"id": "node_001"}]
+    payload["validation"].update({
+        "schemaValid": True,
+        "graphValid": True,
+        "capabilitiesValid": True,
+        "warnings": [],
+    })
+    with pytest.raises(ValidationError, match="gated compatibility profile"):
+        N8nArtifact.model_validate(payload)
+
+
+def test_rejects_gated_profile_without_warning():
+    payload = valid_artifact()
+    payload["workflow"]["nodes"] = [{"id": "node_001"}]
+    payload["validation"]["warnings"] = []
+    with pytest.raises(ValidationError, match="gated compatibility profile"):
         N8nArtifact.model_validate(payload)
 
 
@@ -321,3 +349,20 @@ def test_mvp_capability_catalog_is_valid_gated_shape():
         ("approval.request", "control", None),
         ("google_sheets.append_rows", "write", "googleSheetsOAuth2"),
     ]
+
+
+def test_mvp_capability_catalog_version():
+    catalog = json.loads(CATALOG_PATH.read_text())
+    assert catalog["catalogVersion"] == "0.1.0"
+
+
+def test_mvp_capability_versions():
+    catalog = json.loads(CATALOG_PATH.read_text())
+    assert {item["id"]: item["version"] for item in catalog["capabilities"]} == {
+        "gmail.email_received": "1.0.0",
+        "gmail.get_attachment": "1.0.0",
+        "table.parse": "1.0.0",
+        "table.remove_duplicates": "1.0.0",
+        "approval.request": "1.0.0",
+        "google_sheets.append_rows": "1.0.0",
+    }

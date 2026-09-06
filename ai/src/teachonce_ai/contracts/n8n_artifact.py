@@ -27,10 +27,6 @@ class N8nWorkflow(ContractModel):
     connections: dict[str, Any]
     settings: dict[str, Any]
 
-    _reject_secret_values = field_validator("name", "nodes", "connections", "settings")(
-        reject_secret_payload
-    )
-
 
 class ConnectionSlot(ContractModel):
     slot: str
@@ -40,9 +36,6 @@ class ConnectionSlot(ContractModel):
     _validate_connection_ref = field_validator("connection_ref")(
         require_logical_connection_ref
     )
-    _reject_secret_values = field_validator(
-        "slot", "connection_ref", "required_credential_type"
-    )(reject_secret_payload)
 
 
 class ArtifactValidation(ContractModel):
@@ -68,14 +61,19 @@ class N8nArtifact(ContractModel):
     validation: ArtifactValidation
     compilation: CompilationMetadata
 
+    @model_validator(mode="before")
+    @classmethod
+    def reject_secret_payloads(cls, value):
+        return reject_secret_payload(value)
+
     @model_validator(mode="after")
-    def require_truthful_empty_workflow_validation(self):
+    def require_gated_profile_validation(self):
         validation = self.validation
-        if not self.workflow.nodes and (
+        if self.target.compatibility_profile == "mvp-gmail-sheets-v1" and (
             validation.schema_valid
             or validation.graph_valid
             or validation.capabilities_valid
             or "COMPATIBILITY_PROFILE_NOT_BOUND" not in validation.warnings
         ):
-            raise ValueError("empty n8n workflow must remain unvalidated")
+            raise ValueError("gated compatibility profile must remain unvalidated")
         return self
