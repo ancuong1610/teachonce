@@ -1,0 +1,96 @@
+{
+  "$defs": {
+    "AnswerType": {
+      "enum": [
+        "text",
+        "number",
+        "boolean",
+        "single_select",
+        "multi_select",
+        "connection"
+      ],
+      "title": "AnswerType",
+      "type": "string"
+    },
+    "JsonValue": {}
+  },
+  "$id": "https://teachonce.dev/schemas/1.0.0/clarification.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "affects": {
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Affects",
+      "type": "array"
+    },
+    "answerType": {
+      "$ref": "#/$defs/AnswerType"
+    },
+    "evidenceActionIds": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Evidenceactionids",
+      "type": "array"
+    },
+    "key": {
+      "title": "Key",
+      "type": "string"
+    },
+    "options": {
+      "items": {
+        "$ref": "#/$defs/JsonValue"
+      },
+      "title": "Options",
+      "type": "array"
+    },
+    "prompt": {
+      "title": "Prompt",
+      "type": "string"
+    },
+    "questionId": {
+      "title": "Questionid",
+      "type": "string"
+    },
+    "reason": {
+      "title": "Reason",
+      "type": "string"
+    },
+    "required": {
+      "title": "Required",
+      "type": "boolean"
+    },
+    "schemaVersion": {
+      "pattern": "^1\\.[0-9]+\\.[0-9]+$",
+      "title": "Schemaversion",
+      "type": "string"
+    },
+    "suggestedAnswer": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/JsonValue"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "questionId",
+    "key",
+    "prompt",
+    "reason",
+    "affects",
+    "answerType",
+    "required",
+    "evidenceActionIds"
+  ],
+  "title": "ClarificationQuestion",
+  "type": "object"
+}

@@ -1,0 +1,242 @@
+{
+  "$defs": {
+    "BusinessPhase": {
+      "additionalProperties": false,
+      "properties": {
+        "businessPhaseId": {
+          "title": "Businessphaseid",
+          "type": "string"
+        },
+        "confidence": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Confidence",
+          "type": "number"
+        },
+        "evidenceActionIds": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Evidenceactionids",
+          "type": "array"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "sequence": {
+          "minimum": 1,
+          "title": "Sequence",
+          "type": "integer"
+        },
+        "sourcePhaseRefs": {
+          "items": {
+            "$ref": "#/$defs/SourcePhaseRef"
+          },
+          "minItems": 1,
+          "title": "Sourcephaserefs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "businessPhaseId",
+        "name",
+        "sequence",
+        "sourcePhaseRefs",
+        "evidenceActionIds",
+        "confidence"
+      ],
+      "title": "BusinessPhase",
+      "type": "object"
+    },
+    "EvidenceInference": {
+      "additionalProperties": false,
+      "properties": {
+        "confidence": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Confidence",
+          "type": "number"
+        },
+        "evidenceActionIds": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Evidenceactionids",
+          "type": "array"
+        },
+        "statement": {
+          "title": "Statement",
+          "type": "string"
+        }
+      },
+      "required": [
+        "statement",
+        "confidence",
+        "evidenceActionIds"
+      ],
+      "title": "EvidenceInference",
+      "type": "object"
+    },
+    "PacketRef": {
+      "additionalProperties": false,
+      "properties": {
+        "packetId": {
+          "title": "Packetid",
+          "type": "string"
+        },
+        "schemaVersion": {
+          "pattern": "^1\\.[0-9]+\\.[0-9]+$",
+          "title": "Schemaversion",
+          "type": "string"
+        }
+      },
+      "required": [
+        "packetId",
+        "schemaVersion"
+      ],
+      "title": "PacketRef",
+      "type": "object"
+    },
+    "SourcePhaseRef": {
+      "additionalProperties": false,
+      "properties": {
+        "phaseId": {
+          "title": "Phaseid",
+          "type": "string"
+        },
+        "revision": {
+          "minimum": 1,
+          "title": "Revision",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "phaseId",
+        "revision"
+      ],
+      "title": "SourcePhaseRef",
+      "type": "object"
+    },
+    "Unknown": {
+      "additionalProperties": false,
+      "properties": {
+        "blocking": {
+          "title": "Blocking",
+          "type": "boolean"
+        },
+        "evidenceActionIds": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidenceactionids",
+          "type": "array"
+        },
+        "key": {
+          "title": "Key",
+          "type": "string"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "reason",
+        "blocking",
+        "evidenceActionIds"
+      ],
+      "title": "Unknown",
+      "type": "object"
+    }
+  },
+  "$id": "https://teachonce.dev/schemas/1.0.0/process-draft.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "assumptions": {
+      "items": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "title": "Assumptions",
+      "type": "array"
+    },
+    "businessPhases": {
+      "items": {
+        "$ref": "#/$defs/BusinessPhase"
+      },
+      "title": "Businessphases",
+      "type": "array"
+    },
+    "draftId": {
+      "title": "Draftid",
+      "type": "string"
+    },
+    "goal": {
+      "$ref": "#/$defs/EvidenceInference"
+    },
+    "observedEntities": {
+      "items": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "title": "Observedentities",
+      "type": "array"
+    },
+    "revision": {
+      "minimum": 1,
+      "title": "Revision",
+      "type": "integer"
+    },
+    "riskFlags": {
+      "items": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "title": "Riskflags",
+      "type": "array"
+    },
+    "schemaVersion": {
+      "pattern": "^1\\.[0-9]+\\.[0-9]+$",
+      "title": "Schemaversion",
+      "type": "string"
+    },
+    "sourcePacket": {
+      "$ref": "#/$defs/PacketRef"
+    },
+    "unknowns": {
+      "items": {
+        "$ref": "#/$defs/Unknown"
+      },
+      "title": "Unknowns",
+      "type": "array"
+    },
+    "unsupportedActions": {
+      "items": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "title": "Unsupportedactions",
+      "type": "array"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "draftId",
+    "revision",
+    "sourcePacket",
+    "goal",
+    "businessPhases",
+    "observedEntities",
+    "assumptions",
+    "unknowns",
+    "unsupportedActions",
+    "riskFlags"
+  ],
+  "title": "ProcessDraft",
+  "type": "object"
+}

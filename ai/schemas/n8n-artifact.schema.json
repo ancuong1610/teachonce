@@ -1,0 +1,210 @@
+{
+  "$defs": {
+    "ArtifactTarget": {
+      "additionalProperties": false,
+      "properties": {
+        "compatibilityProfile": {
+          "title": "Compatibilityprofile",
+          "type": "string"
+        },
+        "runtime": {
+          "title": "Runtime",
+          "type": "string"
+        }
+      },
+      "required": [
+        "runtime",
+        "compatibilityProfile"
+      ],
+      "title": "ArtifactTarget",
+      "type": "object"
+    },
+    "ArtifactValidation": {
+      "additionalProperties": false,
+      "properties": {
+        "bindingsRequired": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Bindingsrequired",
+          "type": "array"
+        },
+        "capabilitiesValid": {
+          "title": "Capabilitiesvalid",
+          "type": "boolean"
+        },
+        "graphValid": {
+          "title": "Graphvalid",
+          "type": "boolean"
+        },
+        "schemaValid": {
+          "title": "Schemavalid",
+          "type": "boolean"
+        },
+        "warnings": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "schemaValid",
+        "graphValid",
+        "capabilitiesValid",
+        "bindingsRequired",
+        "warnings"
+      ],
+      "title": "ArtifactValidation",
+      "type": "object"
+    },
+    "CompilationMetadata": {
+      "additionalProperties": false,
+      "properties": {
+        "catalogVersion": {
+          "title": "Catalogversion",
+          "type": "string"
+        },
+        "compiledAt": {
+          "format": "date-time",
+          "title": "Compiledat",
+          "type": "string"
+        },
+        "compilerVersion": {
+          "title": "Compilerversion",
+          "type": "string"
+        }
+      },
+      "required": [
+        "compilerVersion",
+        "catalogVersion",
+        "compiledAt"
+      ],
+      "title": "CompilationMetadata",
+      "type": "object"
+    },
+    "ConnectionSlot": {
+      "additionalProperties": false,
+      "properties": {
+        "connectionRef": {
+          "title": "Connectionref",
+          "type": "string"
+        },
+        "requiredCredentialType": {
+          "title": "Requiredcredentialtype",
+          "type": "string"
+        },
+        "slot": {
+          "title": "Slot",
+          "type": "string"
+        }
+      },
+      "required": [
+        "slot",
+        "connectionRef",
+        "requiredCredentialType"
+      ],
+      "title": "ConnectionSlot",
+      "type": "object"
+    },
+    "N8nWorkflow": {
+      "additionalProperties": false,
+      "properties": {
+        "connections": {
+          "additionalProperties": true,
+          "title": "Connections",
+          "type": "object"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "nodes": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Nodes",
+          "type": "array"
+        },
+        "settings": {
+          "additionalProperties": true,
+          "title": "Settings",
+          "type": "object"
+        }
+      },
+      "required": [
+        "name",
+        "nodes",
+        "connections",
+        "settings"
+      ],
+      "title": "N8nWorkflow",
+      "type": "object"
+    },
+    "WorkflowIrRef": {
+      "additionalProperties": false,
+      "properties": {
+        "revision": {
+          "minimum": 1,
+          "title": "Revision",
+          "type": "integer"
+        },
+        "workflowId": {
+          "title": "Workflowid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "workflowId",
+        "revision"
+      ],
+      "title": "WorkflowIrRef",
+      "type": "object"
+    }
+  },
+  "$id": "https://teachonce.dev/schemas/1.0.0/n8n-artifact.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "artifactVersion": {
+      "pattern": "^1\\.[0-9]+\\.[0-9]+$",
+      "title": "Artifactversion",
+      "type": "string"
+    },
+    "compilation": {
+      "$ref": "#/$defs/CompilationMetadata"
+    },
+    "connectionSlots": {
+      "items": {
+        "$ref": "#/$defs/ConnectionSlot"
+      },
+      "title": "Connectionslots",
+      "type": "array"
+    },
+    "target": {
+      "$ref": "#/$defs/ArtifactTarget"
+    },
+    "validation": {
+      "$ref": "#/$defs/ArtifactValidation"
+    },
+    "workflow": {
+      "$ref": "#/$defs/N8nWorkflow"
+    },
+    "workflowIrRef": {
+      "$ref": "#/$defs/WorkflowIrRef"
+    }
+  },
+  "required": [
+    "artifactVersion",
+    "workflowIrRef",
+    "target",
+    "workflow",
+    "connectionSlots",
+    "validation",
+    "compilation"
+  ],
+  "title": "N8nArtifact",
+  "type": "object"
+}
