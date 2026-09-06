@@ -1,10 +1,51 @@
+import json
 import sys
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
+from teachonce_ai.contracts.n8n_artifact import N8nArtifact
 from teachonce_ai.contracts.workflow_ir import WorkflowIR
+
+CATALOG_PATH = Path(__file__).parents[2] / "capability-catalog" / "mvp-capabilities.json"
+
+
+def valid_artifact() -> dict:
+    return {
+        "artifactVersion": "1.0.0",
+        "workflowIrRef": {"workflowId": "wf_001", "revision": 1},
+        "target": {
+            "runtime": "n8n",
+            "compatibilityProfile": "mvp-gmail-sheets-v1",
+        },
+        "workflow": {
+            "name": "Import daily report",
+            "nodes": [],
+            "connections": {},
+            "settings": {},
+        },
+        "connectionSlots": [
+            {
+                "slot": "gmail_source",
+                "connectionRef": "conn_gmail_test",
+                "requiredCredentialType": "gmailOAuth2",
+            }
+        ],
+        "validation": {
+            "schemaValid": False,
+            "graphValid": False,
+            "capabilitiesValid": False,
+            "bindingsRequired": ["gmail_source"],
+            "warnings": ["COMPATIBILITY_PROFILE_NOT_BOUND"],
+        },
+        "compilation": {
+            "compilerVersion": "0.1.0",
+            "catalogVersion": "0.1.0",
+            "compiledAt": "2026-09-02T09:00:00Z",
+        },
+    }
 
 
 def valid_ir() -> dict:
@@ -215,3 +256,68 @@ def test_rejects_unconfirmed_workflow():
     payload["status"] = "draft"
     with pytest.raises(ValidationError, match="must be confirmed"):
         WorkflowIR.model_validate(payload)
+
+
+def test_accepts_valid_gated_n8n_artifact_shape():
+    artifact = N8nArtifact.model_validate(valid_artifact())
+    assert artifact.connection_slots[0].connection_ref == "conn_gmail_test"
+    assert not any([
+        artifact.validation.schema_valid,
+        artifact.validation.graph_valid,
+        artifact.validation.capabilities_valid,
+    ])
+    assert artifact.validation.warnings == ["COMPATIBILITY_PROFILE_NOT_BOUND"]
+
+
+@pytest.mark.parametrize("connection_ref", ["conn_", "conn_bad.ref", "conn_bad ref"])
+def test_rejects_malformed_artifact_connection_reference(connection_ref):
+    payload = valid_artifact()
+    payload["connectionSlots"][0]["connectionRef"] = connection_ref
+    with pytest.raises(ValidationError, match="logical connection reference"):
+        N8nArtifact.model_validate(payload)
+
+
+@pytest.mark.parametrize("location", ["workflow", "slot"])
+def test_rejects_secret_shaped_n8n_artifact_payload(location):
+    payload = valid_artifact()
+    if location == "workflow":
+        payload["workflow"]["nodes"] = [{"parameters": {"accessToken": "secret-value"}}]
+    else:
+        payload["connectionSlots"][0]["slot"] = "password=secret-value"
+    with pytest.raises(ValidationError, match="secret-shaped payload content"):
+        N8nArtifact.model_validate(payload)
+
+
+@pytest.mark.parametrize(
+    "validation_field",
+    ["schemaValid", "graphValid", "capabilitiesValid", "warnings"],
+)
+def test_rejects_untruthful_empty_workflow_validation_state(validation_field):
+    payload = valid_artifact()
+    if validation_field == "warnings":
+        payload["validation"][validation_field] = []
+    else:
+        payload["validation"][validation_field] = True
+    with pytest.raises(ValidationError, match="empty n8n workflow must remain unvalidated"):
+        N8nArtifact.model_validate(payload)
+
+
+def test_mvp_capability_catalog_is_valid_gated_shape():
+    catalog = json.loads(CATALOG_PATH.read_text())
+    assert catalog["compatibilityProfiles"] == {
+        "mvp-gmail-sheets-v1": {
+            "runtime": "n8n",
+            "status": "requires_runtime_version_binding",
+        }
+    }
+    assert [
+        (item["id"], item["risk"], item["credentialType"])
+        for item in catalog["capabilities"]
+    ] == [
+        ("gmail.email_received", "read", "gmailOAuth2"),
+        ("gmail.get_attachment", "read", "gmailOAuth2"),
+        ("table.parse", "transform", None),
+        ("table.remove_duplicates", "transform", None),
+        ("approval.request", "control", None),
+        ("google_sheets.append_rows", "write", "googleSheetsOAuth2"),
+    ]

@@ -29,6 +29,12 @@ _CREDENTIAL_VALUE_PATTERNS = (
 )
 
 
+def require_logical_connection_ref(value: str | None) -> str | None:
+    if value is not None and _CONNECTION_REF_PATTERN.fullmatch(value) is None:
+        raise ValueError("connectionRef must be a logical connection reference")
+    return value
+
+
 def reject_secret_payload(value):
     if isinstance(value, dict):
         for key, nested_value in value.items():

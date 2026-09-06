@@ -1,0 +1,17 @@
+{
+  "catalogVersion": "0.1.0",
+  "compatibilityProfiles": {
+    "mvp-gmail-sheets-v1": {
+      "runtime": "n8n",
+      "status": "requires_runtime_version_binding"
+    }
+  },
+  "capabilities": [
+    {"id": "gmail.email_received", "version": "1.0.0", "risk": "read", "credentialType": "gmailOAuth2"},
+    {"id": "gmail.get_attachment", "version": "1.0.0", "risk": "read", "credentialType": "gmailOAuth2"},
+    {"id": "table.parse", "version": "1.0.0", "risk": "transform", "credentialType": null},
+    {"id": "table.remove_duplicates", "version": "1.0.0", "risk": "transform", "credentialType": null},
+    {"id": "approval.request", "version": "1.0.0", "risk": "control", "credentialType": null},
+    {"id": "google_sheets.append_rows", "version": "1.0.0", "risk": "write", "credentialType": "googleSheetsOAuth2"}
+  ]
+}

@@ -1,18 +1,16 @@
-import re
 from typing import Any
 
 from pydantic import Field, field_validator, model_validator
 
-from .common import ContractModel, SchemaVersion, reject_secret_payload
+from .common import (
+    ContractModel,
+    SchemaVersion,
+    reject_secret_payload,
+    require_logical_connection_ref,
+)
 
 WRITE_CAPABILITIES = {"google_sheets.append_rows"}
 APPROVAL_CAPABILITY = "approval.request"
-
-
-def _require_logical_ref(value: str | None) -> str | None:
-    if value is not None and re.fullmatch(r"conn_[A-Za-z0-9_-]+", value) is None:
-        raise ValueError("connectionRef must be a logical connection reference")
-    return value
 
 
 class Trigger(ContractModel):
@@ -20,7 +18,9 @@ class Trigger(ContractModel):
     connection_ref: str
     config: dict[str, Any]
 
-    _validate_connection_ref = field_validator("connection_ref")(_require_logical_ref)
+    _validate_connection_ref = field_validator("connection_ref")(
+        require_logical_connection_ref
+    )
     _reject_secret_config = field_validator("config")(reject_secret_payload)
 
 
@@ -33,7 +33,9 @@ class WorkflowStep(ContractModel):
     input_mapping: dict[str, str]
     evidence_action_ids: list[str]
 
-    _validate_connection_ref = field_validator("connection_ref")(_require_logical_ref)
+    _validate_connection_ref = field_validator("connection_ref")(
+        require_logical_connection_ref
+    )
     _reject_secret_payloads = field_validator("config", "input_mapping")(reject_secret_payload)
 
 
