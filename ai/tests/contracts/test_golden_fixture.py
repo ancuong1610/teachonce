@@ -148,6 +148,97 @@ def test_fixture_encodes_exact_gmail_to_sheets_contract():
     assert artifact["target"]["compatibilityProfile"] == "mvp-gmail-sheets-v1"
 
 
+def test_golden_business_semantics_are_pinned():
+    draft = load_json("expected-process-draft.json")
+    workflow_ir = load_json("expected-workflow-ir.json")
+    artifact = load_json("expected-n8n-artifact.json")
+    steps = {step["capability"]: step for step in workflow_ir["steps"]}
+
+    assert {
+        "draft": {
+            "attachment": draft["observedEntities"][0],
+            "target": draft["observedEntities"][1],
+            "duplicate": draft["assumptions"][0],
+            "approval": draft["assumptions"][1],
+            "error": draft["assumptions"][2],
+            "connections": draft["assumptions"][3],
+        },
+        "workflow": {
+            "attachmentName": steps["gmail.get_attachment"]["config"]["fileName"],
+            "columns": steps["table.parse"]["config"]["columns"],
+            "duplicate": steps["table.remove_duplicates"]["config"],
+            "approval": steps["approval.request"]["config"],
+            "target": steps["google_sheets.append_rows"]["config"],
+            "errorPolicy": workflow_ir["errorPolicy"],
+            "sheetsConnection": steps["google_sheets.append_rows"]["connectionRef"],
+        },
+        "artifactSlotRefs": {
+            slot["slot"]: slot["connectionRef"] for slot in artifact["connectionSlots"]
+        },
+    } == {
+        "draft": {
+            "attachment": {
+                "attachmentName": "daily-orders.csv",
+                "columns": ["order_id", "customer_name", "amount"],
+            },
+            "target": {"spreadsheetRef": "sheet_daily_orders", "sheetName": "Orders"},
+            "duplicate": {
+                "duplicateKey": "order_id",
+                "duplicateBehavior": (
+                    "Skip duplicate rows within the file and rows already present in the Sheet"
+                ),
+            },
+            "approval": {"approval": "Required after preview and before append"},
+            "error": {
+                "errorBehavior": "Stop and notify workflow owner through TeachOnce runtime state"
+            },
+            "connections": {
+                "gmailConnectionRef": "conn_gmail_test",
+                "sheetsConnectionRef": "conn_sheets_test",
+            },
+        },
+        "workflow": {
+            "attachmentName": "daily-orders.csv",
+            "columns": ["order_id", "customer_name", "amount"],
+            "duplicate": {
+                "key": "order_id",
+                "behavior": (
+                    "Skip duplicate rows within the file and rows already present in the Sheet"
+                ),
+                "spreadsheetRef": "sheet_daily_orders",
+                "sheetName": "Orders",
+            },
+            "approval": {"timing": "after_preview_before_append", "required": True},
+            "target": {"spreadsheetRef": "sheet_daily_orders", "sheetName": "Orders"},
+            "errorPolicy": {
+                "default": "stop_and_notify_owner_via_teachonce_runtime_state"
+            },
+            "sheetsConnection": "conn_sheets_test",
+        },
+        "artifactSlotRefs": {
+            "gmail_source": "conn_gmail_test",
+            "sheets_target": "conn_sheets_test",
+        },
+    }
+
+
+def test_artifact_bindings_match_slots_and_workflow_connections():
+    workflow_ir = load_json("expected-workflow-ir.json")
+    artifact = load_json("expected-n8n-artifact.json")
+    slots = {slot["slot"]: slot["connectionRef"] for slot in artifact["connectionSlots"]}
+    append = next(
+        step
+        for step in workflow_ir["steps"]
+        if step["capability"] == "google_sheets.append_rows"
+    )
+
+    assert artifact["validation"]["bindingsRequired"] == list(slots)
+    assert slots == {
+        "gmail_source": workflow_ir["trigger"]["connectionRef"],
+        "sheets_target": append["connectionRef"],
+    }
+
+
 def test_ir_uses_every_catalog_capability_and_gates_append_with_approval():
     catalog = load_catalog()
     workflow_ir = load_json("expected-workflow-ir.json")
