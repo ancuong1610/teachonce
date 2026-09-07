@@ -1,0 +1,9 @@
+[
+  {
+    "schemaVersion": "1.0.0",
+    "questionId": "q_gmail_trigger_filter_001",
+    "value": "from:reports@example.com subject:\"Daily Orders\" has:attachment filename:csv",
+    "answeredBy": "user_fixture_001",
+    "answeredAt": "2026-09-03T08:05:00Z"
+  }
+]

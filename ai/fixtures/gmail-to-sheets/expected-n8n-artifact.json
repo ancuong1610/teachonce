@@ -1,0 +1,41 @@
+{
+  "artifactVersion": "1.0.0",
+  "workflowIrRef": {
+    "workflowId": "wf_gmail_sheets_001",
+    "revision": 1
+  },
+  "target": {
+    "runtime": "n8n",
+    "compatibilityProfile": "mvp-gmail-sheets-v1"
+  },
+  "workflow": {
+    "name": "Import daily orders",
+    "nodes": [],
+    "connections": {},
+    "settings": {}
+  },
+  "connectionSlots": [
+    {
+      "slot": "gmail_source",
+      "connectionRef": "conn_gmail_test",
+      "requiredCredentialType": "gmailOAuth2"
+    },
+    {
+      "slot": "sheets_target",
+      "connectionRef": "conn_sheets_test",
+      "requiredCredentialType": "googleSheetsOAuth2"
+    }
+  ],
+  "validation": {
+    "schemaValid": false,
+    "graphValid": false,
+    "capabilitiesValid": false,
+    "bindingsRequired": ["gmail_source", "sheets_target"],
+    "warnings": ["COMPATIBILITY_PROFILE_NOT_BOUND"]
+  },
+  "compilation": {
+    "compilerVersion": "0.1.0",
+    "catalogVersion": "0.1.0",
+    "compiledAt": "2026-09-03T08:10:00Z"
+  }
+}

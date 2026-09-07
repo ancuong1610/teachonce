@@ -1,0 +1,501 @@
+{
+  "schemaVersion": "1.0.0",
+  "packetId": "pkt_gmail_sheets_001",
+  "session": {
+    "sessionId": "ses_gmail_sheets_001",
+    "taskName": "Import daily orders",
+    "locale": "en-US",
+    "timezone": "UTC",
+    "startedAt": "2026-09-03T08:00:00Z",
+    "finishedAt": "2026-09-03T08:02:00Z"
+  },
+  "recordingPhases": [
+    {
+      "phaseId": "phase_001",
+      "revision": 2,
+      "segmentId": "segment_001_r2",
+      "replacesRevision": 1,
+      "sequence": 1,
+      "userLabel": "Find email",
+      "status": "active"
+    },
+    {
+      "phaseId": "phase_002",
+      "revision": 1,
+      "segmentId": "segment_002_r1",
+      "replacesRevision": null,
+      "sequence": 2,
+      "userLabel": "Open email",
+      "status": "active"
+    },
+    {
+      "phaseId": "phase_003",
+      "revision": 1,
+      "segmentId": "segment_003_r1",
+      "replacesRevision": null,
+      "sequence": 3,
+      "userLabel": "Download attachment",
+      "status": "active"
+    },
+    {
+      "phaseId": "phase_004",
+      "revision": 1,
+      "segmentId": "segment_004_r1",
+      "replacesRevision": null,
+      "sequence": 4,
+      "userLabel": "Inspect CSV",
+      "status": "active"
+    },
+    {
+      "phaseId": "phase_005",
+      "revision": 1,
+      "segmentId": "segment_005_r1",
+      "replacesRevision": null,
+      "sequence": 5,
+      "userLabel": "Open target Sheet",
+      "status": "active"
+    },
+    {
+      "phaseId": "phase_006",
+      "revision": 1,
+      "segmentId": "segment_006_r1",
+      "replacesRevision": null,
+      "sequence": 6,
+      "userLabel": "Append rows",
+      "status": "active"
+    }
+  ],
+  "actions": [
+    {
+      "actionId": "act_001",
+      "phaseId": "phase_001",
+      "phaseRevision": 2,
+      "sequence": 1,
+      "observedAt": "2026-09-03T08:00:05Z",
+      "kind": "click",
+      "application": {
+        "name": "gmail",
+        "url": "https://mail.google.com/",
+        "pageTitle": "Inbox"
+      },
+      "target": {
+        "role": "textbox",
+        "accessibleName": "Search mail",
+        "tagName": "input",
+        "selectorHints": ["[aria-label='Search mail']"]
+      },
+      "input": null,
+      "result": {
+        "urlChanged": false,
+        "pageTitleChanged": false,
+        "downloadRef": null
+      },
+      "evidenceRefs": ["cap_001"],
+      "confidence": 0.99,
+      "warnings": []
+    },
+    {
+      "actionId": "act_002",
+      "phaseId": "phase_001",
+      "phaseRevision": 2,
+      "sequence": 2,
+      "observedAt": "2026-09-03T08:00:10Z",
+      "kind": "type",
+      "application": {
+        "name": "gmail",
+        "url": "https://mail.google.com/",
+        "pageTitle": "Inbox"
+      },
+      "target": {
+        "role": "textbox",
+        "accessibleName": "Search mail",
+        "tagName": "input",
+        "selectorHints": ["[aria-label='Search mail']"]
+      },
+      "input": {
+        "classification": "business_literal",
+        "displayValue": "from:reports@example.com subject:\"Daily Orders\" has:attachment filename:csv",
+        "tokenRef": null,
+        "capturePolicy": "user_approved"
+      },
+      "result": {
+        "urlChanged": true,
+        "pageTitleChanged": true,
+        "downloadRef": null
+      },
+      "evidenceRefs": [],
+      "confidence": 0.99,
+      "warnings": []
+    },
+    {
+      "actionId": "act_003",
+      "phaseId": "phase_002",
+      "phaseRevision": 1,
+      "sequence": 1,
+      "observedAt": "2026-09-03T08:00:35Z",
+      "kind": "click",
+      "application": {
+        "name": "gmail",
+        "url": "https://mail.google.com/mail/u/0/#search/daily-orders",
+        "pageTitle": "Search results"
+      },
+      "target": {
+        "role": "main",
+        "accessibleName": "Daily Orders",
+        "tagName": "div",
+        "visibleText": "Daily Orders",
+        "selectorHints": []
+      },
+      "input": null,
+      "result": {
+        "urlChanged": true,
+        "pageTitleChanged": true,
+        "downloadRef": null
+      },
+      "evidenceRefs": ["cap_002"],
+      "confidence": 0.98,
+      "warnings": []
+    },
+    {
+      "actionId": "act_004",
+      "phaseId": "phase_002",
+      "phaseRevision": 1,
+      "sequence": 2,
+      "observedAt": "2026-09-03T08:00:40Z",
+      "kind": "wait",
+      "application": {
+        "name": "gmail",
+        "url": "https://mail.google.com/mail/u/0/#inbox/message-001",
+        "pageTitle": "Daily Orders"
+      },
+      "target": {
+        "role": "heading",
+        "accessibleName": "Daily Orders",
+        "tagName": "h2",
+        "visibleText": "Daily Orders",
+        "selectorHints": []
+      },
+      "input": null,
+      "result": {
+        "urlChanged": false,
+        "pageTitleChanged": false,
+        "downloadRef": null
+      },
+      "evidenceRefs": [],
+      "confidence": 0.98,
+      "warnings": []
+    },
+    {
+      "actionId": "act_005",
+      "phaseId": "phase_003",
+      "phaseRevision": 1,
+      "sequence": 1,
+      "observedAt": "2026-09-03T08:00:20Z",
+      "kind": "click",
+      "application": {
+        "name": "gmail",
+        "url": "https://mail.google.com/mail/u/0/#inbox/message-001",
+        "pageTitle": "Daily Orders"
+      },
+      "target": {
+        "role": "button",
+        "accessibleName": "Download daily-orders.csv",
+        "tagName": "button",
+        "visibleText": "daily-orders.csv",
+        "selectorHints": []
+      },
+      "input": null,
+      "result": {
+        "urlChanged": false,
+        "pageTitleChanged": false,
+        "downloadRef": null
+      },
+      "evidenceRefs": ["cap_003"],
+      "confidence": 0.99,
+      "warnings": []
+    },
+    {
+      "actionId": "act_006",
+      "phaseId": "phase_003",
+      "phaseRevision": 1,
+      "sequence": 2,
+      "observedAt": "2026-09-03T08:00:25Z",
+      "kind": "download",
+      "application": {
+        "name": "gmail",
+        "url": "https://mail.google.com/mail/u/0/#inbox/message-001",
+        "pageTitle": "Daily Orders"
+      },
+      "target": {
+        "role": "button",
+        "accessibleName": "Download daily-orders.csv",
+        "tagName": "button",
+        "visibleText": "daily-orders.csv",
+        "selectorHints": []
+      },
+      "input": null,
+      "result": {
+        "urlChanged": false,
+        "pageTitleChanged": false,
+        "downloadRef": "downloads/daily-orders.csv"
+      },
+      "evidenceRefs": [],
+      "confidence": 0.99,
+      "warnings": []
+    },
+    {
+      "actionId": "act_007",
+      "phaseId": "phase_004",
+      "phaseRevision": 1,
+      "sequence": 1,
+      "observedAt": "2026-09-03T08:00:55Z",
+      "kind": "navigate",
+      "application": {
+        "name": "csv-preview",
+        "url": "https://teachonce.test/files/daily-orders.csv",
+        "pageTitle": "daily-orders.csv"
+      },
+      "target": null,
+      "input": null,
+      "result": {
+        "urlChanged": true,
+        "pageTitleChanged": true,
+        "downloadRef": null
+      },
+      "evidenceRefs": ["cap_004"],
+      "confidence": 0.97,
+      "warnings": []
+    },
+    {
+      "actionId": "act_008",
+      "phaseId": "phase_004",
+      "phaseRevision": 1,
+      "sequence": 2,
+      "observedAt": "2026-09-03T08:01:00Z",
+      "kind": "select",
+      "application": {
+        "name": "csv-preview",
+        "url": "https://teachonce.test/files/daily-orders.csv",
+        "pageTitle": "daily-orders.csv"
+      },
+      "target": {
+        "role": "columnheader",
+        "accessibleName": "order_id",
+        "tagName": "th",
+        "visibleText": "order_id,customer_name,amount",
+        "selectorHints": []
+      },
+      "input": {
+        "classification": "business_literal",
+        "displayValue": "order_id",
+        "tokenRef": null,
+        "capturePolicy": "user_approved"
+      },
+      "result": {
+        "urlChanged": false,
+        "pageTitleChanged": false,
+        "downloadRef": null
+      },
+      "evidenceRefs": [],
+      "confidence": 0.97,
+      "warnings": []
+    },
+    {
+      "actionId": "act_009",
+      "phaseId": "phase_005",
+      "phaseRevision": 1,
+      "sequence": 1,
+      "observedAt": "2026-09-03T08:00:45Z",
+      "kind": "navigate",
+      "application": {
+        "name": "google-sheets",
+        "url": "https://docs.google.com/spreadsheets/d/sheet_daily_orders/edit",
+        "pageTitle": "Daily Orders"
+      },
+      "target": null,
+      "input": null,
+      "result": {
+        "urlChanged": true,
+        "pageTitleChanged": true,
+        "downloadRef": null
+      },
+      "evidenceRefs": ["cap_005"],
+      "confidence": 0.99,
+      "warnings": []
+    },
+    {
+      "actionId": "act_010",
+      "phaseId": "phase_005",
+      "phaseRevision": 1,
+      "sequence": 2,
+      "observedAt": "2026-09-03T08:00:50Z",
+      "kind": "click",
+      "application": {
+        "name": "google-sheets",
+        "url": "https://docs.google.com/spreadsheets/d/sheet_daily_orders/edit",
+        "pageTitle": "Daily Orders"
+      },
+      "target": {
+        "role": "tab",
+        "accessibleName": "Orders",
+        "tagName": "div",
+        "visibleText": "Orders",
+        "selectorHints": []
+      },
+      "input": null,
+      "result": {
+        "urlChanged": false,
+        "pageTitleChanged": false,
+        "downloadRef": null
+      },
+      "evidenceRefs": [],
+      "confidence": 0.99,
+      "warnings": []
+    },
+    {
+      "actionId": "act_011",
+      "phaseId": "phase_006",
+      "phaseRevision": 1,
+      "sequence": 1,
+      "observedAt": "2026-09-03T08:01:10Z",
+      "kind": "click",
+      "application": {
+        "name": "google-sheets",
+        "url": "https://docs.google.com/spreadsheets/d/sheet_daily_orders/edit",
+        "pageTitle": "Daily Orders"
+      },
+      "target": {
+        "role": "gridcell",
+        "accessibleName": "First empty row in Orders",
+        "tagName": "div",
+        "selectorHints": []
+      },
+      "input": null,
+      "result": {
+        "urlChanged": false,
+        "pageTitleChanged": false,
+        "downloadRef": null
+      },
+      "evidenceRefs": ["cap_006"],
+      "confidence": 0.96,
+      "warnings": []
+    },
+    {
+      "actionId": "act_012",
+      "phaseId": "phase_006",
+      "phaseRevision": 1,
+      "sequence": 2,
+      "observedAt": "2026-09-03T08:01:15Z",
+      "kind": "submit",
+      "application": {
+        "name": "google-sheets",
+        "url": "https://docs.google.com/spreadsheets/d/sheet_daily_orders/edit",
+        "pageTitle": "Daily Orders"
+      },
+      "target": {
+        "role": "grid",
+        "accessibleName": "Orders",
+        "tagName": "div",
+        "selectorHints": []
+      },
+      "input": {
+        "classification": "sensitive",
+        "displayValue": "Previewed unique rows",
+        "tokenRef": null,
+        "capturePolicy": "user_approved"
+      },
+      "result": {
+        "urlChanged": false,
+        "pageTitleChanged": false,
+        "downloadRef": null
+      },
+      "evidenceRefs": [],
+      "confidence": 0.96,
+      "warnings": []
+    }
+  ],
+  "captures": [
+    {
+      "captureId": "cap_001",
+      "actionId": "act_001",
+      "moment": "after",
+      "mimeType": "image/webp",
+      "width": 1440,
+      "height": 900,
+      "accessRef": "evidence/ses_gmail_sheets_001/cap_001",
+      "redactionStatus": "approved"
+    },
+    {
+      "captureId": "cap_002",
+      "actionId": "act_003",
+      "moment": "after",
+      "mimeType": "image/webp",
+      "width": 1440,
+      "height": 900,
+      "accessRef": "evidence/ses_gmail_sheets_001/cap_002",
+      "redactionStatus": "approved"
+    },
+    {
+      "captureId": "cap_003",
+      "actionId": "act_005",
+      "moment": "after",
+      "mimeType": "image/webp",
+      "width": 1440,
+      "height": 900,
+      "accessRef": "evidence/ses_gmail_sheets_001/cap_003",
+      "redactionStatus": "approved"
+    },
+    {
+      "captureId": "cap_004",
+      "actionId": "act_007",
+      "moment": "after",
+      "mimeType": "image/webp",
+      "width": 1440,
+      "height": 900,
+      "accessRef": "evidence/ses_gmail_sheets_001/cap_004",
+      "redactionStatus": "approved"
+    },
+    {
+      "captureId": "cap_005",
+      "actionId": "act_009",
+      "moment": "after",
+      "mimeType": "image/webp",
+      "width": 1440,
+      "height": 900,
+      "accessRef": "evidence/ses_gmail_sheets_001/cap_005",
+      "redactionStatus": "approved"
+    },
+    {
+      "captureId": "cap_006",
+      "actionId": "act_011",
+      "moment": "after",
+      "mimeType": "image/webp",
+      "width": 1440,
+      "height": 900,
+      "accessRef": "evidence/ses_gmail_sheets_001/cap_006",
+      "redactionStatus": "approved"
+    }
+  ],
+  "userAnnotations": [
+    {
+      "actionId": "act_008",
+      "note": "Skip duplicate rows within the file and rows already present in the Sheet."
+    },
+    {
+      "actionId": "act_012",
+      "note": "Require approval after preview and before append."
+    }
+  ],
+  "privacy": {
+    "reviewedByUser": true,
+    "credentialsIncluded": false,
+    "allowedForAI": true
+  },
+  "integrity": {
+    "phaseCount": 6,
+    "actionCount": 12,
+    "allPhasesClosed": true,
+    "errors": [],
+    "warnings": []
+  }
+}
