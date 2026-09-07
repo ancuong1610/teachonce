@@ -28,6 +28,13 @@ Content-Type: application/json
 
 The backend must reject a session when `privacyReview.approved` is not `true`.
 
+## Development Documentation
+
+- [Docker Development](docs/development/docker.md)
+- [GitLab CI](docs/development/ci.md)
+- [MongoDB and MinIO](docs/development/storage.md)
+- [Backend Setup](docs/development/setup.md)
+
 ## Security boundary
 
 - The frontend records and masks browser events.
