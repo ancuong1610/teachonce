@@ -1,7 +1,7 @@
 # AI Workflow Generation Design
 
 **Date:** 2026-09-03
-**Status:** Architecture approved; written specification awaiting review
+**Status:** Approved
 **Scope:** First end-to-end Gmail-to-Google-Sheets workflow on test accounts
 
 ## 1. Purpose

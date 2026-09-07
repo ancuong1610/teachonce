@@ -17,7 +17,9 @@ SCHEMA_FILENAMES = {
 def test_committed_schemas_match_models(tmp_path: Path):
     generated = export_schemas(tmp_path)
     repository_schemas = Path(__file__).parents[2] / "schemas"
-    assert {path.name for path in generated} == SCHEMA_FILENAMES
+    generated_filenames = {path.name for path in generated}
+    assert generated_filenames == SCHEMA_FILENAMES
+    assert {path.name for path in repository_schemas.glob("*.json")} == generated_filenames
     for generated_path in generated:
         assert generated_path.read_text() == (
             repository_schemas / generated_path.name
@@ -53,3 +55,13 @@ def test_export_is_sorted_and_byte_identical_on_second_generation(tmp_path: Path
     for path in second_paths:
         schema = json.loads(path.read_text())
         assert path.read_text() == json.dumps(schema, indent=2, sort_keys=True) + "\n"
+
+
+def test_backend_fixture_validates_with_exported_json_schema():
+    ai_root = Path(__file__).parents[2]
+    schema = json.loads((ai_root / "schemas" / "interaction-packet.schema.json").read_text())
+    fixture = json.loads(
+        (ai_root / "fixtures" / "gmail-to-sheets" / "interaction-packet.json").read_text()
+    )
+    Draft202012Validator.check_schema(schema)
+    Draft202012Validator(schema).validate(fixture)
