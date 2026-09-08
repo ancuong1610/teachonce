@@ -1,4 +1,4 @@
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, model_validator
 
 from .common import ContractModel, SchemaVersion, reject_secret_payload
 
@@ -48,7 +48,7 @@ class ProcessDraft(ContractModel):
     unsupported_actions: list[dict]
     risk_flags: list[dict]
 
-    @field_validator("observed_entities", "assumptions", "unsupported_actions", "risk_flags")
+    @model_validator(mode="before")
     @classmethod
     def reject_secret_fields(cls, value):
         return reject_secret_payload(value)

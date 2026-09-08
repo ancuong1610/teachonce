@@ -164,3 +164,41 @@ def test_rejects_base64_data_uri_access_ref():
     payload["captures"][0]["accessRef"] = "data:image/webp;base64,UklGRg=="
     with pytest.raises(ValidationError, match="accessRef cannot be a data URI"):
         validate_interaction_packet(payload)
+
+
+def test_accepts_local_capture_and_backend_event_evidence_refs():
+    payload = deepcopy(valid_packet())
+    payload["actions"][0]["evidenceRefs"] = ["cap_001", "evt_backend-104"]
+    assert validate_interaction_packet(payload).actions[0].evidence_refs == [
+        "cap_001",
+        "evt_backend-104",
+    ]
+
+
+def test_rejects_duplicate_capture_id():
+    payload = deepcopy(valid_packet())
+    payload["captures"].append(deepcopy(payload["captures"][0]))
+    with pytest.raises(ValidationError, match="duplicate captureId"):
+        validate_interaction_packet(payload)
+
+
+def test_rejects_unresolved_local_capture_evidence_ref():
+    payload = deepcopy(valid_packet())
+    payload["actions"][0]["evidenceRefs"] = ["cap_missing"]
+    with pytest.raises(ValidationError, match="unknown captureId"):
+        validate_interaction_packet(payload)
+
+
+@pytest.mark.parametrize("evidence_ref", ["action_001", "evt_", "evt_bad.ref", "cap_"])
+def test_rejects_unsupported_or_malformed_evidence_ref(evidence_ref):
+    payload = deepcopy(valid_packet())
+    payload["actions"][0]["evidenceRefs"] = [evidence_ref]
+    with pytest.raises(ValidationError, match="evidenceRef"):
+        validate_interaction_packet(payload)
+
+
+def test_rejects_raw_rrweb_payload():
+    payload = deepcopy(valid_packet())
+    payload["rrweb"] = []
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+        validate_interaction_packet(payload)

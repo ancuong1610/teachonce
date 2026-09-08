@@ -1,12 +1,12 @@
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, model_validator
 
 from .common import (
+    ConnectionRef,
     ContractModel,
     SchemaVersion,
     reject_secret_payload,
-    require_logical_connection_ref,
 )
 
 WRITE_CAPABILITIES = {"google_sheets.append_rows"}
@@ -15,29 +15,18 @@ APPROVAL_CAPABILITY = "approval.request"
 
 class Trigger(ContractModel):
     capability: str
-    connection_ref: str
+    connection_ref: ConnectionRef
     config: dict[str, Any]
-
-    _validate_connection_ref = field_validator("connection_ref")(
-        require_logical_connection_ref
-    )
-    _reject_secret_config = field_validator("config")(reject_secret_payload)
 
 
 class WorkflowStep(ContractModel):
     step_id: str
     capability: str
     depends_on: list[str]
-    connection_ref: str | None = None
+    connection_ref: ConnectionRef | None = None
     config: dict[str, Any]
     input_mapping: dict[str, str]
     evidence_action_ids: list[str]
-
-    _validate_connection_ref = field_validator("connection_ref")(
-        require_logical_connection_ref
-    )
-    _reject_secret_payloads = field_validator("config", "input_mapping")(reject_secret_payload)
-
 
 class ErrorPolicy(ContractModel):
     default: str
@@ -53,7 +42,7 @@ class WorkflowIR(ContractModel):
     ir_version: SchemaVersion
     workflow_id: str
     revision: int = Field(ge=1)
-    status: str
+    status: Literal["confirmed"]
     name: str
     goal: str
     trigger: Trigger
@@ -61,11 +50,13 @@ class WorkflowIR(ContractModel):
     error_policy: ErrorPolicy
     source: WorkflowSource
 
+    @model_validator(mode="before")
+    @classmethod
+    def reject_secret_payloads(cls, value):
+        return reject_secret_payload(value)
+
     @model_validator(mode="after")
     def validate_graph_and_safety(self):
-        if self.status != "confirmed":
-            raise ValueError("Workflow IR must be confirmed before validation")
-
         step_by_id = {step.step_id: step for step in self.steps}
         if len(step_by_id) != len(self.steps):
             raise ValueError("duplicate stepId")

@@ -1,6 +1,9 @@
 import json
+from copy import deepcopy
 from pathlib import Path
 
+import pytest
+from jsonschema import ValidationError as JsonSchemaValidationError
 from jsonschema.validators import Draft202012Validator
 
 from teachonce_ai.contracts.schema_export import export_schemas
@@ -65,3 +68,45 @@ def test_backend_fixture_validates_with_exported_json_schema():
     )
     Draft202012Validator.check_schema(schema)
     Draft202012Validator(schema).validate(fixture)
+
+
+def load_fixture(name: str) -> dict:
+    return json.loads(
+        (Path(__file__).parents[2] / "fixtures" / "gmail-to-sheets" / name).read_text()
+    )
+
+
+@pytest.mark.parametrize("location", ["trigger", "step", "artifact"])
+def test_exported_schemas_reject_malformed_connection_refs(tmp_path: Path, location):
+    schemas = {path.name: json.loads(path.read_text()) for path in export_schemas(tmp_path)}
+    if location == "artifact":
+        payload = load_fixture("expected-n8n-artifact.json")
+        payload["connectionSlots"][0]["connectionRef"] = "conn_bad.ref"
+        schema = schemas["n8n-artifact.schema.json"]
+    else:
+        payload = load_fixture("expected-workflow-ir.json")
+        target = payload["trigger"] if location == "trigger" else payload["steps"][-1]
+        target["connectionRef"] = "conn_bad.ref"
+        schema = schemas["workflow-ir.schema.json"]
+    with pytest.raises(JsonSchemaValidationError):
+        Draft202012Validator(schema).validate(payload)
+
+
+def test_exported_schema_rejects_unconfirmed_workflow_status(tmp_path: Path):
+    schemas = {path.name: json.loads(path.read_text()) for path in export_schemas(tmp_path)}
+    payload = deepcopy(load_fixture("expected-workflow-ir.json"))
+    payload["status"] = "draft"
+    with pytest.raises(JsonSchemaValidationError):
+        Draft202012Validator(schemas["workflow-ir.schema.json"]).validate(payload)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("runtime", "zapier"), ("compatibilityProfile", "future-profile")],
+)
+def test_exported_schema_rejects_unknown_artifact_target(tmp_path: Path, field, value):
+    schemas = {path.name: json.loads(path.read_text()) for path in export_schemas(tmp_path)}
+    payload = deepcopy(load_fixture("expected-n8n-artifact.json"))
+    payload["target"][field] = value
+    with pytest.raises(JsonSchemaValidationError):
+        Draft202012Validator(schemas["n8n-artifact.schema.json"]).validate(payload)

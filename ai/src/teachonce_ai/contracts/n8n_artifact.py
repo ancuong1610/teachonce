@@ -1,13 +1,13 @@
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, model_validator
 
 from .common import (
+    ConnectionRef,
     ContractModel,
     SchemaVersion,
     reject_secret_payload,
-    require_logical_connection_ref,
 )
 
 
@@ -17,8 +17,8 @@ class WorkflowIrRef(ContractModel):
 
 
 class ArtifactTarget(ContractModel):
-    runtime: str
-    compatibility_profile: str
+    runtime: Literal["n8n"]
+    compatibility_profile: Literal["mvp-gmail-sheets-v1"]
 
 
 class N8nWorkflow(ContractModel):
@@ -30,12 +30,8 @@ class N8nWorkflow(ContractModel):
 
 class ConnectionSlot(ContractModel):
     slot: str
-    connection_ref: str
+    connection_ref: ConnectionRef
     required_credential_type: str
-
-    _validate_connection_ref = field_validator("connection_ref")(
-        require_logical_connection_ref
-    )
 
 
 class ArtifactValidation(ContractModel):
@@ -69,11 +65,16 @@ class N8nArtifact(ContractModel):
     @model_validator(mode="after")
     def require_gated_profile_validation(self):
         validation = self.validation
-        if self.target.compatibility_profile == "mvp-gmail-sheets-v1" and (
+        if (
             validation.schema_valid
             or validation.graph_valid
             or validation.capabilities_valid
             or "COMPATIBILITY_PROFILE_NOT_BOUND" not in validation.warnings
         ):
             raise ValueError("gated compatibility profile must remain unvalidated")
+        slots = [slot.slot for slot in self.connection_slots]
+        if len(set(slots)) != len(slots):
+            raise ValueError("duplicate connection slot")
+        if set(validation.bindings_required) != set(slots):
+            raise ValueError("bindingsRequired must match connection slots")
         return self

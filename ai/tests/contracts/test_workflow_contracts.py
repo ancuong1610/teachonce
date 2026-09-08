@@ -210,7 +210,7 @@ def test_rejects_write_without_approval_ancestor():
 def test_rejects_n8n_credential_id():
     payload = deepcopy(valid_ir())
     payload["trigger"]["connectionRef"] = "n8n-credential-id:42"
-    with pytest.raises(ValidationError, match="logical connection reference"):
+    with pytest.raises(ValidationError, match="String should match pattern"):
         WorkflowIR.model_validate(payload)
 
 
@@ -220,7 +220,7 @@ def test_rejects_malformed_logical_connection_reference(connection_ref, location
     payload = deepcopy(valid_ir())
     target = payload["trigger"] if location == "trigger" else payload["steps"][2]
     target["connectionRef"] = connection_ref
-    with pytest.raises(ValidationError, match="logical connection reference"):
+    with pytest.raises(ValidationError, match="String should match pattern"):
         WorkflowIR.model_validate(payload)
 
 
@@ -233,6 +233,13 @@ def test_rejects_secret_shaped_workflow_payload(location):
         payload["steps"][0]["config"] = {"nested": {"password": "secret-value"}}
     else:
         payload["steps"][0]["inputMapping"] = {"file": "Bearer abcdefghijklmnop"}
+    with pytest.raises(ValidationError, match="secret-shaped payload content"):
+        WorkflowIR.model_validate(payload)
+
+
+def test_rejects_secret_shaped_workflow_free_text():
+    payload = deepcopy(valid_ir())
+    payload["goal"] = "Bearer abcdefghijklmnop"
     with pytest.raises(ValidationError, match="secret-shaped payload content"):
         WorkflowIR.model_validate(payload)
 
@@ -254,7 +261,7 @@ def test_rejects_workflow_cycle():
 def test_rejects_unconfirmed_workflow():
     payload = deepcopy(valid_ir())
     payload["status"] = "draft"
-    with pytest.raises(ValidationError, match="must be confirmed"):
+    with pytest.raises(ValidationError, match="Input should be 'confirmed'"):
         WorkflowIR.model_validate(payload)
 
 
@@ -269,11 +276,40 @@ def test_accepts_valid_gated_n8n_artifact_shape():
     assert artifact.validation.warnings == ["COMPATIBILITY_PROFILE_NOT_BOUND"]
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("runtime", "zapier"), ("compatibilityProfile", "future-profile")],
+)
+def test_rejects_unknown_artifact_target(field, value):
+    payload = valid_artifact()
+    payload["target"][field] = value
+    with pytest.raises(ValidationError):
+        N8nArtifact.model_validate(payload)
+
+
+def test_rejects_duplicate_connection_slot_name():
+    payload = valid_artifact()
+    payload["connectionSlots"].append({
+        **payload["connectionSlots"][0],
+        "connectionRef": "conn_gmail_backup",
+    })
+    with pytest.raises(ValidationError, match="duplicate connection slot"):
+        N8nArtifact.model_validate(payload)
+
+
+@pytest.mark.parametrize("bindings", [[], ["gmail_source", "extra_slot"]])
+def test_rejects_missing_or_extra_required_binding(bindings):
+    payload = valid_artifact()
+    payload["validation"]["bindingsRequired"] = bindings
+    with pytest.raises(ValidationError, match="bindingsRequired must match connection slots"):
+        N8nArtifact.model_validate(payload)
+
+
 @pytest.mark.parametrize("connection_ref", ["conn_", "conn_bad.ref", "conn_bad ref"])
 def test_rejects_malformed_artifact_connection_reference(connection_ref):
     payload = valid_artifact()
     payload["connectionSlots"][0]["connectionRef"] = connection_ref
-    with pytest.raises(ValidationError, match="logical connection reference"):
+    with pytest.raises(ValidationError, match="String should match pattern"):
         N8nArtifact.model_validate(payload)
 
 

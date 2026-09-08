@@ -1,3 +1,4 @@
+import re
 from collections import defaultdict
 from collections.abc import Mapping
 from datetime import datetime
@@ -7,6 +8,9 @@ from typing import Any
 from pydantic import Field, HttpUrl, JsonValue, field_validator, model_validator
 
 from .common import ContractModel, SchemaVersion
+
+_CAPTURE_REF_PATTERN = re.compile(r"^cap_[A-Za-z0-9_-]+$")
+_EVENT_REF_PATTERN = re.compile(r"^evt_[A-Za-z0-9_-]+$")
 
 
 class PhaseStatus(StrEnum):
@@ -179,8 +183,19 @@ class InteractionPacket(ContractModel):
         action_ids = {action.action_id for action in self.actions}
         if len(action_ids) != len(self.actions):
             raise ValueError("duplicate actionId")
+        capture_ids = {capture.capture_id for capture in self.captures}
+        if len(capture_ids) != len(self.captures):
+            raise ValueError("duplicate captureId")
         if any(capture.action_id not in action_ids for capture in self.captures):
             raise ValueError("capture references unknown actionId")
+        for evidence_ref in (
+            evidence_ref for action in self.actions for evidence_ref in action.evidence_refs
+        ):
+            if _CAPTURE_REF_PATTERN.fullmatch(evidence_ref):
+                if evidence_ref not in capture_ids:
+                    raise ValueError("evidenceRef references unknown captureId")
+            elif not _EVENT_REF_PATTERN.fullmatch(evidence_ref):
+                raise ValueError("evidenceRef must be a packet capture or Backend event reference")
         if self.integrity.phase_count != len(self.recording_phases):
             raise ValueError("phaseCount does not match payload")
         if self.integrity.action_count != len(self.actions):

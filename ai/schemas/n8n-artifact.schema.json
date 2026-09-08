@@ -4,10 +4,12 @@
       "additionalProperties": false,
       "properties": {
         "compatibilityProfile": {
+          "const": "mvp-gmail-sheets-v1",
           "title": "Compatibilityprofile",
           "type": "string"
         },
         "runtime": {
+          "const": "n8n",
           "title": "Runtime",
           "type": "string"
         }
@@ -88,6 +90,7 @@
       "additionalProperties": false,
       "properties": {
         "connectionRef": {
+          "pattern": "^conn_[A-Za-z0-9_-]+$",
           "title": "Connectionref",
           "type": "string"
         },

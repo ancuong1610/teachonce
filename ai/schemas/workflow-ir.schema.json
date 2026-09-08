@@ -27,6 +27,7 @@
           "type": "object"
         },
         "connectionRef": {
+          "pattern": "^conn_[A-Za-z0-9_-]+$",
           "title": "Connectionref",
           "type": "string"
         }
@@ -81,6 +82,7 @@
         "connectionRef": {
           "anyOf": [
             {
+              "pattern": "^conn_[A-Za-z0-9_-]+$",
               "type": "string"
             },
             {
@@ -157,6 +159,7 @@
       "$ref": "#/$defs/WorkflowSource"
     },
     "status": {
+      "const": "confirmed",
       "title": "Status",
       "type": "string"
     },

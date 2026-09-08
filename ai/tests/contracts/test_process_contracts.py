@@ -216,3 +216,24 @@ def test_suggested_answer_requires_evidence():
     payload["suggestedAnswer"] = "from:reports@example.com"
     with pytest.raises(ValidationError, match="suggested answer requires evidence"):
         ClarificationQuestion.model_validate(payload)
+
+
+def test_process_draft_rejects_secret_in_free_text():
+    payload = valid_process_draft()
+    payload["goal"]["statement"] = "Bearer abcdefghijklmnop"
+    with pytest.raises(ValidationError, match="secret-shaped payload content"):
+        ProcessDraft.model_validate(payload)
+
+
+def test_clarification_question_rejects_secret_in_free_text():
+    payload = valid_question()
+    payload["prompt"] = "Bearer abcdefghijklmnop"
+    with pytest.raises(ValidationError, match="secret-shaped payload content"):
+        ClarificationQuestion.model_validate(payload)
+
+
+def test_clarification_answer_rejects_secret_in_free_text():
+    payload = valid_answer()
+    payload["answeredBy"] = "Bearer abcdefghijklmnop"
+    with pytest.raises(ValidationError, match="secret-shaped payload content"):
+        ClarificationAnswer.model_validate(payload)

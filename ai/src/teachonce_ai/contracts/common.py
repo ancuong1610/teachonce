@@ -4,6 +4,7 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
 SchemaVersion = Annotated[str, StringConstraints(pattern=r"^1\.[0-9]+\.[0-9]+$")]
+ConnectionRef = Annotated[str, StringConstraints(pattern=r"^conn_[A-Za-z0-9_-]+$")]
 
 _SECRET_NAMES = {
     "secret",
@@ -27,12 +28,6 @@ _CREDENTIAL_VALUE_PATTERNS = (
         re.IGNORECASE,
     ),
 )
-
-
-def require_logical_connection_ref(value: str | None) -> str | None:
-    if value is not None and _CONNECTION_REF_PATTERN.fullmatch(value) is None:
-        raise ValueError("connectionRef must be a logical connection reference")
-    return value
 
 
 def reject_secret_payload(value):

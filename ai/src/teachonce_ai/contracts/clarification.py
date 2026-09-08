@@ -1,6 +1,6 @@
 from enum import StrEnum
 
-from pydantic import Field, JsonValue, field_validator, model_validator
+from pydantic import Field, JsonValue, model_validator
 
 from .common import ContractModel, SchemaVersion, reject_secret_payload
 
@@ -27,7 +27,7 @@ class ClarificationQuestion(ContractModel):
     options: list[JsonValue] = Field(default_factory=list)
     evidence_action_ids: list[str]
 
-    @field_validator("suggested_answer", "options")
+    @model_validator(mode="before")
     @classmethod
     def reject_secret_fields(cls, value):
         return reject_secret_payload(value)
@@ -51,7 +51,7 @@ class ClarificationAnswer(ContractModel):
     answered_by: str
     answered_at: str
 
-    @field_validator("value")
+    @model_validator(mode="before")
     @classmethod
     def reject_secret_value(cls, value):
         return reject_secret_payload(value)
