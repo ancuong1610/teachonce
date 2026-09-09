@@ -1,8 +1,10 @@
 .DS_Store
+.superpowers/
 .env
 .env.*
 !.env.example
 node_modules/
+.venv/
 dist/
 build/
 coverage/

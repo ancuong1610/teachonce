@@ -1,0 +1,378 @@
+{
+  "sampleName": "TeachOnce MongoDB + MinIO recording sample",
+  "sampleVersion": "1.0.0",
+  "description": "Example data showing how one rrweb recording is stored with MongoDB metadata and MinIO object references.",
+  "minioObjects": [
+    {
+      "bucket": "teachonce-dev",
+      "objectKey": "rrweb/session-001/events.json",
+      "contentType": "application/json",
+      "description": "Raw rrweb event array for replay. Not stored directly in MongoDB."
+    },
+    {
+      "bucket": "teachonce-dev",
+      "objectKey": "screenshots/session-001/capture-001-before.png",
+      "contentType": "image/png",
+      "description": "Screenshot before opening the daily report email."
+    },
+    {
+      "bucket": "teachonce-dev",
+      "objectKey": "screenshots/session-001/capture-002-after.png",
+      "contentType": "image/png",
+      "description": "Screenshot after opening the daily report email."
+    },
+    {
+      "bucket": "teachonce-dev",
+      "objectKey": "samples/test-run-001/daily-report.xlsx",
+      "contentType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "description": "Sample input file used by the safe test run."
+    }
+  ],
+  "mongoCollections": {
+    "users": [
+      {
+        "_id": "user-001",
+        "email": "anna@example.com",
+        "role": "business_user",
+        "createdAt": "2026-09-09T09:00:00.000Z"
+      }
+    ],
+    "workspaces": [
+      {
+        "_id": "workspace-001",
+        "name": "Operations Team",
+        "ownerUserId": "user-001",
+        "createdAt": "2026-09-09T09:01:00.000Z"
+      }
+    ],
+    "recording_sessions": [
+      {
+        "_id": "session-001",
+        "workspaceId": "workspace-001",
+        "userId": "user-001",
+        "taskName": "Process daily sales report",
+        "status": "completed",
+        "startedAt": "2026-09-09T09:10:00.000Z",
+        "endedAt": "2026-09-09T09:12:14.000Z"
+      }
+    ],
+    "rrweb_recordings": [
+      {
+        "_id": "rrweb-recording-001",
+        "sessionId": "session-001",
+        "rrwebRef": "rrweb/session-001/events.json",
+        "eventCount": 118,
+        "durationMs": 134000,
+        "redactionStatus": "redacted",
+        "createdAt": "2026-09-09T09:12:15.000Z"
+      }
+    ],
+    "screen_captures": [
+      {
+        "_id": "capture-001",
+        "sessionId": "session-001",
+        "phaseId": "phase-001",
+        "timestampMs": 1799485820000,
+        "trigger": "before",
+        "pageUrl": "https://mail.example.com/inbox",
+        "imageRef": "screenshots/session-001/capture-001-before.png",
+        "redaction": {
+          "edited": true,
+          "maskedRegions": [
+            {
+              "x": 84,
+              "y": 120,
+              "width": 260,
+              "height": 32,
+              "reason": "sender email"
+            }
+          ]
+        },
+        "editedByUserId": "user-001",
+        "editedAt": "2026-09-09T09:13:00.000Z",
+        "createdAt": "2026-09-09T09:12:20.000Z"
+      },
+      {
+        "_id": "capture-002",
+        "sessionId": "session-001",
+        "phaseId": "phase-001",
+        "timestampMs": 1799485830000,
+        "trigger": "after",
+        "pageUrl": "https://mail.example.com/inbox/message/masked",
+        "imageRef": "screenshots/session-001/capture-002-after.png",
+        "redaction": {
+          "edited": false,
+          "maskedRegions": []
+        },
+        "createdAt": "2026-09-09T09:12:30.000Z"
+      }
+    ],
+    "recorded_events": [
+      {
+        "_id": "event-001",
+        "sessionId": "session-001",
+        "eventType": "open_source",
+        "sourceApp": "outlook",
+        "normalizedPayload": {
+          "source": "email",
+          "folder": "inbox",
+          "filter": "newest daily sales report"
+        },
+        "displayOrder": 1,
+        "createdAt": "2026-09-09T09:14:00.000Z"
+      },
+      {
+        "_id": "event-002",
+        "sessionId": "session-001",
+        "eventType": "download_file",
+        "sourceApp": "outlook",
+        "normalizedPayload": {
+          "fileType": "xlsx",
+          "source": "email_attachment"
+        },
+        "displayOrder": 2,
+        "createdAt": "2026-09-09T09:14:01.000Z"
+      },
+      {
+        "_id": "event-003",
+        "sessionId": "session-001",
+        "eventType": "update_spreadsheet",
+        "sourceApp": "spreadsheet",
+        "normalizedPayload": {
+          "target": "team sales report",
+          "dedupeField": "order_id"
+        },
+        "displayOrder": 3,
+        "createdAt": "2026-09-09T09:14:02.000Z"
+      },
+      {
+        "_id": "event-004",
+        "sessionId": "session-001",
+        "eventType": "send_notification",
+        "sourceApp": "email",
+        "normalizedPayload": {
+          "recipientRole": "manager",
+          "messagePurpose": "completion notice"
+        },
+        "displayOrder": 4,
+        "createdAt": "2026-09-09T09:14:03.000Z"
+      }
+    ],
+    "workflow_specifications": [
+      {
+        "_id": "workflow-001",
+        "workspaceId": "workspace-001",
+        "recordingSessionId": "session-001",
+        "title": "Process daily sales report",
+        "status": "test",
+        "trigger": {
+          "type": "email_received",
+          "provider": "outlook",
+          "filter": {
+            "subjectContains": "Daily Sales Report",
+            "hasAttachment": true
+          }
+        },
+        "stepsJson": [
+          {
+            "type": "read_attachment",
+            "source": "outlook"
+          },
+          {
+            "type": "parse_spreadsheet"
+          },
+          {
+            "type": "remove_duplicates",
+            "field": "order_id"
+          },
+          {
+            "type": "preview_changes"
+          },
+          {
+            "type": "update_spreadsheet",
+            "target": "team sales report",
+            "requiresApproval": true
+          },
+          {
+            "type": "send_notification",
+            "recipientRole": "manager"
+          }
+        ],
+        "connectionRefs": [
+          {
+            "connectionId": "connection-001",
+            "capability": "read_email_attachments"
+          },
+          {
+            "connectionId": "connection-002",
+            "capability": "update_spreadsheet"
+          }
+        ],
+        "contractVersion": "v1",
+        "n8nWorkflowJson": {
+          "name": "Process daily sales report",
+          "nodes": [],
+          "connections": {}
+        },
+        "createdByUserId": "user-001",
+        "createdAt": "2026-09-09T09:15:00.000Z",
+        "updatedAt": "2026-09-09T09:16:00.000Z"
+      }
+    ],
+    "goal_summaries": [
+      {
+        "_id": "goal-001",
+        "workflowSpecId": "workflow-001",
+        "summaryText": "Update the team sales spreadsheet when a valid daily report email arrives.",
+        "schedule": {
+          "type": "event_based"
+        },
+        "conditions": {
+          "requiredAttachmentType": "xlsx"
+        },
+        "exceptions": {
+          "onMissingAttachment": "ask_user"
+        },
+        "approvalRules": {
+          "requireApprovalBeforeSpreadsheetUpdate": true
+        },
+        "outputDestination": {
+          "type": "spreadsheet",
+          "name": "team sales report"
+        },
+        "confirmedByUserId": "user-001",
+        "confirmedAt": "2026-09-09T09:15:30.000Z"
+      }
+    ],
+    "business_phases": [
+      {
+        "_id": "phase-001",
+        "workflowSpecId": "workflow-001",
+        "phaseName": "Find daily report email",
+        "isHappyPath": true,
+        "displayOrder": 1,
+        "actionsJson": [
+          {
+            "eventId": "event-001",
+            "action": "open_source"
+          }
+        ]
+      },
+      {
+        "_id": "phase-002",
+        "workflowSpecId": "workflow-001",
+        "phaseName": "Process spreadsheet attachment",
+        "isHappyPath": true,
+        "displayOrder": 2,
+        "actionsJson": [
+          {
+            "eventId": "event-002",
+            "action": "download_file"
+          },
+          {
+            "eventId": "event-003",
+            "action": "update_spreadsheet"
+          }
+        ]
+      },
+      {
+        "_id": "phase-003",
+        "workflowSpecId": "workflow-001",
+        "phaseName": "Notify manager",
+        "isHappyPath": true,
+        "displayOrder": 3,
+        "actionsJson": [
+          {
+            "eventId": "event-004",
+            "action": "send_notification"
+          }
+        ]
+      }
+    ],
+    "connections": [
+      {
+        "_id": "connection-001",
+        "workspaceId": "workspace-001",
+        "provider": "outlook",
+        "capability": "read_email_attachments",
+        "credentialRef": "credentials/workspace-001/outlook-read",
+        "status": "active",
+        "createdByUserId": "user-001",
+        "createdAt": "2026-09-09T09:05:00.000Z"
+      },
+      {
+        "_id": "connection-002",
+        "workspaceId": "workspace-001",
+        "provider": "spreadsheet",
+        "capability": "update_spreadsheet",
+        "credentialRef": "credentials/workspace-001/spreadsheet-write",
+        "status": "active",
+        "createdByUserId": "user-001",
+        "createdAt": "2026-09-09T09:05:30.000Z"
+      }
+    ],
+    "test_runs": [
+      {
+        "_id": "test-run-001",
+        "workflowSpecId": "workflow-001",
+        "mode": "sample_data",
+        "sampleInputRef": "samples/test-run-001/daily-report.xlsx",
+        "sideEffectPreview": {
+          "reads": [
+            "outlook email attachment"
+          ],
+          "writes": [
+            "32 rows will be updated in team sales report"
+          ],
+          "messages": [
+            "1 completion email will be sent to manager"
+          ],
+          "deletions": []
+        },
+        "resultStatus": "needs_review",
+        "outputSummary": "32 rows ready to update, 3 duplicate rows skipped.",
+        "createdAt": "2026-09-09T09:17:00.000Z"
+      }
+    ],
+    "approvals": [
+      {
+        "_id": "approval-001",
+        "workflowSpecId": "workflow-001",
+        "testRunId": "test-run-001",
+        "requestedByUserId": "user-001",
+        "approvedByUserId": null,
+        "status": "pending",
+        "reason": "Spreadsheet update is a real side effect.",
+        "requestedAt": "2026-09-09T09:18:00.000Z",
+        "decisionAt": null
+      }
+    ],
+    "executions": [],
+    "audit_events": [
+      {
+        "_id": "audit-001",
+        "workspaceId": "workspace-001",
+        "actorUserId": "user-001",
+        "workflowSpecId": "workflow-001",
+        "eventType": "recording_uploaded",
+        "payload": {
+          "sessionId": "session-001",
+          "rrwebRef": "rrweb/session-001/events.json"
+        },
+        "createdAt": "2026-09-09T09:12:16.000Z"
+      },
+      {
+        "_id": "audit-002",
+        "workspaceId": "workspace-001",
+        "actorUserId": "user-001",
+        "workflowSpecId": "workflow-001",
+        "eventType": "approval_requested",
+        "payload": {
+          "testRunId": "test-run-001",
+          "approvalId": "approval-001"
+        },
+        "createdAt": "2026-09-09T09:18:00.000Z"
+      }
+    ]
+  }
+}
