@@ -9,3 +9,8 @@ coverage/
 .next/
 *.log
 *.local
+
+.idea/
+**/__pycache__/
+*.pyc
+*.pyo
