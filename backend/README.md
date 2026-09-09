@@ -1,38 +1,10 @@
-# TeachOnce Backend
+# **TeachOnce** Backend Service
 
-The backend will receive privacy-reviewed rrweb sessions, validate them, persist approved events, and expose them to the workflow-understanding service.
-
-No backend framework has been selected yet. This directory is intentionally kept separate so the team can choose the backend stack without coupling it to the Vite frontend prototype.
-
-## Initial responsibility
-
-The first backend endpoint should accept only sanitized rrweb events after the user has completed the Privacy Review step.
-
-Proposed request:
-
-```http
-POST /api/recording-sessions
-Content-Type: application/json
-```
-
-```json
-{
-  "sessionId": "session_123",
-  "privacyReview": {
-    "approved": true,
-    "approvedAt": "2026-08-28T20:00:00Z"
-  },
-  "events": []
-}
-```
-
-The backend must reject a session when `privacyReview.approved` is not `true`.
-
-## Security boundary
-
-- The frontend records and masks browser events.
-- The user reviews what was captured.
-- The backend receives only the approved, sanitized event stream.
-- Credentials and raw secrets must never be included in rrweb events.
-- Raw recordings must not be sent directly to an LLM.
-
+## Project Overview
+The TeachOnce backend is the server-side system responsible for receiving approved session data from the client, storing evidence safely, coordinating asynchronous processing, and transforming low-level recordings into structured semantic data that can later be used for learning and analysis.
+## Folder Structure of this Repository
+The following is a brief description of the folder structure of this project:
+- **app** - service's source code
+- **docs** - all documentation of the project
+- **infra** - all infrastructure artifacts
+- **test** - all tests
