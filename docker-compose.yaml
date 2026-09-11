@@ -1,0 +1,11 @@
+services:
+  web:
+    container_name: teachonce_web_dev
+    build:
+      context: ./backend
+      dockerfile: ./infra/build_artifacts/development.dockerfile
+    ports:
+      - 8000:8000
+    volumes:
+      - ./app:/web/app
+      - ./tests:/web/tests
