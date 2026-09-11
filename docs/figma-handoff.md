@@ -1,0 +1,202 @@
+# TeachOnce — Figma → code build brief
+
+Paste into Claude Code from the repo root (`~/development/teachonce`, branch `feature/frontend-ui`).
+
+**This is a brownfield repo.** A working monorepo is already committed at `9ba3033`. Read "What already exists" before writing anything — most steps are EXTEND, not NEW. Never rewrite a working file to match this brief; reconcile and say what you changed.
+
+---
+
+## 0. Before you start
+
+### 0.1 Run it once
+
+```bash
+npm install                # root, workspaces
+npm run typecheck          # must be clean before you touch anything
+npm run dev:dashboard      # :5173
+npm run dev:extension      # :5174 (crxjs) — load unpacked from packages/extension/dist
+npm run demo:e2e           # playwright end-to-end demo
+```
+
+Overlay-only dev harness (no Chrome APIs): `http://localhost:5174/harness.html#teachonce-autostart`.
+
+### 0.2 Get a Figma MCP working — this brief is useless without one
+
+Every step below is addressed by Figma node ID. Verify you can read them before starting.
+
+**Option A — Figma's own Dev Mode MCP server (preferred).** In the Figma **desktop app**: menu → Preferences → "Enable local MCP server", then point Claude Code at `http://127.0.0.1:3845/mcp`. If that preference is missing, the account's plan or seat does not include it — use option B.
+
+**Option B — `figma-talk` (already installed as an MCP server).** Needs two manual steps that are not done yet: install the "Cursor Talk To Figma" plugin inside Figma, and run its WebSocket server (`bun socket` in that repo). Works on any plan.
+
+Smoke test before step 1 — ask for node `27:146` in file `wHW7yvfWCqiJ8XblysAjQZ`. If you get the Recorder Toolbar component set back, you are wired up. If not, **stop and say so** rather than guessing at the design.
+
+### 0.3 Page map
+
+| Page | id | Role |
+|---|---|---|
+| 00 — Approved References | `0:1` | macOS material refs. **Inspiration only, never ship.** |
+| 01 — Foundations | `2:2` | Tokens |
+| 02 — Core Components | `2:3` | Generic primitives |
+| 03 — TeachOnce Components | `2:4` | Product components |
+| 04 — Interaction Patterns | `2:5` | Motion + material lab |
+| 05 — Product Screens | `2:6` | 30 full screens |
+| 06 — Prototype Flows | `2:7` | Click-through frames |
+| 07 — Developer Handoff | `2:8` | **The team's binding contract** |
+
+**Read page 07 first** (`195:2` scope & architecture, `195:3` state contract, `195:4` motion & effects, `195:5` responsive/a11y/acceptance). This brief does not repeat it — it says what to build, in what order, with which node IDs. Hard boundary from `195:2`: TeachOnce is a **Chrome extension**, not a macOS screen recorder.
+
+---
+
+## What already exists (committed at `9ba3033`)
+
+### `packages/shared`
+`tokens.css` · `Icon` · `types.ts` (`WorkflowSpecification`, `RecorderState`, `ExtensionMessage`) · `SessionRecorder` (rrweb wrapper with phase cuts, captures, countdown).
+
+> ⚠️ **Token drift — resolve this in step 1 before anything else.** `tokens.css` states it was read off a *different, older* Figma file ("TeachOnce — Neutral Glass Product Design") because that file shipped no variables. Its values disagree with page 01 of the current file: `--c-accent: #23c26e` vs `#20c574`, `--c-rec: #ec4d3d` vs `#ff4444`, and the radius scale does not match control 10 / panel 18 / large panel 20 / toolbar 22. Every component built on these tokens is therefore slightly off-design. Reconcile once, centrally — do not patch hex values into components.
+
+### `packages/extension` — essentially complete
+`manifest.config.ts` (MV3, side panel, `<all_urls>` content script) · `background.ts` · `content/main.tsx` + `Overlay.tsx` + `overlay.css` (Shadow-DOM toolbar) · `content/handoff-bridge.ts` · `sidepanel/SidePanel.tsx` + `sidepanel.css` · `dev/harness.tsx`.
+
+Already fixed — **do not undo**:
+- `background.ts` — `TEACHONCE_CAPTURE_SHOT` verifies the sender tab is active and its window focused before `captureVisibleTab`, and returns a reason when it is not. `captureVisibleTab` photographs whichever tab is *visible*, so without this it silently captured the wrong page.
+- `Overlay.tsx` — hides `#teachonce-overlay-host` for two frames around each capture so the toolbar never lands in its own screenshot; `grabShot()` returns `null` on refusal instead of fabricating a placeholder, and the Capture button shows "Tab not in front" for 2.4 s.
+- `config.ts` / `content/main.tsx` / `SidePanel.tsx` — `teachonce:enabled` key (default on), side-panel on/off switch, live mount/unmount in every tab via `storage.onChanged`, `TEACHONCE_STOP` sent first when switched off mid-recording.
+
+### `packages/dashboard` — 2 of 30 screens
+UI primitives present: `Button`, `IconButton`, `Surface`, `StatusPill` + `StatusDot`, `TextField` / `SelectField` / `TextAreaField`, `SearchInput`, `WindowFrame`.
+Screens present: `WorkflowLibraryScreen`, `TestLabScreen`, `HorizontalStepper`, `SandboxBrowser`. Shell: `AppShell`, `router.tsx` (`/library`, `/test-lab`), `nav.ts`. All data mocked in `src/mocks/`.
+
+Missing primitives vs page 02: Ghost button variant, Status Badge tones, Toggle, Tooltip, Sheet, Resizable Panel.
+Missing screens vs page 05: everything except Workflow Library and Test Lab.
+
+---
+
+# Phase A — components (pages 01→04)
+
+## Step 1 · Page 01 Foundations → `packages/shared` — **EXTEND + RECONCILE**
+
+Frame `7:2`. Read the real values off the swatch nodes; do not eyeball them.
+
+- Color `7:7` — canvas, surface, glass, graphite, secondary, border / primary action, hover, disabled, recording, success, focus.
+- Typography `7:62` — Display, Heading, Body, Body Medium, Action, Label, Caption, **Timer** (tabular numerals), **Countdown**.
+- Geometry `7:95` — control 10, panel 18, large panel 20, floating toolbar 22.
+- Effects `7:111` — `Effect/Elevation/Card`, `Effect/Glass/Panel`, `Effect/Glass/Floating`. Layer stacks in `195:4`.
+- Motion `7:129` — fast 140 ms, standard 200 ms, feedback 1200 ms, countdown 700 ms.
+- Accessibility `7:142` — reduced-transparency fallback replaces blur with opaque surfaces.
+
+**Deliverable:** one commit that rewrites `tokens.css` from page 01 and lists, in the commit body, every value that changed and which existing component it affects. Re-run the dashboard and eyeball both existing screens afterwards.
+
+## Step 2 · Page 02 Core Components → `packages/dashboard/src/components/ui` — **EXTEND**
+
+| Component | Node | Status |
+|---|---|---|
+| Button / Primary | `9:36` | EXTEND — check the S/M/L × Default/Hover/Pressed/Focus/Disabled matrix is complete |
+| Button / Secondary | `9:67` | EXTEND |
+| Button / Ghost | `9:98` | likely NEW variant |
+| Icon Button | `14:65` | EXTEND |
+| Status Badge | `15:47` | EXTEND `StatusPill` — tones Neutral, Success, Recording, Warning, Stopped |
+| Text Input | `16:62` | EXTEND `TextField` — Default, Hover, Focus, Filled, Error, Disabled |
+| Textarea | `17:57` | EXTEND `TextAreaField` |
+| Select | `18:81` | EXTEND `SelectField` — + Open, Selected |
+| Toggle | `18:98` | NEW — Off/On × Default, Hover, Focus, Disabled |
+| Tooltip | `19:52` | NEW — Top, Right, Bottom, Left |
+| Sheet | `20:112` | NEW — Compact/Standard × Resting/Scrolled |
+| Resizable Panel | `21:56` | NEW — Closed, Open, Resizing |
+
+Focus ring is `Effect/Focus/Ring` (2 px graphite + 4 px white separation) and is never replaced by hover styling. Hit targets ≥ 44×44.
+
+## Step 3 · Page 03 TeachOnce Components — **compose from step 2, never re-implement primitives**
+
+### 3a. Recorder Toolbar — `packages/extension/src/content/` — EXTEND
+Set `27:146`; source-of-truth playground `118:222`.
+Idle `27:2` · Start Hover `27:20` · Start Pressed `27:38` · Recording `27:56` · Capture Success `27:74` · Phase Cut Confirmed `27:92` · Stop Hover `27:110` · Inert `27:128`.
+
+Locked:
+- Compact states **412 px**, REC absent reserving zero space. Live states **492 px**, REC present. Right edge and toggle anchored. Width is the one property allowed to animate.
+- Start/Stop is **one** far-right dark pill: Idle `#202328`, Hover `#3d4249`, Pressed `#0c0e10` + inner shadow `0 1.5 3 rgba(0,0,0,.55)`, Stop Hover `#32363b` + `#d92d36` 1.5 px ring. **Stop never becomes a solid red button.**
+- Capture and Phase Cut share one confirmation treatment, in place on the button, 1200 ms, no layout shift: fill `#eaf9f1`, border `#b8ebd1`, icon + label `#147a4b`.
+- Inert = component opacity `0.62`, toggle `0.7`.
+- REC dot pulses on 1.8 s; timer uses tabular figures.
+
+### 3b. Record Countdown — EXTEND
+Set `30:98`; Count 3 `30:2` / 2 `30:34` / 1 `30:66`. 1280×720, scrim `#252a31` @ 82 %, numeral 190 px **solid white**, caption "Ready to record" 20 px, input guard 15 px white @ 80 %. ~700 ms per numeral, Esc cancels, Inert toolbar renders **above** the scrim.
+
+### 3c. Phase Review Sidebar — `packages/extension/src/sidepanel/` — EXTEND
+Set `36:237`. Reviewing `36:53` · Ready `36:107` · Sending `36:172` · Failed `147:383` · Sent `148:407` · Re-recording `149:1009`.
+
+| State | Footer status | Primary button |
+|---|---|---|
+| Reviewing | "Review needed" `#5c6470` | disabled, 42 % |
+| Ready | "Ready to send" `#147a4b` | "Done — Send N phases" `#202328` |
+| Sending | "Processing" `#5c6470` | "Sending…" `#59606a` @ 68 % **+ 4 px progress track above** |
+| Failed | "Send failed" `#b42318` | "Retry sending" — **fully enabled** `#202328` |
+| Sent | "Saved" `#147a4b` | "View workflow" `#202328` |
+| Re-recording | "Recording" `#5c6470` | "Finish re-recording" — **fully enabled** |
+
+Fixed footer always reachable; phase list scrolls independently; evidence state never reorders phases; Re-recording dims untouched rows to `0.6`.
+
+### 3d. Supporting components — NEW
+Phase Card `33:94` (Default, Selected, Completed, Re-recording — **no Hover variant exists, ask before inventing one**) · Evidence Thumbnail `35:95` · Evidence Inspector `133:436` (Editing, Preview) · Create Workflow Setup `170:501` (Empty, Filled) · Test Step Row `75:225`.
+
+### 3e. Workflow Library set — `packages/dashboard` — EXTEND
+Trigger Schedule `43:170` · Run Status `44:145` · Workflow Row `45:235` · Phase Step `50:164` · Phase Timeline `51:239` · Recent Run Row `52:236`.
+
+- **Workflow Row consumes the Run Status component** — do not re-implement the pill. States Running / Completed / Stopped / Failed / Draft.
+- Row hover = shadow `0 2 8 rgba(15,23,41,.10)` + border `#c8d0dc`. Default has no shadow.
+- A disabled row shows **Draft**, never a live status.
+- Phase Step: Completed = filled `#16794d` circle, white numeral, solid marker · Active = white circle, `#171c24` border, green live dot · Upcoming = `#fafbfc` / `#c9ced7`.
+- Recent Run Row exposes `Timestamp`, `Message`, `Duration`, `Action label` as **text props** — the variant preview shows one shared default string, so drive copy from data, never from the variant.
+- `HorizontalStepper` already exists — check it against Phase Timeline `51:239` rather than adding a second stepper.
+
+## Step 4 · Page 04 Interaction Patterns — wire the motion
+
+Frame `99:8`: eight state cards with preview instances (`99:44`) plus implementation notes `99:280`. One extra state lives only here: **Reduced transparency** `99:252` — opaque surface, stronger border, no blur.
+
+Per `195:4`: hover 140 ms ease-out (tint/elevation only), pressed 140 ms ease-in (translateY 1 px), panels 200 ms ease-out. Honour `prefers-reduced-motion` by swapping transforms and pulses for instant state changes.
+
+**Gate: do not start phase B until every component renders all its states from props and matches its Figma screenshot.**
+
+---
+
+# Phase B — assembly (pages 05→06)
+
+## Step 5 · Page 05 Product Screens
+
+1600×900 reference frames. **Every element must be an instance of a phase-A component** — `195:5` requires it explicitly.
+
+**Workflow Manager** — Desktop `56:2` (EXTEND the existing screen) · Stopped `156:1452` · Schedule Open `156:1508` · Actions Open `156:1564` · Run Failed `156:1620` · Empty Library `161:1701` · Search Empty `161:1757` · Loading `161:1813` · Long Workflow `161:1869` · Create Workflow Empty `173:1693` · Create Workflow Ready `173:1786`.
+
+**Recorder** — Ready to Teach `173:1879` · Live Session `70:119` · Countdown 3/2/1 `86:240` / `86:287` / `86:334`.
+
+**Phase Review** — Chrome Tab `73:136` · Evidence Editing `136:423` · Evidence Preview `136:537` · Redaction Saved `136:651` · Re-recording Phase 1 `149:1384` · Re-record Complete `150:1080`.
+
+**Test Lab** — Dev Environment `76:210` (EXTEND) · Running Step `190:1669` · Step Passed `190:1832` · Step Failed `190:2006` · Ready to Lock `190:2177` · Sample Data Edited `191:1787` · Step Re-generated `191:1954` · Workflow Locked `191:2122`.
+
+**Journey overview** `259:1876` — the six-step spine: Workflow Library → Create Workflow → Teach in Chrome → Phase Review → Test Lab → Approve & Run. Build in that order.
+
+Navigation contract (`195:2`): "New workflow" opens setup **first**; "Start creating" opens Recorder **Ready**, not a live recording; "Test with sample data" opens Test Lab in a separate dev-environment tab; Back never silently locks changes. New routes go in `router.tsx` and `nav.ts`.
+
+## Step 6 · Page 06 Prototype Flows
+
+`106:2` … `123:260` — seven recorder states plus three countdown frames. Use them to verify the real chain: Start → hover → pressed → Countdown 3/2/1 → Recording, and both 1200 ms confirmations returning to Recording.
+
+## Step 7 · Acceptance
+
+Run the three checklists in `195:5` — Recorder + Review, Workflow Manager, Test Lab + release gate — box by box before opening the MR.
+
+---
+
+## Working rules
+
+- One commit per step, prefixes `feat:` `fix:` `docs:` `refactor:` `test:` `chore:` (per `CLAUDE.md`).
+- `npm run typecheck` clean before every commit.
+- Branch off `feature/frontend-ui`. **Never push to `main`.** Remote is GitLab — the GitHub URL in `CONTRIBUTING.md` is stale.
+- UI changes come with a screenshot in the MR.
+- Mocked data stays in `src/mocks/`; no network calls from the dashboard yet.
+- If Figma and this brief disagree, Figma wins — and say so in the MR.
+
+## Ask before deciding
+
+- Phase Card has no Hover variant although the row is clickable.
+- Reviewing's disabled CTA relies on the "Review needed" footer status alone — no inline hint for what unlocks it.
+- Pages 01, 02, 04, 05 and 06 have not been audited for internal inconsistencies the way page 03 was. Expect some drift between a screen on page 05 and the component it should be instancing.

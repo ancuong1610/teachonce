@@ -43,6 +43,20 @@ points at a GitHub URL — that reference is stale; the team works on GitLab.
 Never push to `main`. One branch per feature, Merge Request with at least one
 reviewer.
 
+## Building UI from Figma
+
+`docs/figma-handoff.md` is the build brief for the design file
+_TeachOnce — Product UI & Design System_ (`wHW7yvfWCqiJ8XblysAjQZ`). Read it
+before any UI work: it maps every Figma page to a build step, carries the
+node IDs, and marks each step EXTEND or NEW against what is already in this
+repo. Page `2:8` of the design file is the team's own binding contract
+(scope, state contract, motion/effect recipes, acceptance checklists) — it
+outranks both this file and the brief.
+
+Known drift: `packages/shared/src/tokens.css` was read off an older design
+file and disagrees with page 01 of the current one. Reconcile it centrally
+before building new components on top of it.
+
 ## Frontend (monorepo)
 
 Built from the Figma refs in each package's `design/` folder (latest:
