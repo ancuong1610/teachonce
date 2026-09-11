@@ -52,7 +52,24 @@ Smoke test before step 1 — ask for node `27:146` in file `wHW7yvfWCqiJ8XblysAj
 ### `packages/shared`
 `tokens.css` · `Icon` · `types.ts` (`WorkflowSpecification`, `RecorderState`, `ExtensionMessage`) · `SessionRecorder` (rrweb wrapper with phase cuts, captures, countdown).
 
-> ⚠️ **Token drift — resolve this in step 1 before anything else.** `tokens.css` states it was read off a *different, older* Figma file ("TeachOnce — Neutral Glass Product Design") because that file shipped no variables. Its values disagree with page 01 of the current file: `--c-accent: #23c26e` vs `#20c574`, `--c-rec: #ec4d3d` vs `#ff4444`, and the radius scale does not match control 10 / panel 18 / large panel 20 / toolbar 22. Every component built on these tokens is therefore slightly off-design. Reconcile once, centrally — do not patch hex values into components.
+> ⚠️ **Three conflicting palettes — resolve before building anything.**
+>
+> The design file **does** ship variables: `TeachOnce / Color` (18), `TeachOnce / Dimensions` (14), `TeachOnce / Motion` (4), all properly scoped. The comment in `tokens.css` saying the file has none is out of date — it was written against an older file ("TeachOnce — Neutral Glass Product Design").
+>
+> But **no component on page 03 is bound to any of them** — every fill is a hardcoded hex. So three palettes exist and none agree:
+>
+> | Token | Figma variable | Component actually uses | `tokens.css` |
+> |---|---|---|---|
+> | action/primary | `#202429` | `#202328` | `#101012` |
+> | semantic/record | `#ef4444` | `#ff4444` | `#ec4d3d` |
+> | record-text | `#b91c1c` | `#d92d36` | — |
+> | semantic/success | `#25b36b` | `#20c574` | `#23c26e` |
+> | success-text | `#166534` | `#147a4b` / `#16794d` | `#0f7a45` |
+> | border/default | `#d7dcdf` | `#dde2ea` | `rgba(215,220,224,.9)` |
+>
+> Pick one source of truth and drive the other two from it — this is a decision for the team, not something to resolve by copying whichever hex you happen to read first. Until it is settled, take colours from the **component** you are implementing (that is what the reviewed screens actually look like) and flag the mismatch in the MR.
+>
+> Also mismatched: `Type / Countdown` is specced 96/104 on page 01, but the Record Countdown numeral is **190 px**.
 
 ### `packages/extension` — essentially complete
 `manifest.config.ts` (MV3, side panel, `<all_urls>` content script) · `background.ts` · `content/main.tsx` + `Overlay.tsx` + `overlay.css` (Shadow-DOM toolbar) · `content/handoff-bridge.ts` · `sidepanel/SidePanel.tsx` + `sidepanel.css` · `dev/harness.tsx`.
@@ -203,7 +220,10 @@ Run the three checklists in `195:5` — Recorder + Review, Workflow Manager, Tes
 
 ## Ask before deciding
 
+- **Bind the components to the variables, or delete the variables.** 36 well-named variables exist and nothing uses them. Leaving both is how the palettes drifted apart in the first place.
+- **Two different things are called "Evidence Thumbnail".** The component set `35:95` is 160×100 with four states (Default, Hover, Selected, Redacted). Phase Card contains its own plain 64×44 frame with the same name. Decide whether the small one becomes a `Size` variant of the component or gets renamed — as it stands, an implementer will reach for the wrong one.
+- The User Journey frame `259:1876` is drawn from scratch with zero instances, so it will not follow any component change.
 - Phase Card has no Hover variant although the row is clickable.
 - Reviewing's disabled CTA relies on the "Review needed" footer status alone — no inline hint for what unlocks it.
 - `94:627` — the stray remote gloss layer double-glossing the Phase Cut card on page 04. Someone should delete it from the canvas.
-- Pages 01, 02, 05 and 06 have not been audited for internal inconsistencies the way page 03 was. Expect some drift between a screen on page 05 and the component it should be instancing.
+- Pages 01–06 have been audited; page 00 has not. Findings are folded into the steps above. Audited clean: all 30 screens on page 05 use live instances with **zero broken links**, and the countdown prototype chain on page 06 is wired 3 → 2 → 1 → Recording.
