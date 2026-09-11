@@ -1,0 +1,135 @@
+# TeachOnce — working notes for Claude
+
+Read `README.md`, `docs/product-requirements.md`, `docs/architecture.md` and
+`docs/mvp-backlog.md` before changing behaviour. This file covers what those
+docs do not: the state of the repo, the conventions, and the traps.
+
+## What the product is
+
+A user demonstrates a repetitive task once. TeachOnce turns the recording into
+an understandable business process, generates an n8n workflow from it, tests it
+without touching production, and lets the user edit it by chat. Built for a
+hackathon; the demo path is email → spreadsheet attachment → deduplicate →
+preview → approve → update sheet → notify.
+
+## Repository layout
+
+```text
+packages/            npm workspaces (Node 20+, run `npm install` at the root)
+  dashboard/         React + Vite + TS — the web app (Workflow library, Test lab)
+  extension/         Chrome/Edge MV3 — recorder toolbar + Chrome side panel (crxjs + React + rrweb)
+  shared/            design tokens, Icon set, shared types, rrweb SessionRecorder
+backend/     FastAPI + Poetry (Python 3.12) — only on feature/backend-foundation
+docs/        product requirements, architecture, MVP backlog
+docker-compose.yaml   MongoDB + MinIO + backend (feature/backend-foundation)
+.gitlab-ci.yml        pytest + compileall, then a Docker build on default branch
+```
+
+`feature/frontend-ui` carries the `packages/*` monorepo. `main` and the other
+branches predate it.
+
+Remote is **GitLab** (`gitlab.com/Nauq2001/teachonce`). `CONTRIBUTING.md` still
+points at a GitHub URL — that reference is stale; the team works on GitLab.
+
+## Branches
+
+| Branch | State |
+|---|---|
+| `main` | Docs only. The rrweb recorder prototype was reverted out of it. |
+| `feature/backend-foundation` | Fullest branch: FastAPI skeleton, frontend, docker-compose, CI |
+| `feature/rrweb-integration` | Frontend recorder only, no backend |
+| `feature/frontend-ui` | Current work: `packages/*` monorepo — dashboard + recorder extension + shared (React/Vite/TS) |
+
+Never push to `main`. One branch per feature, Merge Request with at least one
+reviewer.
+
+## Frontend (monorepo)
+
+Built from the Figma refs in each package's `design/` folder (latest:
+_TeachOnce — Product UI + Design System_, 5 Stitch references). Stack is
+**React + Vite + TypeScript, CSS Modules + CSS variables** — no CSS framework, no
+UI library; do not add either without asking. Each package has its own README.
+
+```bash
+npm install                                   # once, at the repo root
+npm run dev:dashboard                          # dashboard on :5173
+npm run dev:extension                          # extension (crxjs) on :5174
+npm run build                                  # builds every workspace
+```
+
+- **dashboard** — 2 screens (`/library`, `/test-lab`) + a prototype nav shell.
+  All data is mocked (`src/mocks/`). Recording and phase review moved to the
+  extension.
+- **extension** — content script anchors a compact toolbar to the top of every
+  page (Shadow DOM) and runs `SessionRecorder`; the **Chrome side panel**
+  (`src/sidepanel/`, no popup) is where you Start, review/rename/re-record
+  phases, and Send. `background.ts` mirrors state to `chrome.storage`, routes
+  control messages to the recording tab, and takes screenshots. `Done — Send`
+  downloads the session JSON and opens the dashboard. Load unpacked from
+  `packages/extension/dist`; end-to-end demo: `npm run demo:e2e`. Dev harness
+  (overlay only): `http://localhost:5174/harness.html#teachonce-autostart`.
+- **shared** — `tokens.css`, `Icon`, types (`WorkflowSpecification` mirrors
+  `CONTRIBUTING.md`), and `SessionRecorder` (the rrweb wrapper).
+
+`SessionRecorder` (`packages/shared/src/recorder/SessionRecorder.ts`) wraps
+`rrweb.record` and tracks user-marked phase cuts + captures:
+
+```ts
+const rec = new SessionRecorder();               // uses PRIVACY_DEFAULTS
+rec.subscribe(({ status, eventCount, phaseCount }) => { /* ... */ });
+rec.start(workflowName);
+rec.markPhaseCut();          // split into a new business phase
+rec.markCapture(dataUri);    // attach a redacted screenshot
+await rec.runCountdown(3);   // re-record countdown
+const session = rec.stop();  // RecordedSession handoff payload
+rec.dispose();
+```
+
+Privacy defaults (`PRIVACY_DEFAULTS`) are applied to every session and must not be
+weakened: `maskAllInputs: true`, `maskTextClass: 'rr-mask'`,
+`blockClass: 'rr-block'`, `ignoreClass: 'rr-ignore'`, `collectFonts: false`.
+
+**rrweb limitation to keep in mind:** it records only the page its script runs
+in. Recording a user's activity on third-party sites needs a browser extension
+or instrumentation on each target app. Any feature description that implies
+otherwise is wrong.
+
+## Backend
+
+`backend/app/main.py` is still a Hello World FastAPI app. `app/core/config.py`
+holds pydantic-settings config for `mongodb_uri` and `minio_endpoint`.
+
+```bash
+cd backend
+poetry install --with dev
+poetry run uvicorn app.main:app --reload
+poetry run pytest -v
+```
+
+Full stack with Mongo and MinIO: `docker-compose up --build`. The compose file
+carries development credentials only.
+
+## Conventions
+
+Commit prefixes: `feat:` `fix:` `docs:` `refactor:` `test:` `chore:`.
+Branch names: `feature/<short-name>`, `fix/<short-name>`, `docs/<short-name>`.
+
+Before opening a Merge Request: the frontend builds, `pytest` passes, no
+credentials committed, new config documented in `.env.example`, UI changes come
+with a screenshot.
+
+## Hard rules
+
+- Never commit `.env`, API keys, tokens, or real company data. Use test
+  accounts and example data.
+- The AI workflow agent must never receive raw credentials — only capability-
+  scoped connection references.
+- Generated workflows start in test mode; destructive or external actions need
+  explicit approval.
+- Treat exported session JSON as sensitive.
+
+## Shared contract
+
+The recorder, editor, AI agents and the n8n adapter all speak one versioned
+workflow specification — the example lives in `CONTRIBUTING.md`. Any schema
+change is a breaking change and must be discussed in its Merge Request.

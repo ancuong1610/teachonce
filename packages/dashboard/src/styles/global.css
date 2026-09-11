@@ -1,0 +1,64 @@
+@import "@teachonce/shared/tokens.css";
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: var(--fs-body);
+  line-height: var(--lh-normal);
+  color: var(--c-text);
+  background: var(--c-bg);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Faint product-wide backdrop gradient seen across the Figma screens. */
+body {
+  background-image:
+    radial-gradient(1200px 800px at 15% -10%, rgba(255, 255, 255, 0.9), transparent 60%),
+    radial-gradient(1000px 700px at 100% 0%, rgba(228, 232, 228, 0.7), transparent 55%);
+  background-attachment: fixed;
+}
+
+h1,
+h2,
+h3,
+h4,
+p {
+  margin: 0;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+a {
+  color: inherit;
+}
+
+img {
+  max-width: 100%;
+  display: block;
+}
+
+:focus-visible {
+  outline: none;
+  box-shadow: var(--ring-focus);
+  border-radius: var(--r-sm);
+}
+
+::selection {
+  background: rgba(35, 194, 110, 0.24);
+}

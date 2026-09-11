@@ -1,0 +1,191 @@
+/* Self-contained styles for the Shadow-DOM overlay. No dependency on the host page. */
+
+:host {
+  --ink: #101012;
+  --text: #1c1c1f;
+  --text-2: #6c6c72;
+  --on-dark: #f6f6f7;
+  --rec: #ec4d3d;
+  --rec-bg: #fdecea;
+  --border: rgba(17, 17, 20, 0.1);
+  --surface: rgba(255, 255, 255, 0.94);
+  --radius: 14px;
+  --shadow: 0 6px 24px rgba(16, 16, 18, 0.16), 0 1px 3px rgba(16, 16, 18, 0.1);
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+
+  all: initial;
+}
+
+.to-root,
+.to-root *,
+.to-countdown,
+.to-countdown * {
+  box-sizing: border-box;
+  font-family: var(--font);
+}
+
+/* ---------- top-anchored toolbar ---------- */
+
+/* NOTE: `.to-countdown` must NOT be nested inside this element — a `transform`
+   creates a containing block for `position: fixed` descendants, which would
+   trap the full-screen dim overlay inside the toolbar's box. */
+.to-root {
+  position: fixed;
+  left: 50%;
+  top: 14px;
+  transform: translateX(-50%);
+  z-index: 2147483647;
+}
+
+.to-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 22px;
+  padding: 8px 8px 8px 18px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  -webkit-backdrop-filter: blur(16px) saturate(1.4);
+  backdrop-filter: blur(16px) saturate(1.4);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1;
+  user-select: none;
+}
+
+.to-bar--dim {
+  opacity: 0.9;
+}
+
+.to-rec {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--rec);
+}
+
+.to-rec-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--rec);
+  animation: to-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes to-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.to-time {
+  margin-left: -14px;
+  font-family: var(--mono);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.to-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 10px;
+  border: none;
+  background: transparent;
+  border-radius: 9px;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--text);
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.to-action > svg { color: var(--text-2); }
+
+.to-action:hover:not(:disabled) {
+  background: rgba(17, 17, 20, 0.06);
+}
+
+.to-action:disabled { opacity: 0.4; cursor: default; }
+
+.to-action--done > svg { color: var(--ink); }
+
+.to-action--failed { color: var(--rec); }
+.to-action--failed > svg { color: var(--rec); }
+
+.to-stop {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 16px;
+  border: none;
+  border-radius: 10px;
+  background: var(--ink);
+  color: var(--on-dark);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+.to-stop > svg { color: var(--on-dark); }
+.to-stop:hover { background: #2a2a31; }
+
+/* ---------- re-record countdown ---------- */
+
+.to-countdown {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 2147483646;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: rgba(24, 26, 28, 0.62);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+}
+
+.to-count {
+  font-size: clamp(96px, 16vw, 180px);
+  font-weight: 700;
+  line-height: 1;
+  color: #fff;
+  text-shadow: 0 8px 40px rgba(0, 0, 0, 0.4);
+}
+
+.to-count-title {
+  font-size: 22px;
+  font-weight: 600;
+  color: #fff;
+}
+
+.to-count-label {
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.to-count-cancel {
+  margin-top: 14px;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.to-count-cancel kbd {
+  font-family: var(--mono);
+  font-size: 11px;
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 4px;
+  padding: 2px 5px;
+  color: #fff;
+}

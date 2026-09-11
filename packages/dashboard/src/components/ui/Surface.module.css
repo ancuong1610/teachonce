@@ -1,0 +1,36 @@
+.surface {
+  border-radius: var(--r-xl);
+  border: 1px solid var(--c-border);
+}
+
+.panel {
+  background: var(--c-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.glass {
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  border-color: var(--glass-border);
+  box-shadow: var(--shadow-md);
+}
+
+.sunken {
+  background: var(--c-surface-sunken);
+  border-color: var(--c-border-soft);
+  box-shadow: none;
+}
+
+.p-none {
+  padding: 0;
+}
+.p-sm {
+  padding: var(--s-3);
+}
+.p-md {
+  padding: var(--s-4);
+}
+.p-lg {
+  padding: var(--s-6);
+}

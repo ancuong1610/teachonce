@@ -1,0 +1,42 @@
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-md);
+  cursor: pointer;
+  color: var(--c-text-secondary);
+  border: 1px solid transparent;
+  background: transparent;
+  transition:
+    background var(--dur) var(--ease),
+    color var(--dur) var(--ease),
+    border-color var(--dur) var(--ease);
+}
+
+.btn:hover {
+  color: var(--c-text);
+  background: rgba(17, 17, 20, 0.05);
+}
+
+.sm {
+  width: 30px;
+  height: 30px;
+}
+.md {
+  width: 38px;
+  height: 38px;
+}
+
+.default {
+  background: var(--c-surface);
+  border-color: var(--c-border);
+  box-shadow: var(--shadow-xs);
+}
+.default:hover {
+  border-color: var(--c-border-strong);
+}
+
+.plain {
+  background: transparent;
+  border-color: transparent;
+}

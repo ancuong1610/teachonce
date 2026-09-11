@@ -1,12 +1,37 @@
+# --- OS / editor ---
 .DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# --- Secrets ---
 .env
 .env.*
 !.env.example
+
+# --- Node / frontend ---
 node_modules/
 dist/
 build/
 coverage/
 .next/
+.vite/
+*.tsbuildinfo
+
+# --- Python / backend ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+*.egg-info/
+
+# --- Misc ---
 *.log
 *.local
-
+scripts/out/

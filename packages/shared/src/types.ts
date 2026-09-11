@@ -1,0 +1,222 @@
+/*
+ * Shared front-end types.
+ *
+ * `WorkflowSpecification` mirrors the versioned contract in CONTRIBUTING.md that the
+ * recorder, editor, AI agents and the n8n adapter all speak. Keep it in sync with that
+ * document; a schema change there is a breaking change here.
+ */
+
+export type WorkflowTriggerType = "email_received" | "schedule" | "manual";
+
+export interface WorkflowTrigger {
+  type: WorkflowTriggerType;
+  /** Human-readable cadence, e.g. "Daily · 09:00". */
+  label?: string;
+}
+
+export interface WorkflowStepSpec {
+  type: string;
+  source?: string;
+  field?: string;
+  requiresApproval?: boolean;
+  [key: string]: unknown;
+}
+
+export interface WorkflowSpecification {
+  name: string;
+  goal: string;
+  trigger: WorkflowTrigger;
+  steps: WorkflowStepSpec[];
+  /** Contract version; bumped on any breaking schema change. */
+  version?: string;
+}
+
+/* --- App-level view models (front-end only, backed by mocks for now) --- */
+
+export type WorkflowStatus = "running" | "active" | "paused" | "stopped" | "failed" | "draft";
+
+export interface WorkflowRun {
+  id: string;
+  startedAt: string;
+  outcome: "success" | "failed" | "running";
+  summary: string;
+  duration?: string;
+  hasEvidence?: boolean;
+}
+
+export interface WorkflowStepView {
+  id: string;
+  index: number;
+  title: string;
+  caption: string;
+  state: "done" | "current" | "upcoming";
+}
+
+export interface Workflow {
+  id: string;
+  name: string;
+  description: string;
+  icon: "user-plus" | "table" | "mail" | "bot";
+  status: WorkflowStatus;
+  triggerLabel: string;
+  lastRunLabel: string;
+  successRate: number;
+  spec: WorkflowSpecification;
+  steps: WorkflowStepView[];
+  currentStepIndex: number;
+  currentStepDetail: string;
+  runs: WorkflowRun[];
+}
+
+/* --- Recorder overlay (browser extension) --- */
+
+/** Visual state of the injected overlay toolbar. */
+export type OverlayStatus = "idle" | "recording" | "capture-feedback" | "countdown";
+
+/** Backwards-compatible alias used by the toolbar component. */
+export type RecorderStatus = Exclude<OverlayStatus, "idle">;
+
+/** A phase as it stands mid-recording, for the side panel / toolbar to render. */
+export interface LivePhase {
+  id: string;
+  index: number;
+  title: string;
+  captureCount: number;
+  durationMs: number;
+  /** data-URI thumbnails, newest last. */
+  thumbs: string[];
+}
+
+export interface RecorderState {
+  status: OverlayStatus;
+  /** rrweb events captured so far. */
+  eventCount: number;
+  /** phase-cut markers so far. */
+  phaseCount: number;
+  /** capture markers so far. */
+  captureCount: number;
+  startedAt: number | null;
+  /** current value while `status === "countdown"`, otherwise 0. */
+  countdownValue: number;
+  /** label shown under the countdown number, e.g. "Phase 1 · Open member list". */
+  countdownLabel: string;
+  /** phases so far, in order. */
+  phases: LivePhase[];
+  /** id of the phase currently being recorded into. */
+  activePhaseId: string | null;
+  workflowName: string;
+}
+
+/** A phase boundary the user marked with "Phase Cut" during recording. */
+export interface PhaseMarker {
+  id: string;
+  /** rrweb event timestamp (ms) where the phase begins. */
+  at: number;
+  title: string;
+}
+
+/** An evidence screenshot the user requested with "Capture". */
+export interface CaptureMarker {
+  id: string;
+  at: number;
+  phaseId: string;
+  /** data-URI thumbnail (redacted). */
+  thumb: string;
+}
+
+/**
+ * The handoff payload written by the extension and read by the dashboard's
+ * Phase review screen. `events` is the raw rrweb stream (see rrweb `eventWithTime`).
+ */
+export interface RecordedSession {
+  id: string;
+  version: "1.0";
+  workflowName: string;
+  href: string;
+  startedAt: number;
+  endedAt: number;
+  events: unknown[];
+  phases: PhaseMarker[];
+  captures: CaptureMarker[];
+  privacy: RecorderPrivacyOptions;
+}
+
+export interface RecorderPrivacyOptions {
+  maskAllInputs: boolean;
+  maskTextClass: string;
+  blockClass: string;
+  ignoreClass: string;
+  collectFonts: boolean;
+}
+
+/* --- Extension messaging (background <-> content <-> popup) --- */
+
+export type ExtensionMessage =
+  | { type: "TEACHONCE_START"; workflowName?: string }
+  | { type: "TEACHONCE_STOP" }
+  | { type: "TEACHONCE_PHASE_CUT" }
+  | { type: "TEACHONCE_CAPTURE" }
+  | { type: "TEACHONCE_RENAME_PHASE"; id: string; title: string }
+  | { type: "TEACHONCE_RERECORD"; phaseId: string }
+  | { type: "TEACHONCE_CANCEL_RERECORD" }
+  | { type: "TEACHONCE_STATE"; state: RecorderState }
+  | { type: "TEACHONCE_SESSION"; session: RecordedSession }
+  | { type: "TEACHONCE_QUERY_STATE" };
+
+/* --- Phase review --- */
+
+export interface PhaseEvidence {
+  id: string;
+  /** data-URI or asset path for the redacted screenshot thumbnail. */
+  thumb: string;
+  redacted: boolean;
+}
+
+export interface RecordedPhase {
+  id: string;
+  index: number;
+  title: string;
+  durationLabel: string;
+  imageCount: number;
+  evidence: PhaseEvidence[];
+  redactionsApplied: boolean;
+}
+
+export interface PhaseReviewSession {
+  workflowName: string;
+  phases: RecordedPhase[];
+  totalImages: number;
+  totalDurationLabel: string;
+}
+
+/* --- Test lab --- */
+
+export interface TestStep {
+  id: string;
+  index: number;
+  title: string;
+  kind: string;
+  state: "passed" | "current" | "upcoming";
+}
+
+export interface TestActivityEntry {
+  id: string;
+  time: string;
+  title: string;
+  detail: string;
+  level: "success" | "progress" | "info";
+}
+
+export interface TestLabSession {
+  workflowName: string;
+  environmentLabel: string;
+  connected: boolean;
+  steps: TestStep[];
+  checkedCount: number;
+  sandboxUrl: string;
+  sampleData: { name: string; email: string; role: string; workspace: string };
+  roleOptions: string[];
+  workspaceOptions: string[];
+  activity: TestActivityEntry[];
+  consoleLines: string[];
+}

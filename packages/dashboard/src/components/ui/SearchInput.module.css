@@ -1,0 +1,40 @@
+.wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.icon {
+  position: absolute;
+  left: var(--s-3);
+  color: var(--c-text-muted);
+  pointer-events: none;
+}
+
+.input {
+  width: 100%;
+  height: 38px;
+  padding: 0 var(--s-3) 0 var(--s-8);
+  font: inherit;
+  font-size: var(--fs-body);
+  color: var(--c-text);
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-md);
+  transition:
+    border-color var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease);
+}
+
+.input::placeholder {
+  color: var(--c-text-muted);
+}
+
+.input:focus-visible {
+  border-color: var(--c-focus);
+  box-shadow: var(--ring-focus);
+}
+
+.input::-webkit-search-cancel-button {
+  appearance: none;
+}

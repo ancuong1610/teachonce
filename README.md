@@ -64,9 +64,16 @@ teachonce/
 │   ├── architecture.md
 │   ├── mvp-backlog.md
 │   └── product-requirements.md
+├── packages/                # npm workspaces (feature/frontend-ui)
+│   ├── dashboard/           # React + Vite web app: workflow library, phase review, test lab
+│   ├── extension/           # Chrome MV3 recorder — overlay injected on any tab (rrweb)
+│   └── shared/              # design tokens, Icon set, shared types, SessionRecorder
 ├── .gitignore
 └── README.md
 ```
+
+Install once at the root (`npm install`), then `npm run dev:dashboard` or
+`npm run dev:extension`. See each package's README.
 
 ## Proposed technology
 
