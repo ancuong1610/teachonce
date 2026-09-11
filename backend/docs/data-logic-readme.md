@@ -28,15 +28,17 @@ Không lưu raw `rrweb_events` trực tiếp trong database. Database chỉ gi�
 
 1. User record task trong frontend bằng rrweb.
 2. Raw rrweb replay được lưu vào MinIO.
-3. Backend lưu metadata vào `recording_sessions` và `rrweb_recordings`.
-4. Screenshot được lưu vào MinIO, metadata nằm trong `screen_captures`.
-5. Hệ thống chuyển rrweb thành business events trong `recorded_events`.
-6. AI/logic gom events thành `business_phases` và `goal_summaries`.
-7. Workflow chính nằm trong `workflow_specifications`, gồm `steps_json` và `n8n_workflow_json`.
+3. Backend lưu metadata (kèm `rrweb_ref`, trạng thái Privacy Review, `locale`/`timezone`) vào `recording_sessions`.
+4. Backend chuyển rrweb thành action chuẩn hoá trong `recorded_events` (đúng field bắt buộc của `NormalizedAction`, phần còn lại gói trong `payload` jsonb thay vì tách nhiều cột).
+5. Backend đóng gói `recorded_events` của session thành một `Structured Interaction Packet v1` gửi cho AI.
+6. AI trả về Process Draft/Clarification, backend lưu thành `business_phases` và các cột `goal_*` trên `workflow_specifications`.
+7. Sau khi user xác nhận, AI trả về Workflow IR + n8n Artifact; backend lưu vào `workflow_specifications.steps_json`/`n8n_workflow_json` (lưu nguyên JSON, không tách cột version/validation riêng).
 8. Workflow được chạy thử trong `test_runs`.
 9. Nếu có side effect thật, hệ thống tạo `approvals`.
 10. Khi được duyệt, workflow chạy thật và ghi vào `executions`.
 11. Các hành động quan trọng được lưu trong `audit_events`.
+
+Bản này đã được rút gọn theo phản hồi của team (14 bảng ban đầu bị đánh giá là overkill cho hackathon): gộp `rrweb_recordings`/`goal_summaries` vào bảng cha, bỏ `recording_phases` (dùng 2 cột đơn giản thay vì bảng revision riêng) và bỏ `screen_captures` (chưa cần cho demo). Chi tiết field-by-field nằm trong [`database-schema.md`](database-schema.md).
 
 ## Cách xem ảnh schema
 
@@ -83,9 +85,14 @@ Collections checked: 14
 MinIO objects checked: 4
 ```
 
+`check-sample-data.ps1` vẫn kiểm tra data mẫu theo shape 14-collection cũ (`rrweb_recordings`, `goal_summaries`, `screen_captures` tách riêng) — **chưa đồng bộ** với `schema.sql`/`database-schema.md` đã rút gọn còn 11 bảng. Đây là việc tồn đọng cần làm ở lượt sau: viết lại `mongodb-minio-recording-sample.json` và `check-sample-data.ps1` theo đúng 11 bảng mới.
+
 ## Ghi chú MVP
 
 - Chưa cần `workflow_versions`; MVP lưu workflow hiện tại trong `workflow_specifications.n8n_workflow_json`.
 - Chưa cần `workspace_members` hoặc sharing table.
-- Chưa cần bảng riêng cho connector catalog; để trong code/config cho tới khi danh sách connector lớn hơn.
+- Chưa cần bảng riêng cho connector catalog; capability/credential type được validate ở tầng ứng dụng theo `ai/capability-catalog/mvp-capabilities.json`, không phải bảng/FK riêng.
 - Chưa test integration thật với MongoDB/MinIO; hiện tại là test offline để team review data shape nhanh.
+- Các cột `goal_*` trên `workflow_specifications` chưa được đối chiếu với `ai/schemas/clarification.schema.json` — coi là tạm thời.
+- Demo path xác nhận theo capability catalog là **Gmail → Google Sheets**, không phải Outlook/Excel như ví dụ ở README gốc.
+- `mongodb-minio-recording-sample.json` và `check-sample-data.ps1` còn theo shape 14-collection cũ, chưa cập nhật theo schema rút gọn (xem ghi chú ở mục "Cách test").

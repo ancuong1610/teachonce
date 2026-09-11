@@ -10,11 +10,8 @@ $tables = @(
   'users',
   'workspaces',
   'recording_sessions',
-  'rrweb_recordings',
-  'screen_captures',
   'recorded_events',
   'workflow_specifications',
-  'goal_summaries',
   'business_phases',
   'connections',
   'test_runs',
@@ -35,8 +32,8 @@ $required = @(
   'FOREIGN KEY \(session_id\) REFERENCES recording_sessions\(id\)',
   'FOREIGN KEY \(workflow_spec_id\) REFERENCES workflow_specifications\(id\)',
   'rrweb_ref TEXT',
-  'image_ref TEXT',
-  'normalized_payload JSONB',
+  "kind TEXT NOT NULL CHECK \(kind IN \('navigate', 'click', 'type', 'select', 'download', 'upload', 'submit', 'wait'\)\)",
+  'connection_ref TEXT NOT NULL UNIQUE',
   'n8n_workflow_json JSONB',
   'side_effect_preview JSONB'
 )
@@ -55,8 +52,16 @@ if ($schema -match 'CREATE TABLE IF NOT EXISTS rrweb_events') {
   throw "rrweb_events should not exist when raw rrweb is stored in MinIO"
 }
 
-if ($schema -match 'redacted_payload') {
-  throw "recorded_events should use normalized_payload after rrweb raw storage moved to MinIO"
+if ($schema -match 'CREATE TABLE IF NOT EXISTS recording_phases') {
+  throw "recording_phases should not exist in the lean MVP schema; use recorded_events.phase_id/phase_revision instead"
+}
+
+if ($schema -match 'CREATE TABLE IF NOT EXISTS screen_captures') {
+  throw "screen_captures should not exist in the lean MVP schema; it is deferred until after the hackathon"
+}
+
+if ($schema -match 'normalized_payload') {
+  throw "recorded_events should use the payload jsonb column (NormalizedAction shape), not normalized_payload"
 }
 
 'Schema check passed'
