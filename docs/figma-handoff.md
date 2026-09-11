@@ -38,8 +38,8 @@ Smoke test before step 1 — ask for node `27:146` in file `wHW7yvfWCqiJ8XblysAj
 | 01 — Foundations | `2:2` | Tokens |
 | 02 — Core Components | `2:3` | Generic primitives |
 | 03 — TeachOnce Components | `2:4` | Product components |
-| 04 — Interaction Patterns | `2:5` | Motion + material lab |
-| 05 — Product Screens | `2:6` | 30 full screens |
+| 04 — Interaction Patterns | `2:5` | **Behaviour spec for the page-03 toolbar. Defines no components of its own** — all ten instances on it resolve to `Recorder Toolbar (27:146)`. |
+| 05 — Product Screens | `2:6` | 30 full screens — **this is where stages begin** |
 | 06 — Prototype Flows | `2:7` | Click-through frames |
 | 07 — Developer Handoff | `2:8` | **The team's binding contract** |
 
@@ -71,7 +71,7 @@ Missing screens vs page 05: everything except Workflow Library and Test Lab.
 
 ---
 
-# Phase A — components (pages 01→04)
+# Phase A — components (pages 01→03, behaviour annotated by 04)
 
 ## Step 1 · Page 01 Foundations → `packages/shared` — **EXTEND + RECONCILE**
 
@@ -118,6 +118,14 @@ Locked:
 - Inert = component opacity `0.62`, toggle `0.7`.
 - REC dot pulses on 1.8 s; timer uses tabular figures.
 
+**Behaviour comes from page 04, not from a second component.** Frame `99:8` is the annotation layer for this exact component set: eight state cards, each an instance of a `27:146` variant, carrying trigger → result and a behaviour note, plus implementation notes `99:280` (MOTION / ACCESSIBILITY / HANDOFF / BOUNDARY). Build the toolbar and its motion together, from page 03 for form and page 04 for behaviour.
+
+Per `195:4`: hover 140 ms ease-out (tint/elevation only), pressed 140 ms ease-in (translateY 1 px), panels 200 ms ease-out. Honour `prefers-reduced-motion` by swapping transforms and pulses for instant state changes.
+
+Two traps on page 04:
+- The card labelled "Reduced transparency" (`99:262`) is **not a new state** — it is an instance of `State=Inert` (`27:128`). There are eight toolbar states, not nine. What the card documents is the reduced-transparency *rendering* of Inert: opaque surface, stronger border, no blur — implement it as a media-query fallback, not a variant.
+- `94:627` on the "Phase Cut confirmed" card is a stray **remote** "Liquid Glass — Notification — Light" instance, visible at 35 % opacity and sized exactly over the toolbar. The toolbar component already contains its own gloss layer at 35 %, so that one card renders double-glossed. Ignore it; it is canvas litter, not spec.
+
 ### 3b. Record Countdown — EXTEND
 Set `30:98`; Count 3 `30:2` / 2 `30:34` / 1 `30:66`. 1280×720, scrim `#252a31` @ 82 %, numeral 190 px **solid white**, caption "Ready to record" 20 px, input guard 15 px white @ 80 %. ~700 ms per numeral, Esc cancels, Inert toolbar renders **above** the scrim.
 
@@ -148,13 +156,11 @@ Trigger Schedule `43:170` · Run Status `44:145` · Workflow Row `45:235` · Pha
 - Recent Run Row exposes `Timestamp`, `Message`, `Duration`, `Action label` as **text props** — the variant preview shows one shared default string, so drive copy from data, never from the variant.
 - `HorizontalStepper` already exists — check it against Phase Timeline `51:239` rather than adding a second stepper.
 
-## Step 4 · Page 04 Interaction Patterns — wire the motion
+## Step 4 · Gate
 
-Frame `99:8`: eight state cards with preview instances (`99:44`) plus implementation notes `99:280`. One extra state lives only here: **Reduced transparency** `99:252` — opaque surface, stronger border, no blur.
+Page 04 is not a build step — its content is folded into 3a above.
 
-Per `195:4`: hover 140 ms ease-out (tint/elevation only), pressed 140 ms ease-in (translateY 1 px), panels 200 ms ease-out. Honour `prefers-reduced-motion` by swapping transforms and pulses for instant state changes.
-
-**Gate: do not start phase B until every component renders all its states from props and matches its Figma screenshot.**
+**Do not start phase B until every component renders all its states from props and matches its Figma screenshot**, and `npm run typecheck` is clean.
 
 ---
 
@@ -199,4 +205,5 @@ Run the three checklists in `195:5` — Recorder + Review, Workflow Manager, Tes
 
 - Phase Card has no Hover variant although the row is clickable.
 - Reviewing's disabled CTA relies on the "Review needed" footer status alone — no inline hint for what unlocks it.
-- Pages 01, 02, 04, 05 and 06 have not been audited for internal inconsistencies the way page 03 was. Expect some drift between a screen on page 05 and the component it should be instancing.
+- `94:627` — the stray remote gloss layer double-glossing the Phase Cut card on page 04. Someone should delete it from the canvas.
+- Pages 01, 02, 05 and 06 have not been audited for internal inconsistencies the way page 03 was. Expect some drift between a screen on page 05 and the component it should be instancing.
