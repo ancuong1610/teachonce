@@ -5,7 +5,9 @@ from pathlib import Path
 import pytest
 from jsonschema import ValidationError as JsonSchemaValidationError
 from jsonschema.validators import Draft202012Validator
+from pydantic import BaseModel
 
+from teachonce_ai.contracts import schema_export
 from teachonce_ai.contracts.schema_export import export_schemas
 
 SCHEMA_FILENAMES = {
@@ -15,6 +17,41 @@ SCHEMA_FILENAMES = {
     "workflow-ir.schema.json",
     "n8n-artifact.schema.json",
 }
+
+
+class DummyV1(BaseModel):
+    pass
+
+
+class DummyV2(BaseModel):
+    pass
+
+
+def test_v1_and_v2_versions_coexist_without_relaxing_v1():
+    from pydantic import TypeAdapter, ValidationError
+
+    from teachonce_ai.contracts.common import SchemaVersion, SchemaVersionV2
+
+    assert TypeAdapter(SchemaVersion).validate_python("1.0.0") == "1.0.0"
+    assert TypeAdapter(SchemaVersionV2).validate_python("2.0.0") == "2.0.0"
+    with pytest.raises(ValidationError):
+        TypeAdapter(SchemaVersion).validate_python("2.0.0")
+    with pytest.raises(ValidationError):
+        TypeAdapter(SchemaVersionV2).validate_python("1.0.0")
+
+
+def test_schema_id_uses_each_definition_version(tmp_path: Path, monkeypatch):
+    definitions = (
+        schema_export.SchemaDefinition("dummy-v1.schema.json", "1.0.0", DummyV1),
+        schema_export.SchemaDefinition("dummy-v2.schema.json", "2.0.0", DummyV2),
+    )
+    monkeypatch.setattr(schema_export, "SCHEMAS", definitions)
+
+    for definition, path in zip(definitions, export_schemas(tmp_path), strict=True):
+        schema = json.loads(path.read_text())
+        assert schema["$id"] == (
+            f"https://teachonce.dev/schemas/{definition.contract_version}/{path.name}"
+        )
 
 
 def test_committed_schemas_match_models(tmp_path: Path):
