@@ -1,0 +1,300 @@
+/* Evidence Inspector 133:436.
+ *
+ * Figma draws it at a fixed 1080x650 inside a 1280x720 frame. Here the modal
+ * keeps those as its maximum and shrinks with the viewport: an evidence image
+ * is the one thing in this product that always wants the largest box available.
+ * Header 72, footer 76 and the 16px canvas inset are the frame's numbers.
+ */
+
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  /* 131:376 — rgba(14,16,19,0.48) with a Figma blur of 9. Figma's background
+     blur radius runs about twice the CSS one, so 9 becomes 4.5. */
+  background: rgba(14, 16, 19, 0.48);
+  -webkit-backdrop-filter: blur(4.5px);
+  backdrop-filter: blur(4.5px);
+}
+
+/* Inspector Modal 131:377 */
+.modal {
+  display: flex;
+  flex-direction: column;
+  width: 1080px;
+  max-width: 100%;
+  height: 650px;
+  max-height: 100%;
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  border-radius: 22px;
+  overflow: hidden;
+  background: rgba(250, 251, 252, 0.94);
+  box-shadow:
+    0 24px 64px rgba(10, 13, 18, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+/* Header 131:378 — h72, everything on one line. */
+.header {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 72px;
+  flex: none;
+  padding: 0 24px;
+  background: rgba(255, 255, 255, 0.32);
+}
+
+.heading {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 22px;
+  color: #1f2429; /* ~ --color-text-primary #202328 */
+}
+
+.subtitle {
+  margin: 2px 0 0;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 15px;
+  color: #6b737d; /* ~ --color-text-meta #777f8b */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.pagerBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  font-size: 15px;
+  line-height: 1;
+  color: #4d545e;
+  cursor: pointer;
+}
+
+.pagerBtn:hover:not(:disabled) {
+  background: var(--color-action-pressed);
+}
+
+.pagerBtn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.pagerCount {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 15px;
+  color: #4d545e;
+  font-variant-numeric: tabular-nums;
+}
+
+.mode {
+  margin: 0;
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 15px;
+  color: #38404a;
+}
+
+.close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  font-size: 26px;
+  line-height: 1;
+  color: #424a54;
+  cursor: pointer;
+}
+
+.close:hover {
+  background: var(--color-action-pressed);
+}
+
+.pagerBtn:focus-visible,
+.close:focus-visible {
+  outline: none;
+  box-shadow: var(--effect-focus-ring);
+}
+
+/* Evidence Canvas 131:379 — inset 16, radius 14, on #ecf0f4 so a capture that
+   does not fill the box still reads as a framed page. */
+.canvas {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0 16px;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #ecf0f4;
+  touch-action: none;
+}
+
+.canvas[data-editing] {
+  cursor: crosshair;
+}
+
+.capture {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Censor Selection / Active 133:392. Translucent while editing so you can see
+   what is being covered; opaque in preview, because that is what gets saved. */
+.region {
+  position: absolute;
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  border-radius: 7px;
+  background: rgba(20, 23, 28, 0.72);
+  box-shadow: 0 3px 10px rgba(20, 26, 36, 0.3);
+}
+
+.canvas:not([data-editing]) .region {
+  border-color: transparent;
+  background: #14171c;
+  box-shadow: none;
+}
+
+/* Resize handles 133:394-397 — 8px, white with a #262b33 hairline. */
+.handle {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  border: 1px solid #262b33;
+  border-radius: 50%;
+  background: #ffffff;
+}
+
+.handle[data-cx="0"] {
+  left: -4px;
+}
+.handle[data-cx="1"] {
+  right: -4px;
+}
+.handle[data-cy="0"] {
+  top: -4px;
+}
+.handle[data-cy="1"] {
+  bottom: -4px;
+}
+
+.handle[data-cx="0"][data-cy="0"],
+.handle[data-cx="1"][data-cy="1"] {
+  cursor: nwse-resize;
+}
+.handle[data-cx="1"][data-cy="0"],
+.handle[data-cx="0"][data-cy="1"] {
+  cursor: nesw-resize;
+}
+
+/* An 8px dot is well under the 44px hit target, so each handle carries an
+   invisible one around it. */
+.handle::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 44px;
+  height: 44px;
+  transform: translate(-50%, -50%);
+}
+
+/* Footer 131:380 — h76. */
+.footer {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 76px;
+  flex: none;
+  padding: 0 24px;
+  background: rgba(255, 255, 255, 0.76);
+}
+
+.instruction {
+  margin: 0;
+  flex: 1 1 auto;
+  font-size: 12px;
+  line-height: 16px;
+  color: #59616b; /* ~ --color-text-status #5c6470 */
+}
+
+/* The frame overrides the Small button to 40 tall and fixes each width. */
+.actions {
+  display: flex;
+  gap: 8px;
+  flex: none;
+}
+
+.actions button {
+  height: 40px;
+  min-width: 92px;
+}
+
+.actions button:nth-child(3) {
+  min-width: 112px;
+}
+
+.actions button:nth-child(4) {
+  min-width: 128px;
+}
+
+@media (max-width: 900px) {
+  .backdrop {
+    padding: 0;
+  }
+  .modal {
+    height: 100%;
+    max-height: 100%;
+    border-radius: 0;
+  }
+  .header,
+  .footer {
+    flex-wrap: wrap;
+    height: auto;
+    padding: 12px 16px;
+  }
+  .canvas {
+    margin: 0 12px;
+  }
+  .actions {
+    flex: 1 1 auto;
+    justify-content: flex-end;
+  }
+}

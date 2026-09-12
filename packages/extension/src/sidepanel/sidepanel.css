@@ -41,8 +41,9 @@ body {
   min-height: 128px;
   padding: 18px 20px 14px;
   background: rgba(255, 255, 255, 0.78);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
+  /* Figma blur 12; its background-blur radius runs about twice the CSS one. */
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
 }
 
 .sp__brandRow {
@@ -259,7 +260,7 @@ body {
   width: 64px;
   height: 44px;
   overflow: hidden;
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-subtle);
   border-radius: 8px;
   background: linear-gradient(to right, #edf2fa, #d1dbeb);
 }
@@ -330,7 +331,7 @@ body {
 
 .sp__act {
   padding: 7px 12px;
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-subtle);
   border-radius: 9px;
   background: var(--color-surface-default);
   font-size: 12px;
@@ -399,8 +400,9 @@ body {
   padding: 12px 20px 14px;
   border-top: 1px solid var(--color-border-divider);
   background: rgba(255, 255, 255, 0.86);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
+  /* Figma blur 12; its background-blur radius runs about twice the CSS one. */
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
 }
 
 .sp__summary {

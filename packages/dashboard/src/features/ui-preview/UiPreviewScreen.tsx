@@ -5,6 +5,12 @@ import {
   Button,
   IconButton,
   ResizablePanel,
+  EvidenceThumbnail,
+  TestStepRow,
+  CreateWorkflowSetup,
+  EvidenceInspector,
+  type CensorRegion,
+  type InspectorMode,
   SelectField,
   Sheet,
   StatusPill,
@@ -13,6 +19,7 @@ import {
   Toggle,
   Tooltip,
 } from "@/components/ui";
+import { SAMPLE_CAPTURE } from "./sampleCapture";
 import styles from "./UiPreviewScreen.module.css";
 
 /*
@@ -35,6 +42,13 @@ const TONE_LABEL: Record<(typeof TONES)[number], string> = {
 export function UiPreviewScreen() {
   const [on, setOn] = useState(true);
   const [text, setText] = useState("Anna Demo");
+  const [setupName, setSetupName] = useState("");
+  const [setupGoal, setSetupGoal] = useState("");
+  const [inspecting, setInspecting] = useState(false);
+  const [regions, setRegions] = useState<CensorRegion[]>([
+    { id: "seed", x: 0.326, y: 0.436, w: 0.204, h: 0.072 },
+  ]);
+  const [inspectorMode, setInspectorMode] = useState<InspectorMode>("editing");
 
   return (
     <div className={styles.page}>
@@ -153,6 +167,86 @@ export function UiPreviewScreen() {
           </ResizablePanel>
         </div>
         <p className={styles.note}>Scroll the sheet — the header separates itself. Drag the panel handle.</p>
+      </section>
+
+      <section className={styles.block}>
+        <h2>Evidence Thumbnail — 35:95</h2>
+        <div className={styles.evidence}>
+          <EvidenceThumbnail label="Member list, step 1" />
+          <EvidenceThumbnail label="Invite form, step 2" selected />
+          <EvidenceThumbnail label="Confirmation, step 3" redacted />
+        </div>
+        <p className={styles.note}>
+          Hover the first for the inspection overlay. Default, Selected and Redacted are shown;
+          Hover has no separate instance because it is CSS.
+        </p>
+      </section>
+
+      <section className={styles.block}>
+        <h2>Test Step Row — 75:225</h2>
+        <div className={styles.evidence}>
+          <TestStepRow step="1" title="Open member list" actionType="Navigate action" />
+          <TestStepRow step="2" title="Open invite form" actionType="Click action" state="active" />
+          <TestStepRow step="3" title="Fill the details" actionType="Type action" state="passed" />
+          <TestStepRow step="4" title="Send the invitation" actionType="Click action" state="failed" />
+        </div>
+        <p className={styles.note}>
+          The violet is page 04's own — nothing else in TeachOnce uses it. Logged for review.
+        </p>
+      </section>
+
+      <section className={styles.block}>
+        <h2>Create Workflow Setup — 170:501</h2>
+        <div className={styles.evidence}>
+          <CreateWorkflowSetup
+            name={setupName}
+            goal={setupGoal}
+            onNameChange={setSetupName}
+            onGoalChange={setSetupGoal}
+            onCancel={() => {
+              setSetupName("");
+              setSetupGoal("");
+            }}
+            onStart={() => undefined}
+          />
+        </div>
+        <p className={styles.note}>
+          Empty 170:455 and Filled 170:478 are the same card: type in both fields and the
+          primary action unlocks, per the component's own contract.
+        </p>
+      </section>
+
+      <section className={styles.block}>
+        <h2>Evidence Inspector — 133:436</h2>
+        <Button
+          variant="primary"
+          onClick={() => {
+            setInspectorMode("editing");
+            setInspecting(true);
+          }}
+        >
+          Open the inspector
+        </Button>
+        <p className={styles.note}>
+          Drag across the capture to censor, grab a corner to resize, then Preview. Editing
+           131:375 masks are translucent so you can see what you are covering; Preview 133:398
+          masks are opaque, because that is what gets saved.
+        </p>
+        {inspecting && (
+          <EvidenceInspector
+            src={SAMPLE_CAPTURE}
+            context="Phase 1 · Open member list"
+            index={1}
+            total={3}
+            regions={regions}
+            onRegionsChange={setRegions}
+            mode={inspectorMode}
+            onModeChange={setInspectorMode}
+            onCancel={() => setInspecting(false)}
+            onSave={() => setInspecting(false)}
+            onClose={() => setInspecting(false)}
+          />
+        )}
       </section>
     </div>
   );

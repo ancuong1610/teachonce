@@ -1,0 +1,127 @@
+/* Test Step Row 75:225 — 260x72, radius 13, padding 12, gap 11.
+ *
+ * Literal hexes below are page-04 values that have no token because they are
+ * near-duplicates of one that already exists. Each is named against the token
+ * it nearly repeats, so the reconciliation has somewhere to start.
+ */
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 260px;
+  height: 72px;
+  padding: 12px;
+  border: 1px solid #e1e5eb; /* ~ --color-border-card #e1e4e8 */
+  border-radius: 13px;
+  background: var(--color-surface-default);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--motion-fast) ease,
+    background var(--motion-fast) ease;
+}
+
+.row:focus-visible {
+  outline: none;
+  box-shadow: var(--effect-focus-ring);
+}
+
+/* Active 75:206 — a 1.5px border, a tinted ground and an inverted indicator.
+   The extra 0.5px comes out of the padding so the row does not move. */
+.row[data-state="active"] {
+  padding: 11.5px;
+  border: 1.5px solid #5753d9;
+  background: #f8f8ff;
+}
+
+/* Passed 75:213 keeps the white ground; only the indicator changes. */
+.row[data-state="passed"] {
+  border-color: var(--color-border-default);
+}
+
+/* Failed 75:219 */
+.row[data-state="failed"] {
+  border-color: #f0b7b2; /* ~ the #ff8a8f of Phase Card Re-recording */
+  background: #fff8f7;
+}
+
+/* Step indicator 75:201 — 32px. */
+.indicator {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  background: #f2f4f7; /* ~ the #f1f2f4 of Phase Index 33:55 */
+  color: #667085; /* ~ --color-text-status #5c6470 */
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.row[data-state="active"] .indicator {
+  background: #5753d9;
+  color: var(--color-text-inverse);
+}
+
+.row[data-state="passed"] .indicator {
+  background: #ecfdf3; /* ~ the #eaf9f1 of Phase Index Completed 33:76 */
+  color: var(--color-success-text);
+}
+
+.row[data-state="failed"] .indicator {
+  background: #fff1f0; /* ~ --color-record-surface */
+  color: var(--color-danger);
+}
+
+/* Step copy 75:203 — gap 4. */
+.copy {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.title {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 16px;
+  color: #111827; /* ~ --color-text-primary #202328 */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.action {
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 16px;
+  color: #667085;
+}
+
+/* 75:212 */
+.live {
+  flex: none;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.45px;
+  color: #5753d9;
+}
+
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .row {
+    transition-duration: 1ms;
+  }
+}

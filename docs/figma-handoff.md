@@ -201,6 +201,34 @@ which stubs `chrome.*` and drives all six variants plus the start screen.
 ### 3d. Supporting components — NEW
 Phase Card `33:94` (Default, Selected, Completed, Re-recording — **no Hover variant exists, ask before inventing one**) · Evidence Thumbnail `35:95` · Evidence Inspector `133:436` (Editing, Preview) · Create Workflow Setup `170:501` (Empty, Filled) · Test Step Row `75:225`.
 
+**Built.** Phase Card shipped with 3c in the extension's side panel; the other four
+are in `packages/dashboard/src/components/ui/`, all four previewed on `/ui`.
+
+| Component | Where | Notes |
+|---|---|---|
+| Evidence Thumbnail `35:95` | dashboard UI kit | 160x100. Hover is CSS, so the props are `selected` and `redacted`. Figma exports Default as one flattened SVG; every layer of it is spelled out in the other three variants, so it is drawn from those rather than from an asset URL that expires in a week. |
+| Test Step Row `75:225` | dashboard UI kit | 260x72. Figma's own description states the rule it follows: state is carried by border, indicator and label, not colour. |
+| Create Workflow Setup `170:501` | dashboard UI kit | 520 wide. Empty and Filled are one card: Figma's description says "Start stays disabled until both fields are present", so the variants are a rule, not two components. Composes the page-02 Text Input, Textarea and Buttons. |
+| Evidence Inspector `133:436` | dashboard UI kit | 1080x650 modal. Drag to censor, corner handles resize, Preview flattens the masks, Save emits them. |
+
+Three things the frames did not say, decided here:
+
+- **Censor regions are fractions of the image, never pixels.** A capture is shown
+  at whatever size the modal happens to be, so a pixel rectangle lands somewhere
+  else next time and somewhere else again at full resolution.
+- **The Editing mask is translucent, the Preview mask is opaque.** `rgba(20,23,28,0.72)`
+  lets you read the text underneath, which is right while you are aiming and wrong
+  once it represents what gets saved.
+- **The component only draws the masks.** Whoever consumes `onSave` has to burn
+  them into the image. An overlay on an intact capture is not redaction, and the
+  repo's hard rules treat exported session data as sensitive.
+
+Two affordances in the header are text nodes in Figma — the `‹ 1 / 3 ›` pager and
+the `×` — and ship as real buttons with accessible names.
+
+Backdrop blur is now the 2x rule everywhere (`blur(9)` in Figma is `blur(4.5px)` in
+CSS). The side panel and the setup card had been taking the Figma number raw.
+
 ### 3e. Workflow Library set — `packages/dashboard` — EXTEND
 Trigger Schedule `43:170` · Run Status `44:145` · Workflow Row `45:235` · Phase Step `50:164` · Phase Timeline `51:239` · Recent Run Row `52:236`.
 

@@ -1,0 +1,110 @@
+/* Create Workflow Setup 170:501 — 520 wide, radius 22, padding 24/24/20, gap 18. */
+
+.card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  width: 520px;
+  max-width: 100%;
+  padding: 24px 24px 20px;
+  border: 1px solid #d7dde6; /* ~ --color-border-default #dde2ea */
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.92);
+  /* Figma blur 14; its background-blur radius runs about twice the CSS one. */
+  -webkit-backdrop-filter: blur(7px);
+  backdrop-filter: blur(7px);
+  box-shadow:
+    0 18px 20px rgba(13, 18, 26, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+/* Header 170:479 — gap 5. */
+.header {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 26px;
+  color: #1d2433; /* ~ --color-text-primary #202328 */
+}
+
+.subtitle {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 18px;
+  color: #667085; /* ~ --color-text-status #5c6470 */
+}
+
+/* Form 170:482 — gap 14. */
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* The frame draws the Goal control at 96px tall. */
+.form textarea {
+  min-height: 96px;
+}
+
+/* Browser recording note 170:493 */
+.note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #f4f6f8; /* ~ --color-surface-subtle #eef1f4 */
+  font-size: 12px;
+  line-height: 17px;
+  color: #526071; /* ~ --color-text-status #5c6470 */
+}
+
+/* 170:494 — 8px, and green, though the note is informational rather than a
+   success. Kept as drawn. */
+.noteDot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: #21b573; /* ~ --color-success #20c574 */
+}
+
+/* Actions 170:496 — right-aligned, gap 10. */
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+/* 120 and 196 in the frame; the labels drive the width so translations do not
+   clip, with the frame's widths as the floor. */
+.actions button:first-child {
+  min-width: 120px;
+}
+
+.actions button:last-child {
+  min-width: 196px;
+}
+
+@media (max-width: 560px) {
+  .card {
+    width: 100%;
+    padding: 20px 16px 16px;
+  }
+  .actions {
+    flex-direction: column-reverse;
+  }
+  .actions button {
+    width: 100%;
+  }
+}

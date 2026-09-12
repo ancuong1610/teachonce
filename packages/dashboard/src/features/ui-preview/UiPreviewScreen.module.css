@@ -72,3 +72,10 @@
   font: var(--type-action);
   cursor: pointer;
 }
+
+.evidence {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: flex-start;
+}

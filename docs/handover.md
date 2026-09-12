@@ -100,6 +100,9 @@ None of these can be resolved by reading the file — they need the team.
 | ~~`#aeb4be` vs `#aeb5bc`~~ — **SETTLED**: typo. `color/border/strong` is `#aeb5bc`; `#aeb4be` has no source anywhere in the file. Normalised in code. | — |
 | "Evidence Thumbnail" names two different things | Component set `35:95` is 160×100 with four states; Phase Card contains a plain 64×44 frame with the same name. An implementer will reach for the wrong one. |
 | Four text greys, one variable | `text/secondary` `#6b727a` is the only one with a variable. Page 03 also uses `#777f8b` (metadata/helper) and `#5c6470` (footer status), and the toolbar uses `#858c97` for its idle timer. All three are now tokens with no Figma counterpart. Merge them or promote them — not decided here. |
+| **Page 04 introduces a violet that exists nowhere else** | Test Step Row Active `75:206` is `#5753d9`: border, indicator fill and the LIVE label. `TeachOnce / Color` has no violet, and no other component on any page uses one. Shipped as drawn, because the design gave the value rather than me inventing one — but it either belongs in the palette or it does not. |
+| **Three palette lineages, not one** | Page 03 (recorder) uses `#5c6470` / `#777f8b` / `#f1f2f4` / `#eaf9f1`. Page 04 (Test Lab) uses `#667085` / `#111827` / `#f2f4f7` / `#ecfdf3` — the Untitled UI defaults. Page 05 (Inspector, Setup) uses `#1f2429` / `#6b737d` / `#38404a` / `#4d545e` / `#59616b` / `#526071`. Each is a near-duplicate of the last. Components are shipped at their own frame's values with the near-token named in a comment, rather than silently collapsed. This is the reconciliation the palette statement's deadline refers to. |
+| ~~Evidence Thumbnail overlay labels~~ — **FIXED**, see the table below | — |
 | Phase Card has no Hover variant | The row is clickable but has no pre-click affordance. Not invented; the card ships with selection as its only pointer affordance. |
 | Reviewing's disabled CTA | Only the "Review needed" footer status hints at what unlocks it. The code gates it on every phase having been renamed off the recorder's own title, because that is the only difference between `36:53` and `36:107` — grey chips to green. If the intended gate is something else, this is where to say so. |
 | The sidebar set has no live-recording frame | `36:237` covers reviewing and sending, but the panel is open while a recording runs and Stop has to be reachable from it. A seventh state was written to match the register of the six. Needs a frame, or a ruling that the overlay toolbar alone owns Stop. |
@@ -137,6 +140,8 @@ None of these can be resolved by reading the file — they need the team.
 | 02 | Icon Button Pressed `#e5e7eb` + inset — was identical to Hover in all three sizes |
 | 02 | Text Input Hover border `#aeb5bc` — was identical to Default |
 | 06 | `MAKE / Recorder / Start Pressed` wired to the countdown — was a dead end |
+| 03 | Evidence Thumbnail overlay labels take the ink, not white. White measures 1.76:1 on the Hover overlay and 1.51:1 on Selected; ink measures 8.95:1 and 10.45:1. The labels were the non-colour half of the 195:5 signal and were invisible. |
+| 05 | Evidence Inspector's `‹ 1 / 3 ›` pager and `×` are text nodes in the frame; they ship as buttons with accessible names |
 
 **Audited clean, no action needed:** all 30 screens on page 05 use live instances with zero broken links; the page 06 countdown chain is wired 3 → 2 → 1 → Recording.
 

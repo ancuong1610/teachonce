@@ -8,3 +8,12 @@ export { Toggle, type ToggleProps } from "./Toggle";
 export { Tooltip, type TooltipProps, type TooltipPlacement } from "./Tooltip";
 export { Sheet, type SheetProps } from "./Sheet";
 export { ResizablePanel, type ResizablePanelProps } from "./ResizablePanel";
+export { EvidenceThumbnail, type EvidenceThumbnailProps } from "./EvidenceThumbnail";
+export { TestStepRow, type TestStepRowProps, type TestStepState } from "./TestStepRow";
+export { CreateWorkflowSetup, type CreateWorkflowSetupProps } from "./CreateWorkflowSetup";
+export {
+  EvidenceInspector,
+  type EvidenceInspectorProps,
+  type CensorRegion,
+  type InspectorMode,
+} from "./EvidenceInspector";

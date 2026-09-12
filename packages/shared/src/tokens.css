@@ -46,6 +46,7 @@
   /* border */
   --color-border-default: #dde2ea;          /* page 03 components */
   --color-border-strong: #aeb5bc;           /* [var] no swatch on 7:2 */
+  --color-border-subtle: #d9dde3;           /* 33:57, 33:72, 35:84 — recurs on page 03 */
   --color-border-card: #e1e4e8;             /* 33:53 Phase Card hairline */
   --color-border-divider: #e5e7eb;          /* 27:60 Timer Region rule */
 
