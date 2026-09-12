@@ -1,0 +1,161 @@
+# Handover — Cowork session → Claude Code
+
+Everything below is what a fresh Claude Code session needs to pick up the TeachOnce frontend build. Work top to bottom.
+
+---
+
+## 1. State as of handover
+
+**Repo** — `~/development/teachonce`, branch `feature/frontend-ui`, working tree clean, `npm run typecheck` passing.
+
+```
+2471f3b docs: record the three-palette conflict found auditing pages 01-06
+1416b63 docs: fold page 04 into the toolbar step and drop a phantom ninth state
+df34873 docs: add the Figma build brief and point CLAUDE.md at it
+9ba3033 feat: add the packages/* frontend monorepo as the working baseline
+```
+
+Nothing is pushed. `9ba3033` is the first commit that contains `packages/*` at all — before it the whole monorepo lived only in the working tree.
+
+**Design file** — `wHW7yvfWCqiJ8XblysAjQZ`, pages 00–07. Pages 01–06 audited; 12 fixes applied and re-verified (22/22 assertions pass). Page 00 not audited — it is reference material, not shipped.
+
+**Two documents carry the plan:**
+
+- `CLAUDE.md` — repo conventions, stack, privacy rules, shared contract. Already points at the brief.
+- `docs/figma-handoff.md` — the build brief: page map, what already exists, seven steps, locked rules, open decisions.
+
+---
+
+## 2. One-time setup before the first session
+
+### 2.1 Figma MCP — mandatory
+
+The brief addresses everything by node ID. Without a working Figma MCP, Claude Code cannot see the design and will invent it.
+
+**Option A — Figma's own Dev Mode MCP server.** Figma **desktop app** → Preferences → "Enable local MCP server", then point Claude Code at `http://127.0.0.1:3845/mcp`. If that preference is not there, the plan/seat does not include it (this account is a starter tier with a View seat) — use B.
+
+**Option B — `figma-talk`, already installed as an MCP server but not finished.** Two manual steps remain: install the "Cursor Talk To Figma" plugin inside Figma, and run its WebSocket server (`bun socket` in that repo — `bun` is already on PATH).
+
+### 2.2 Plugins still to install
+
+Paste into Claude Code (`/plugin` is interactive; it cannot be run from a script):
+
+```
+/plugin install frontend-design@claude-plugins-official
+/plugin install typescript-lsp@claude-plugins-official
+/plugin install gitlab@claude-plugins-official
+```
+
+Do **not** install `playwright@claude-plugins-official` or `context7@claude-plugins-official` — both are already configured as direct MCP servers in `~/.claude.json` and installing them again duplicates the tools.
+
+Restart Claude Code after installing.
+
+### 2.3 Verify before trusting anything
+
+```bash
+cd ~/development/teachonce
+npm install
+npm run typecheck
+npm run dev:dashboard     # :5173
+```
+
+---
+
+## 3. First session — do not skip the gate
+
+Run `claude` in the repo root and paste:
+
+```
+Đọc CLAUDE.md và docs/figma-handoff.md trước khi làm gì.
+
+Trước tiên làm mục 0.2: xác minh Figma MCP chạy được bằng cách đọc node
+27:146 trong file wHW7yvfWCqiJ8XblysAjQZ. Nếu không đọc được thì DỪNG
+và báo tôi — đừng đoán design.
+
+Nếu đọc được, làm Step 1 (Page 01 Foundations) và chỉ Step 1:
+đối chiếu packages/shared/src/tokens.css với page 01 và 36 variable
+trong file, rồi báo tôi bảng lệch trước khi sửa bất cứ thứ gì.
+Đây là quyết định của team, không phải của bạn.
+```
+
+**Why it stops at Step 1.** Three palettes disagree on every semantic colour — the Figma variables, the hardcoded fills in the components, and `tokens.css`. Two dashboard screens already render off the third one. Letting an agent pick a winner and rewrite tokens is the fastest way to break working screens.
+
+Once the palette is decided, subsequent sessions can run a step at a time:
+
+```
+Làm Step 2 trong docs/figma-handoff.md. Chỉ Step 2. Commit riêng, typecheck sạch.
+```
+
+---
+
+## 4. Decisions that need a human
+
+None of these can be resolved by reading the file — they need the team.
+
+| Decision | Why it matters |
+|---|---|
+| One source of truth for colour: Figma variables, component fills, or `tokens.css` | 36 variables exist and **nothing is bound to them**. Until this is settled every new component picks up whichever palette it was copied from. |
+| "Evidence Thumbnail" names two different things | Component set `35:95` is 160×100 with four states; Phase Card contains a plain 64×44 frame with the same name. An implementer will reach for the wrong one. |
+| Phase Card has no Hover variant | The row is clickable but has no pre-click affordance. |
+| Reviewing's disabled CTA | Only the "Review needed" footer status hints at what unlocks it. |
+| Delete `94:627` on page 04 | A stray remote gloss layer leaves the Phase Cut card double-glossed. Canvas litter, not spec. |
+| `Type / Countdown` specced 96/104, used at 190 px | Spec and usage disagree. |
+
+---
+
+## 5. Already done — do not redo
+
+**In code** (inside `9ba3033`):
+
+- `background.ts` — `TEACHONCE_CAPTURE_SHOT` verifies the sender tab is active and its window focused before `captureVisibleTab`. Without this it silently screenshotted whichever tab happened to be visible.
+- `Overlay.tsx` — hides `#teachonce-overlay-host` for two frames around each capture; `grabShot()` returns `null` on refusal instead of fabricating a placeholder thumbnail.
+- `config.ts` / `content/main.tsx` / `SidePanel.tsx` — `teachonce:enabled` switch, live mount/unmount across tabs, `TEACHONCE_STOP` sent first when switched off mid-recording.
+
+**In Figma** (12 fixes, verified):
+
+| Page | Fix |
+|---|---|
+| 03 | Stop Hover back to a dark pill `#32363b` + `#d92d36` ring (was solid red, against the locked rule) |
+| 03 | Start Hover `#3d4249`, Start Pressed `#0c0e10` + inner shadow — the three were near-identical |
+| 03 | Inert lifted from an effective 0.19 to 0.62 / 0.7 |
+| 03 | Countdown numeral gradient → solid white; input guard 12 → 15 px |
+| 03 | Phase Step Completed now reads as done: `#16794d` fill, white numeral, solid marker |
+| 03 | Workflow Row Hover given elevation + `#c8d0dc` border (was byte-identical to Default) |
+| 03 | Workflow Row Disabled shows Draft, not a live Running pill |
+| 03 | Failed state: "Send failed" in `#b42318`, "Retry sending" fully enabled |
+| 03 | Sending state: 4 px progress track added |
+| 03 | Re-recording: dimmed rows 0.45 → 0.6, "Finish re-recording" enabled |
+| 02 | Icon Button Pressed `#e5e7eb` + inset — was identical to Hover in all three sizes |
+| 02 | Text Input Hover border `#aeb5bc` — was identical to Default |
+| 06 | `MAKE / Recorder / Start Pressed` wired to the countdown — was a dead end |
+
+**Audited clean, no action needed:** all 30 screens on page 05 use live instances with zero broken links; the page 06 countdown chain is wired 3 → 2 → 1 → Recording.
+
+**Retracted findings** — reported during review, then disproved. Do not "fix" these, they are correct as they are:
+
+- Recent Run Row copy is not broken — `Message` is a shared component TEXT property, so every variant preview shows one default string by design.
+- Workflow Row Stopped does not have a green dot; it is `#98a2b3`.
+- Capture Success and Phase Cut Confirmed already share one feedback treatment; "Phase cut" in lower case is past tense, parallel to "Captured".
+- The countdown toolbar already renders above the scrim.
+- Text Input / Textarea / Select do have focus rings — on the inner `Control` / `Trigger` frame, not the component root.
+- Page 04's "Reduced transparency" card is an instance of `State=Inert`, not a ninth state.
+
+---
+
+## 6. Guard rails for the build sessions
+
+- One commit per step; `npm run typecheck` clean before each.
+- Branch off `feature/frontend-ui`. **Never push to `main`.** Remote is GitLab; the GitHub URL in `CONTRIBUTING.md` is stale.
+- The brief is brownfield — most steps are EXTEND. Never rewrite a working file to match the brief; reconcile and say what changed.
+- If Figma and the brief disagree, Figma wins, and say so in the MR.
+- Do not start page 05 until every component renders all its states from props and matches its Figma screenshot.
+
+## 7. Rollback
+
+Everything since the baseline is documentation. To get back to the pre-handover code state:
+
+```bash
+git reset --hard 9ba3033     # keeps the monorepo, drops the docs commits
+```
+
+There is no commit before `9ba3033` that contains `packages/*` — do not reset past it.
