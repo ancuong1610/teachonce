@@ -1,3 +1,5 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+
 import { Icon } from "@teachonce/shared";
 
 import { PhaseStep, type PhaseStepState } from "./PhaseStep";
@@ -32,18 +34,42 @@ export interface PhaseTimelineProps {
   summary: string;
   /** 51:173 sets this line green; the other two leave it neutral. */
   summaryTone?: "neutral" | "success";
-  onNext?: () => void;
 }
 
-export function PhaseTimeline({
-  phases,
-  summary,
-  summaryTone = "neutral",
-  onNext,
-}: PhaseTimelineProps) {
+export function PhaseTimeline({ phases, summary, summaryTone = "neutral" }: PhaseTimelineProps) {
+  const laneRef = useRef<HTMLOListElement>(null);
+  /* 51:171 draws the Next control on a four-phase lane that does not scroll.
+     A button that cannot move anything is an affordance that lies, so it
+     appears only once the lane actually overflows — the same self-detection
+     Sheet 20:112 uses for its scrolled header. */
+  const [overflowing, setOverflowing] = useState(false);
+
+  const measure = useCallback(() => {
+    const el = laneRef.current;
+    if (!el) return;
+    setOverflowing(el.scrollWidth - el.clientWidth > 1);
+  }, []);
+
+  useEffect(() => {
+    measure();
+    const el = laneRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [measure, phases.length]);
+
+  const next = () => {
+    const el = laneRef.current;
+    if (!el) return;
+    /* One phase plus its connector, read off the lane rather than hard-coded. */
+    const stride = el.scrollWidth / Math.max(1, phases.length);
+    el.scrollBy({ left: stride, behavior: "smooth" });
+  };
+
   return (
     <section className={styles.card}>
-      <ol className={styles.lane}>
+      <ol className={styles.lane} ref={laneRef} onScroll={measure}>
         {phases.map((phase, i) => (
           <li key={phase.id} className={styles.slot}>
             {/* Connector 51:148 — a connector is "travelled" when the phase
@@ -71,8 +97,8 @@ export function PhaseTimeline({
         <p className={styles.summary} data-tone={summaryTone}>
           {summary}
         </p>
-        {onNext && (
-          <button type="button" className={styles.next} onClick={onNext} aria-label="Next phase">
+        {overflowing && (
+          <button type="button" className={styles.next} onClick={next} aria-label="Next phase">
             <Icon name="chevron-right" size={16} />
           </button>
         )}

@@ -327,6 +327,35 @@ against in Step 5.
 
 **Workflow Manager** — Desktop `56:2` (EXTEND the existing screen) · Stopped `156:1452` · Schedule Open `156:1508` · Actions Open `156:1564` · Run Failed `156:1620` · Empty Library `161:1701` · Search Empty `161:1757` · Loading `161:1813` · Long Workflow `161:1869` · Create Workflow Empty `173:1693` · Create Workflow Ready `173:1786`.
 
+**Desktop `56:2` built.** Top Bar `56:3` moved into `AppShell` so every product
+frame carries it. Master pane `59:2` at 780, detail pane `63:47` at 820, each
+scrolling on its own. Every element is an instance: the rows are `WorkflowRow`,
+the pills `RunStatus`, the schedule `TriggerSchedule`, the lane `PhaseTimeline`,
+the history `RecentRunRow`.
+
+Measured against the frame: top bar 1600x64, master 780x836, detail 820x836,
+intro at (30,94) 720x77, search row at (30,193) h44 with a 486 field, rows
+720x112 with a 14 gap, title row at (810,94) 760x48, run rows 760x72. All match.
+
+Three things the frame settles differently than expected:
+
+- **The top bar pill says "Chrome extension".** It is not: the recorder is the
+  extension and the dashboard is a web app on its own origin. The pill keeps its
+  shape and position and reads "Dashboard" instead — a page that announces
+  itself as something it is not is the fake window chrome problem again.
+- **Live Status `63:77` and the timeline summary say the same sentence,** 35px
+  apart: both read "Running · Step 2 of 4 · Opening invite form". Built as drawn
+  rather than silently dropping one. Raised in docs/handover.md.
+- **The Next control `51:171` is drawn on a four-phase lane that cannot scroll.**
+  It now appears only once the lane actually overflows, which is what the
+  five-phase workflow in the mocks does. A button that cannot move anything is
+  an affordance that lies.
+
+The timeline card comes out 202 tall against the frame's 230; the frame is a
+fixed height with slack, the same way Phase Card `33:53` is 92 around 82 of
+content.
+
+
 **Recorder** — Ready to Teach `173:1879` · Live Session `70:119` · Countdown 3/2/1 `86:240` / `86:287` / `86:334`.
 
 **Phase Review** — Chrome Tab `73:136` · Evidence Editing `136:423` · Evidence Preview `136:537` · Redaction Saved `136:651` · Re-recording Phase 1 `149:1384` · Re-record Complete `150:1080`.

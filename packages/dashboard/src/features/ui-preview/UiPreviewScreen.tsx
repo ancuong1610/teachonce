@@ -355,18 +355,15 @@ export function UiPreviewScreen() {
           <PhaseTimeline
             phases={TIMELINE.map((p, i) => ({ ...p, state: i === 0 ? "completed" : i === 1 ? "active" : "upcoming" }))}
             summary="Running · Step 2 of 4 · Opening invite form"
-            onNext={() => undefined}
           />
           <PhaseTimeline
             phases={TIMELINE.map((p) => ({ ...p, state: "completed" as const }))}
             summary="Completed successfully · 4 of 4 phases"
             summaryTone="success"
-            onNext={() => undefined}
           />
           <PhaseTimeline
             phases={TIMELINE.map((p, i) => ({ ...p, state: i === 0 ? "completed" : "upcoming" }))}
             summary="Stopped · Last completed phase 1"
-            onNext={() => undefined}
           />
         </div>
         <p className={styles.note}>

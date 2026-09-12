@@ -1,257 +1,303 @@
-/* Frame 04 — Workflow Library.
-   Full-bleed page: the browser IS the window, so no fake macOS chrome here. */
+/* Workflow Library · Desktop 56:2 — body 1600x836, master 780 / detail 820,
+   each pane padded 30 and scrolling on its own. */
 
 .screen {
+  display: grid;
+  grid-template-columns: 780px minmax(0, 1fr);
   flex: 1;
   min-height: 0;
-  overflow: hidden;
-  display: grid;
-  /* Divider measured off ref 04: 272/610 = 44.6% of the page width. */
-  grid-template-columns: minmax(520px, 44.6%) 1fr;
-  background: var(--c-surface);
 }
 
-/* ---------------- left column ---------------- */
-
-.list {
-  border-right: 1px solid var(--c-border-soft);
-  padding: var(--s-8) var(--s-6);
+.master,
+.detail {
+  min-height: 0;
   overflow-y: auto;
+  padding: 30px;
+}
+
+.master {
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--color-border-default);
+}
+
+/* Intro 59:3 — gap 7. */
+.intro {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
 }
 
 .eyebrow {
-  font-size: var(--fs-caption);
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--c-text-muted);
+  margin: 0;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 13px;
+  letter-spacing: 0.4px;
+  color: #667085;
 }
 
 .title {
-  margin-top: var(--s-2);
-  font-size: var(--fs-h1);
-  font-weight: 700;
-  letter-spacing: -0.02em;
+  margin: 0;
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 34px;
+  color: #111827;
 }
 
 .subtitle {
-  margin-top: var(--s-1);
-  color: var(--c-text-secondary);
+  margin: 0;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 16px;
+  color: #667085;
 }
 
-.listActions {
-  margin-top: var(--s-5);
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: var(--s-3);
-}
-
-/* ---------------- the table ---------------- */
-
-/* One shared column template so headers and rows line up exactly. */
-.table {
-  --cols: minmax(0, 1fr) 84px 96px 52px;
-  margin-top: var(--s-6);
+/* Search and Create 59:7 — the search is 486 of the 720, the button 120. */
+.searchRow {
   display: flex;
-  flex-direction: column;
-  gap: var(--s-2);
-}
-
-.headRow {
-  display: grid;
-  grid-template-columns: var(--cols);
-  gap: var(--s-3);
-  padding: 0 var(--s-3) var(--s-2);
-  font-size: var(--fs-caption);
-  color: var(--c-text-muted);
-}
-
-.row {
-  display: grid;
-  grid-template-columns: var(--cols);
-  gap: var(--s-3);
   align-items: center;
-  width: 100%;
-  text-align: left;
-  padding: var(--s-3);
-  border: 1px solid transparent;
-  border-radius: var(--r-lg);
-  background: transparent;
-  font: inherit;
-  cursor: pointer;
-  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease);
+  gap: 14px;
+  margin-top: 22px;
+  height: 44px;
 }
 
-.row:hover {
-  background: var(--c-surface-2);
+.search {
+  width: 486px;
+  max-width: 100%;
+  height: 44px;
 }
 
-.rowActive,
-.rowActive:hover {
-  background: var(--c-surface);
-  border-color: var(--c-ink);
-  box-shadow: var(--shadow-sm);
-}
-
-.cellMain {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--s-3);
-  min-width: 0;
-}
-
-.rowIcon {
-  flex: none;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--r-md);
-  display: grid;
-  place-items: center;
-  background: var(--c-surface-sunken);
-  color: var(--c-text-secondary);
-}
-
-.rowText {
-  min-width: 0;
+/* Workflow List 60:8 — gap 14. */
+.list {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 14px;
+  margin-top: 22px;
 }
 
-.rowName {
-  font-size: var(--fs-body);
-  font-weight: 650;
+.listHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
-.rowDesc {
-  font-size: var(--fs-caption);
-  color: var(--c-text-secondary);
-  line-height: 1.45;
-  /* Ref 04 keeps the description to two lines so rows stay uniform. */
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+.listTitle {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 18px;
+  color: #111827;
 }
 
-.cell {
-  font-size: var(--fs-caption);
-  color: var(--c-text-secondary);
+.listCount {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 15px;
+  color: #98a2b3;
 }
 
-.cellSuccess {
-  font-size: var(--fs-caption);
-  font-weight: 650;
-  color: var(--c-text);
+.spacer {
+  flex: 1 1 auto;
 }
 
-.empty {
-  padding: var(--s-6) var(--s-3);
-  color: var(--c-text-muted);
-  font-size: var(--fs-sm);
+/* Legend 60:13 */
+.legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 13px;
+  color: #667085;
 }
 
-/* ---------------- right column ---------------- */
+.legendItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.legendDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.legendDot[data-state="running"] {
+  background: var(--color-success);
+}
+
+.legendDot[data-state="stopped"] {
+  background: #98a2b3;
+}
+
+/* List helper 60:60 */
+.helper {
+  margin: 0;
+  font-size: 11px;
+  line-height: 16px;
+  color: #98a2b3;
+}
+
+/* ---------- Detail Pane 63:47 ---------- */
 
 .detail {
-  padding: var(--s-8);
   display: flex;
   flex-direction: column;
-  gap: var(--s-5);
-  min-width: 0;
-  overflow-y: auto;
 }
 
-.detailHead {
+/* Title Row 63:48 — h48. */
+.titleRow {
   display: flex;
   align-items: center;
-  gap: var(--s-3);
+  gap: 14px;
+  min-height: 48px;
 }
 
 .detailIcon {
-  width: 34px;
-  height: 34px;
-  border-radius: var(--r-md);
-  display: grid;
-  place-items: center;
-  background: var(--c-surface-sunken);
-  color: var(--c-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: #f3f4f6;
+  color: #1f2937;
+}
+
+.identity {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .detailTitle {
-  font-size: var(--fs-h2);
-  font-weight: 700;
-  letter-spacing: -0.015em;
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 29px;
+  color: #111827;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.detailMenu {
-  margin-left: auto;
+.detailDescription {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 15px;
+  color: #667085;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.detailActions {
+/* Actions 63:62 — h48, the schedule control is the tall one and sets the row. */
+.actions {
   display: flex;
+  align-items: center;
+  gap: 10px;
   flex-wrap: wrap;
-  gap: var(--s-2);
+  margin-top: 20px;
+  min-height: 48px;
 }
 
-.runs {
-  margin-top: var(--s-1);
+/* Live Status 63:77 */
+.live {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 20px 0 0;
+  font-size: 12px;
+  line-height: 15px;
+  color: #475467;
+}
+
+.liveDot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-success);
+}
+
+.liveDot[data-state="stopped"],
+.liveDot[data-state="draft"] {
+  background: #98a2b3;
+}
+
+.liveDot[data-state="failed"] {
+  background: #f04438;
+}
+
+.timeline {
+  margin-top: 20px;
+}
+
+/* Recent Runs header 63:133 */
+.runsHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 20px;
 }
 
 .runsTitle {
-  font-size: var(--fs-base);
-  font-weight: 650;
-  margin-bottom: var(--s-3);
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 19px;
+  color: #111827;
 }
 
-.runList {
-  list-style: none;
-  margin: 0;
+.viewAll {
   padding: 0;
+  border: 0;
+  background: none;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 15px;
+  color: #475467;
+  cursor: pointer;
+}
+
+.viewAll:hover {
+  color: #111827;
+}
+
+.viewAll:focus-visible {
+  outline: none;
+  border-radius: 6px;
+  box-shadow: var(--effect-focus-ring);
+}
+
+.runs {
   display: flex;
   flex-direction: column;
-  gap: var(--s-2);
+  gap: 10px;
+  margin: 20px 0 0;
+  padding: 0;
+  list-style: none;
 }
 
-.run {
-  display: flex;
-  align-items: center;
-  gap: var(--s-3);
-  padding: var(--s-3);
-  border: 1px solid var(--c-border-soft);
-  border-radius: var(--r-md);
-  background: var(--c-surface);
-  font-size: var(--fs-sm);
-}
-
-.runIcon {
-  flex: none;
-  display: grid;
-  place-items: center;
-}
-.run_success { color: var(--c-accent-strong); }
-.run_failed  { color: var(--c-text-muted); }
-.run_running { color: var(--c-accent); }
-
-.runTime { font-weight: 600; color: var(--c-text); }
-.runSummary { color: var(--c-text-secondary); }
-.runDuration { margin-left: auto; color: var(--c-text-muted); }
-
-.runEvidence {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s-1);
-  color: var(--c-text);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-@media (max-width: 1040px) {
-  .screen { grid-template-columns: 1fr; }
-  .list { border-right: none; border-bottom: 1px solid var(--c-border-soft); }
-  .table { --cols: 1fr; }
-  .headRow { display: none; }
-  .cell, .cellSuccess { padding-left: 44px; }
-  .run { flex-wrap: wrap; }
-  .runDuration { margin-left: 0; }
+/* Below the 1600 the frame is drawn at, the two panes stack rather than
+   squeezing the 780 master pane, whose rows have fixed columns. */
+@media (max-width: 1360px) {
+  .screen {
+    grid-template-columns: minmax(0, 1fr);
+    overflow-y: auto;
+  }
+  .master,
+  .detail {
+    overflow: visible;
+  }
+  .master {
+    border-right: 0;
+    border-bottom: 1px solid var(--color-border-default);
+  }
 }
