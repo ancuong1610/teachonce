@@ -1,0 +1,72 @@
+/* Figma page 02 · Sheet 20:112 — 520 tall, radius 20, Glass/Panel blur halved
+   from the Figma radius. Compact 360 (20:32) / Standard 420 (20:72). */
+
+.sheet {
+  display: flex;
+  flex-direction: column;
+  height: 520px;
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-large-panel);
+  background: rgba(255, 255, 255, 0.93);
+  -webkit-backdrop-filter: blur(var(--effect-glass-panel-blur));
+  backdrop-filter: blur(var(--effect-glass-panel-blur));
+  box-shadow: -4px 10px 32px rgba(0, 0, 0, 0.12);
+  overflow: hidden;
+}
+
+.compact { width: 360px; }
+.standard { width: 420px; }
+
+.header {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 18px var(--space-5) var(--space-4);
+  background: rgba(255, 255, 255, 0.72);
+  /* Scroll=Resting has no rule; Scroll=Scrolled separates the header. */
+  border-bottom: 1px solid transparent;
+  transition:
+    border-color var(--motion-fast) var(--motion-ease),
+    box-shadow var(--motion-fast) var(--motion-ease);
+}
+
+.sheet[data-scrolled="true"] .header {
+  border-bottom-color: var(--color-border-divider);
+  box-shadow: 0 6px 14px -10px rgba(16, 33, 46, 0.35);
+}
+
+.title {
+  margin: 0;
+  font: 600 18px/24px var(--font-sans);
+  color: var(--color-text-primary);
+}
+
+.description {
+  margin: 0;
+  font: var(--type-caption);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--color-text-secondary);
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: var(--space-4);
+}
+
+.footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  height: 72px;
+  padding: 14px var(--space-4);
+  background: rgba(255, 255, 255, 0.84);
+  border-top: 1px solid var(--color-border-divider);
+}

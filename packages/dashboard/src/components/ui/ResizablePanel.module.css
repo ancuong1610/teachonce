@@ -1,0 +1,132 @@
+/* Figma page 02 · Resizable Panel 21:56.
+   Closed 48 (21:32) / Open 360 (21:37) / Resizing 420 (21:46), 520 tall. */
+
+.panel {
+  position: relative;
+  height: 520px;
+  flex: none;
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-panel);
+  background: rgba(255, 255, 255, 0.94);
+  -webkit-backdrop-filter: blur(var(--effect-glass-panel-blur));
+  backdrop-filter: blur(var(--effect-glass-panel-blur));
+  box-shadow: -6px 8px 28px rgba(0, 0, 0, 0.11);
+  overflow: hidden;
+  transition: width var(--motion-standard) var(--motion-ease);
+}
+
+/* No width animation while dragging or the panel lags behind the cursor. */
+.panel[data-state="resizing"] { transition: none; }
+
+/* Active Resize Guide 21:55 */
+.panel[data-state="resizing"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--color-action-primary);
+  z-index: 2;
+}
+
+/* ---------- resize handle ---------- */
+
+/* Visually 16x96 as drawn, but padded to a 44px-wide target per 195:5.
+   The padding is transparent and sits over the panel edge. */
+.handle {
+  position: absolute;
+  left: -22px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 44px;
+  height: 96px;
+  min-height: var(--size-hit-target);
+  display: grid;
+  place-items: center;
+  cursor: ew-resize;
+  touch-action: none;
+  z-index: 3;
+  background: transparent;
+  border: none;
+}
+
+.handle::after {
+  content: "";
+  position: absolute;
+  width: 16px;
+  height: 96px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border-default);
+  background: rgba(255, 255, 255, 0.96);
+  transition:
+    background var(--motion-fast) var(--motion-ease),
+    border-color var(--motion-fast) var(--motion-ease);
+}
+
+.grip {
+  position: relative;
+  z-index: 1;
+  width: 2px;
+  height: 32px;
+  border-radius: var(--radius-pill);
+  background: var(--color-text-disabled);
+  transition: background var(--motion-fast) var(--motion-ease);
+}
+
+.panel[data-state="resizing"] .handle::after {
+  background: rgba(32, 35, 40, 0.96);
+  border-color: var(--color-action-primary);
+}
+.panel[data-state="resizing"] .grip { background: var(--color-text-inverse); }
+
+.handle:focus-visible {
+  outline: none;
+}
+.handle:focus-visible::after {
+  box-shadow: var(--effect-focus-ring);
+}
+
+/* ---------- content ---------- */
+
+.content {
+  height: 100%;
+  overflow-y: auto;
+  padding: 23px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.title {
+  margin: 0;
+  font: 600 18px/24px var(--font-sans);
+  color: var(--color-text-primary);
+}
+
+.description {
+  margin: -10px 0 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--color-text-secondary);
+}
+
+.openButton,
+.collapse {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: var(--size-hit-target);
+  height: var(--size-hit-target);
+  border: none;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+/* Closed 21:32 draws the open glyph at 15,19 in a 48px rail. */
+.openButton { left: 0; top: 0; }
+.collapse { right: 0; top: 0; }
+
+.openButton:hover,
+.collapse:hover { color: var(--color-text-primary); }

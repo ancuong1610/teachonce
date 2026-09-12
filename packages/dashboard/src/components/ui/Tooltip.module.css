@@ -1,0 +1,72 @@
+/* Figma page 02 · Tooltip 19:52 — bubble radius 8, 10/7 padding, Label 12/16
+   on the ink surface; arrow 8x5. */
+
+.wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.tip {
+  position: absolute;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  /* Inert to the pointer: the tooltip must never eat a click meant for the
+     control it describes (195:5). */
+  pointer-events: none;
+}
+
+.bubble {
+  padding: 7px 10px;
+  border-radius: var(--r-sm);
+  background: var(--color-action-primary);
+  color: var(--color-text-inverse);
+  font: var(--type-label);
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.arrow {
+  width: 8px;
+  height: 5px;
+  flex: none;
+  background: var(--color-action-primary);
+  clip-path: polygon(50% 100%, 0 0, 100% 0);
+}
+
+/* ---- placements: bubble then arrow, ordered per variant ---- */
+
+.top {
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  flex-direction: column;
+  padding-bottom: 2px;
+}
+
+.bottom {
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  flex-direction: column-reverse;
+  padding-top: 2px;
+}
+.bottom .arrow { transform: rotate(180deg); }
+
+.right {
+  left: 100%;
+  top: 50%;
+  transform: translateY(-50%);
+  flex-direction: row-reverse;
+  padding-left: 2px;
+}
+.right .arrow { transform: rotate(-90deg); }
+
+.left {
+  right: 100%;
+  top: 50%;
+  transform: translateY(-50%);
+  flex-direction: row;
+  padding-right: 2px;
+}
+.left .arrow { transform: rotate(90deg); }
