@@ -407,3 +407,18 @@
   position: relative;
   display: inline-flex;
 }
+
+/* Modal backdrop 173:1845 — over the whole screen including the top bar.
+   Figma blur 4; its background-blur radius runs about twice the CSS one. */
+.modalBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(24, 32, 43, 0.24);
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+}

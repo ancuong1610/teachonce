@@ -1,9 +1,10 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { Icon, type Workflow } from "@teachonce/shared";
 import {
   Button,
+  CreateWorkflowSetup,
   IconButton,
   PhaseTimeline,
   RecentRunRow,
@@ -73,6 +74,20 @@ export function WorkflowLibraryScreen() {
 
   const [selectedId, setSelectedId] = useState<string | null>(allWorkflows[0].id);
   const [query, setQuery] = useState("");
+  /* Create Workflow Empty 173:1693 and Ready 173:1786 are one modal over this
+     screen; Ready is simply the same form with both fields filled. */
+  const [creating, setCreating] = useState(false);
+  const [draftName, setDraftName] = useState("");
+  const [draftGoal, setDraftGoal] = useState("");
+
+  useEffect(() => {
+    if (!creating) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setCreating(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [creating]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -112,7 +127,7 @@ export function WorkflowLibraryScreen() {
             onChange={(e) => setQuery(e.target.value)}
             className={styles.search}
           />
-          <Button variant="primary" icon="plus">
+          <Button variant="primary" icon="plus" onClick={() => setCreating(true)}>
             New workflow
           </Button>
         </div>
@@ -211,9 +226,34 @@ export function WorkflowLibraryScreen() {
             title="Teach your first workflow"
             description="Record a task once, review its phases, then TeachOnce can run it again."
             actionLabel="New workflow"
-            onAction={() => setParams({})}
+            onAction={() => {
+              setParams({});
+              setCreating(true);
+            }}
           />
         </section>
+      )}
+
+      {/* Create Workflow 173:1693 / 173:1786 — Modal backdrop 173:1845 with the
+          phase-A setup card centred on it. Clicking the backdrop or pressing
+          Escape closes; neither frame draws that, and a modal with no exit is a
+          trap. */}
+      {creating && (
+        <div
+          className={styles.modalBackdrop}
+          onPointerDown={(e) => {
+            if (e.target === e.currentTarget) setCreating(false);
+          }}
+        >
+          <CreateWorkflowSetup
+            name={draftName}
+            goal={draftGoal}
+            onNameChange={setDraftName}
+            onGoalChange={setDraftGoal}
+            onCancel={() => setCreating(false)}
+            onStart={() => setCreating(false)}
+          />
+        </div>
       )}
 
       {/* Loading veil 163:1921 and Loading status 163:1922 */}

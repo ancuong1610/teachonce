@@ -409,6 +409,19 @@ shadow and one inset highlight — so it is built once and the contents differ.
 - Delete names its consequence, "Move to archive", so the destructive item is
   not marked by red alone.
 
+**Create Workflow Empty `173:1693` and Ready `173:1786` built.** Both are the
+phase-A `CreateWorkflowSetup` card centred on Modal backdrop `173:1845`, and
+Ready is the same form with both fields filled — the card's own gate does the
+rest. Measured at 520 wide, centred, with the action unlocking on the second
+field.
+
+Escape and a backdrop click both close it. Neither frame draws that either; a
+modal with no exit is a trap.
+
+**Workflow Manager is complete**: `56:2`, `156:1452`, `156:1508`, `156:1564`,
+`156:1620`, `161:1701`, `161:1757`, `161:1813`, `161:1869`, `173:1693`, `173:1786`.
+
+
 
 
 
