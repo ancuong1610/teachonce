@@ -27,6 +27,8 @@ const uid = () => Math.random().toString(36).slice(2, 10);
 
 /** Motion/Feedback on page 01 (7:129). */
 const CONFIRM_MS = 1200;
+/** Motion/Countdown on page 01 (7:129); Record Countdown 30:98 uses the same. */
+const COUNTDOWN_MS = 700;
 
 /**
  * Thin wrapper around `rrweb.record` that also tracks user-marked phase
@@ -147,7 +149,7 @@ export class SessionRecorder {
       if (token !== this.countdownToken) return false; // cancelled
       this.countdownValue = n;
       this.emit();
-      await wait(1000);
+      await wait(COUNTDOWN_MS);
     }
     if (token !== this.countdownToken) return false;
     this.countdownValue = 0;

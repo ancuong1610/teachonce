@@ -207,8 +207,17 @@ export function Overlay() {
   const preRecording = preCount !== null;
   const counting = state.status === "countdown" || preRecording;
   const countValue = preCount ?? state.countdownValue ?? 3;
-  const live = state.status === "recording" || state.status === "capture-confirmed" ||
+  const recordingNow =
+    state.status === "recording" ||
+    state.status === "capture-confirmed" ||
     state.status === "phasecut-confirmed";
+  /* A re-record countdown happens inside a live session, so the bar keeps REC
+     and the running timer. Only the pre-record countdown is truly compact.
+     30:98 draws one Inert variant for both; showing "Start / 00:00" mid-session
+     would state something untrue, so Inert here means the dimming, not the
+     compact layout. Flagged for the team. */
+  const sessionLive = state.startedAt !== null && !preRecording;
+  const live = recordingNow || (counting && sessionLive);
   const captureConfirmed = state.status === "capture-confirmed";
   const phaseCutConfirmed = state.status === "phasecut-confirmed";
 
@@ -216,20 +225,19 @@ export function Overlay() {
     <>
       {counting && (
         <div className="to-countdown" role="status">
+          <span className="to-count-halo" aria-hidden="true" />
           <span className="to-count">{countValue || 3}</span>
           <span className="to-count-title">
             {preRecording ? "Ready to record" : "Ready to re-record"}
           </span>
+          {/* 30:15 — the input guard. The design carries no Esc hint; Esc still
+              cancels, but it is undiscoverable. Raised as a decision. */}
+          <span className="to-count-guard">
+            Interaction is paused until the countdown completes
+          </span>
           {!preRecording && state.countdownLabel && (
             <span className="to-count-label">{state.countdownLabel}</span>
           )}
-          <button
-            type="button"
-            className="to-count-cancel"
-            onClick={preRecording ? cancelPreCount : cancelReRecord}
-          >
-            Press <kbd>Esc</kbd> to cancel
-          </button>
         </div>
       )}
 
@@ -238,7 +246,12 @@ export function Overlay() {
             exactly the delta, so width is the only thing that moves. */}
         <div
           className="to-bar"
+          /* Two independent axes: `data-state` is the visual treatment
+             (Inert dims), `data-compact` is the layout. They diverge during a
+             re-record, where the bar is dimmed but still 492 wide because REC
+             is still on screen. */
           data-state={counting ? "inert" : live ? "live" : "idle"}
+          data-compact={live ? undefined : true}
           role="toolbar"
           aria-label="TeachOnce recorder"
         >

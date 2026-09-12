@@ -77,12 +77,13 @@
   user-select: none;
   /* Width is the ONE property allowed to animate: every region below is a fixed
      width, so nothing reflows when REC appears. 412 -> 492 is exactly the REC
-     pill (76) plus its gap (4). */
-  width: 412px;
+     pill (76) plus its gap (4). Width follows whether REC is on screen, not the
+     state name — during a re-record the bar is Inert but still live-width. */
+  width: 492px;
   transition: width var(--standard) var(--ease-out), opacity var(--fast) var(--ease-out);
 }
 
-.to-bar[data-state="live"] { width: 492px; }
+.to-bar[data-compact] { width: 412px; }
 
 /* Inert 27:128 — the toolbar during the countdown, above the scrim. */
 .to-bar[data-state="inert"] { opacity: 0.62; }
@@ -244,49 +245,75 @@
 
 .to-toggle:disabled { cursor: default; }
 
-/* ---------- countdown scrim ---------- */
+/* ---------- countdown scrim — Record Countdown 30:98 ---------- */
 
 .to-countdown {
   position: fixed;
   inset: 0;
   width: 100vw;
   height: 100vh;
-  /* Below the toolbar: 3b requires the Inert toolbar to render above it. */
+  /* Below the toolbar: 30:98 keeps the Inert toolbar visible above the scrim. */
   z-index: 2147483646;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 10px;
   background: rgba(37, 42, 49, 0.82);
+  /* 30:2 "Background interaction is blocked" — the scrim swallows every
+     pointer event for the whole tab, which is the point of the guard copy. */
+  pointer-events: auto;
 }
 
+/* Glass Halo 30:12 — a 250px soft bloom behind the numeral. */
+.to-count-halo {
+  position: absolute;
+  width: 250px;
+  height: 250px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgba(255, 255, 255, 0.18) 0%,
+    rgba(255, 255, 255, 0.07) 45%,
+    rgba(255, 255, 255, 0) 70%
+  );
+  transform: translateY(-54px);
+  pointer-events: none;
+}
+
+/* 30:13 — Inter Regular, not semibold. */
 .to-count {
+  position: relative;
   font-size: 190px;
-  font-weight: 600;
-  line-height: 1;
-  letter-spacing: -1.92px;
+  font-weight: 400;
+  line-height: 210px;
   color: #ffffff;
+  text-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);
+  font-variant-numeric: tabular-nums;
 }
 
-.to-count-title { font-size: 20px; font-weight: 600; color: #ffffff; }
-.to-count-label { font-size: 14px; color: rgba(255, 255, 255, 0.8); }
+/* 30:14 */
+.to-count-title {
+  margin-top: 9px;
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 28px;
+  color: rgba(255, 255, 255, 0.96);
+}
 
-.to-count-cancel {
-  margin-top: 14px;
-  border: none;
-  background: transparent;
-  color: rgba(255, 255, 255, 0.8);
+/* 30:15 — the input guard. */
+.to-count-guard {
+  margin-top: 9px;
   font-size: 15px;
-  cursor: pointer;
+  font-weight: 400;
+  line-height: 18px;
+  color: rgba(255, 255, 255, 0.8);
+  text-align: center;
 }
 
-.to-count-cancel kbd {
-  font-size: 13px;
-  background: rgba(255, 255, 255, 0.16);
-  border-radius: 4px;
-  padding: 2px 6px;
-  color: #fff;
+.to-count-label {
+  margin-top: 10px;
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.7);
 }
 
 /* ---------- 195:5 fallbacks ---------- */
@@ -311,4 +338,5 @@
   .to-rec-dot { animation: none; }
   .to-action:active:not(:disabled),
   .to-toggle:active:not(:disabled) { transform: none; }
+  .to-count-halo { display: none; }
 }
