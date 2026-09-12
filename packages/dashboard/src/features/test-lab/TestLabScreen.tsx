@@ -101,7 +101,7 @@ export function TestLabScreen() {
           <section className={styles.viewport}>
             <div className={styles.viewportHead}>
               <span className={styles.viewportTitle}>Browser sandbox</span>
-              <StatusPill tone={session.connected ? "running" : "stopped"} subtle>
+              <StatusPill tone={session.connected ? "success" : "stopped"} subtle>
                 {session.connected ? "Ready" : "Offline"}
               </StatusPill>
               <button type="button" className={styles.reset}>

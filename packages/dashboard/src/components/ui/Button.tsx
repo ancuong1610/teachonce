@@ -3,8 +3,10 @@ import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { Icon, type IconName } from "@teachonce/shared";
 import styles from "./Button.module.css";
 
-type Variant = "primary" | "secondary" | "subtle" | "ghost";
-type Size = "sm" | "md";
+/** Figma page 02 — Button/Primary 9:36, Secondary 9:67, Ghost 9:98. */
+type Variant = "primary" | "secondary" | "ghost";
+/** Small 32px, Medium 36px (--size-control), Large 44px (--size-hit-target). */
+type Size = "sm" | "md" | "lg";
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: Variant;
@@ -14,6 +16,8 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   block?: boolean;
   children?: ReactNode;
 }
+
+const ICON_SIZE: Record<Size, number> = { sm: 15, md: 16, lg: 16 };
 
 export function Button({
   variant = "secondary",
@@ -38,9 +42,9 @@ export function Button({
 
   return (
     <button type={type} className={classes} {...rest}>
-      {icon && <Icon name={icon} size={size === "sm" ? 15 : 16} />}
+      {icon && <Icon name={icon} size={ICON_SIZE[size]} />}
       {children && <span>{children}</span>}
-      {iconRight && <Icon name={iconRight} size={size === "sm" ? 15 : 16} />}
+      {iconRight && <Icon name={iconRight} size={ICON_SIZE[size]} />}
     </button>
   );
 }

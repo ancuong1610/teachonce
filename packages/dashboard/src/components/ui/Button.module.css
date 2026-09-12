@@ -1,80 +1,84 @@
+/* Figma page 02 · Button — Primary 9:36, Secondary 9:67, Ghost 9:98.
+   Size x State matrix: Small/Medium/Large x Default/Hover/Pressed/Focus/Disabled.
+   Only token names are referenced, never hexes, so the palette can be flipped
+   from tokens.css alone (page 02 binds variables, page 03 hardcodes). */
+
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: var(--s-2);
   border: 1px solid transparent;
-  border-radius: var(--r-md);
-  font-weight: 550;
+  border-radius: var(--radius-control);
+  font: var(--type-action);
   white-space: nowrap;
   cursor: pointer;
   transition:
-    background var(--dur) var(--ease),
-    border-color var(--dur) var(--ease),
-    transform var(--dur-fast) var(--ease),
-    box-shadow var(--dur) var(--ease);
+    background var(--motion-fast) var(--motion-ease),
+    border-color var(--motion-fast) var(--motion-ease),
+    opacity var(--motion-fast) var(--motion-ease),
+    box-shadow var(--motion-fast) var(--motion-ease);
 }
 
-.btn:active {
-  transform: translateY(0.5px) scale(0.995);
+.btn:focus-visible {
+  outline: none;
+  box-shadow: var(--effect-focus-ring);
 }
 
 .btn:disabled {
-  opacity: 0.5;
   cursor: not-allowed;
 }
 
-.block {
-  width: 100%;
-}
+.block { width: 100%; }
 
-/* sizes */
-.sm {
-  height: 32px;
-  padding: 0 var(--s-3);
-  font-size: var(--fs-sm);
-}
+/* ---- sizes: heights and padding read off the variants ---- */
+.sm { height: 32px; padding: 0 var(--space-3); }
+.md { height: var(--size-control); padding: 0 var(--space-4); }
+.lg { height: var(--size-hit-target); padding: 0 var(--space-6); }
 
-.md {
-  height: 40px;
-  padding: 0 var(--s-4);
-  font-size: var(--fs-body);
-}
-
-/* variants */
+/* ---- Primary 9:36 ---- */
 .primary {
-  background: var(--c-ink);
-  color: var(--c-text-on-dark);
-  box-shadow: var(--shadow-sm);
+  background: var(--color-action-primary);
+  color: var(--color-text-inverse);
 }
-.primary:hover {
-  background: #23232a;
+.primary:hover:not(:disabled) { background: var(--color-focus-ring); }
+.primary:active:not(:disabled) {
+  background: var(--color-text-primary);
+  opacity: 0.92;
+}
+.primary:disabled {
+  background: var(--color-action-disabled);
+  opacity: 0.48;
 }
 
+/* ---- Secondary 9:67 ---- */
 .secondary {
-  background: var(--c-surface);
-  color: var(--c-text);
-  border-color: var(--c-border);
-  box-shadow: var(--shadow-xs);
+  background: var(--color-surface-default);
+  border-color: var(--color-border-default);
+  color: var(--color-text-primary);
 }
-.secondary:hover {
-  background: var(--c-surface-2);
-  border-color: var(--c-border-strong);
+.secondary:hover:not(:disabled) { background: var(--color-action-hover); }
+.secondary:active:not(:disabled) {
+  background: var(--color-action-pressed);
+  opacity: 0.92;
 }
-
-.subtle {
-  background: var(--c-surface-sunken);
-  color: var(--c-text);
-}
-.subtle:hover {
-  background: #eceeec;
+.secondary:disabled {
+  background: var(--color-surface-subtle);
+  color: var(--color-text-secondary);
+  opacity: 0.48;
 }
 
+/* ---- Ghost 9:98 — same states as Secondary, no border ---- */
 .ghost {
-  background: transparent;
-  color: var(--c-text-secondary);
+  background: var(--color-surface-default);
+  color: var(--color-text-primary);
 }
-.ghost:hover {
-  background: rgba(17, 17, 20, 0.05);
-  color: var(--c-text);
+.ghost:hover:not(:disabled) { background: var(--color-action-hover); }
+.ghost:active:not(:disabled) {
+  background: var(--color-action-pressed);
+  opacity: 0.92;
+}
+.ghost:disabled {
+  color: var(--color-text-secondary);
+  opacity: 0.48;
 }

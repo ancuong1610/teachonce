@@ -1,14 +1,27 @@
+/* Figma page 02 · Status Badge 15:47 — pill 999, 10/5 padding, 6px gap,
+   6px indicator, Label 12/16. */
+
 .pill {
   display: inline-flex;
   align-items: center;
-  gap: var(--s-2);
-  height: 24px;
-  padding: 0 var(--s-3);
-  border-radius: var(--r-pill);
-  font-size: var(--fs-caption);
-  font-weight: 550;
-  line-height: 1;
+  gap: 6px;
+  padding: 5px var(--space-3);
+  border-radius: var(--radius-pill);
+  font: var(--type-label);
+  line-height: 16px;
   white-space: nowrap;
+  background: var(--color-surface-subtle);
+  color: var(--color-text-secondary);
+}
+
+/* Recording is the one tone on a plain surface, not the subtle fill. */
+.pill.recording {
+  background: var(--color-surface-default);
+  color: var(--color-record-text);
+}
+
+.pill.success {
+  color: var(--color-success-text);
 }
 
 .pill.subtle {
@@ -17,60 +30,17 @@
 }
 
 .dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   flex: none;
+  background: var(--color-text-muted);
 }
 
-/* tones */
-.running {
-  color: var(--c-accent-text);
+.dot.success { background: var(--color-success); }
+.dot.recording {
+  background: var(--color-record);
+  box-shadow: 0 0 0 3px rgba(255, 68, 68, 0.18);
 }
-.pill.running:not(.subtle) {
-  background: var(--c-accent-bg);
-}
-.dot.running {
-  background: var(--c-accent);
-  box-shadow: 0 0 0 3px rgba(35, 194, 110, 0.2);
-}
-
-.success {
-  color: var(--c-accent-text);
-}
-.pill.success:not(.subtle) {
-  background: var(--c-accent-bg);
-}
-.dot.success {
-  background: var(--c-accent);
-}
-
-.neutral {
-  color: var(--c-text-secondary);
-}
-.pill.neutral:not(.subtle) {
-  background: var(--c-surface-sunken);
-}
-.dot.neutral {
-  background: var(--c-text-muted);
-}
-
-.stopped {
-  color: #8a8a90;
-}
-.pill.stopped:not(.subtle) {
-  background: var(--c-surface-sunken);
-}
-.dot.stopped {
-  background: #b8b8bd;
-}
-
-.warning {
-  color: #9a6a12;
-}
-.pill.warning:not(.subtle) {
-  background: #fbf1df;
-}
-.dot.warning {
-  background: #e0a53a;
-}
+.dot.stopped { background: var(--color-border-strong); }
+.dot.warning { background: var(--color-text-muted); }

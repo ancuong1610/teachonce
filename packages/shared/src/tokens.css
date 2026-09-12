@@ -86,6 +86,9 @@
   --effect-glass-panel-blur: 11px;
   --effect-glass-panel: 0 18px 46px -10px rgba(16, 33, 46, 0.08),
     inset 0 1px 0 rgba(255, 255, 255, 0.82);
+  /* Effect/Focus/Ring — read off Button 9:36 / Icon Button 14:65 / Text Input.
+     Grey ring hugging the control, white halo outside it. */
+  --effect-focus-ring: 0 0 0 2px #4b5563, 0 0 0 4px #ffffff;
   --effect-glass-floating-blur: 16px;
   --effect-glass-floating: 0 20px 38px -10px rgba(20, 26, 41, 0.22),
     0 4px 12px -4px rgba(97, 122, 173, 0.13),
@@ -163,7 +166,7 @@
   --c-danger: var(--color-danger);
 
   --c-focus: var(--color-focus-ring);
-  --ring-focus: 0 0 0 3px rgba(75, 85, 99, 0.35);
+  --ring-focus: var(--effect-focus-ring);
 
   --r-xs: 6px;
   --r-sm: 8px;
