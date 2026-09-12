@@ -17,6 +17,13 @@ export const workflows: Workflow[] = [
     successRate: 98,
     currentStepIndex: 1,
     currentStepDetail: "Opening invite form",
+    /* Only read when the workflow is failing; Run Failed 156:1620 is the frame
+       that shows it. */
+    failure: {
+      title: "Invite form wasn't found",
+      description:
+        "The page changed after this workflow was taught. Retry, or test with sample data to repair the step.",
+    },
     spec: {
       version: "1.0",
       name: "Add a new team member",

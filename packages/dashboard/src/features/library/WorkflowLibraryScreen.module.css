@@ -360,3 +360,44 @@
     animation-duration: 2400ms;
   }
 }
+
+/* Run Failure Banner 160:1568 — 760x68, radius 14, px16 py14, gap 12. */
+.failure {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 20px;
+  padding: 14px 16px;
+  border: 1px solid #f2c8c4;
+  border-radius: 14px;
+  background: #fff7f6;
+}
+
+.failureDot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #e5484d;
+}
+
+.failureCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.failureTitle {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 16px;
+  color: #7a271a;
+}
+
+.failureText {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 15px;
+  color: #9e4b40;
+}

@@ -374,6 +374,24 @@ than routes.
 - `?state=empty` and `?state=loading` reach the two states that need data the
   screen does not have yet. Search Empty needs no switch — type into the field.
 
+**Stopped `156:1452` and Long Workflow `161:1869` need no code.** The second mock
+workflow is stopped and has five phases, so selecting it reaches both — the lane
+overflows and the Next control appears, which is what Long Workflow is showing.
+
+**Run Failed `156:1620` built.** Reached with `?state=failed`, which marks the
+selected workflow rather than swapping in different data: the frame is the same
+workflow after a bad run.
+
+- Run Failure Banner `160:1568` is 760x68, and the frame floats it over the top
+  of the timeline. Here it sits in the flow above, so it covers nothing.
+- Run now greys out and Stop becomes Retry. Nothing is running to stop, and a
+  failed workflow re-runs from the failure.
+- The status line ends with why the run stopped rather than the step it was in
+  (`156:1669`). The reason is the failure's own title, so the two cannot drift.
+- `Workflow.failure` is new in the shared contract: a title and a description,
+  present only when a workflow needs a human to look at it.
+
+
 
 
 **Recorder** — Ready to Teach `173:1879` · Live Session `70:119` · Countdown 3/2/1 `86:240` / `86:287` / `86:334`.

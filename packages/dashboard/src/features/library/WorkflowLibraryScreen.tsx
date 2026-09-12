@@ -67,6 +67,7 @@ export function WorkflowLibraryScreen() {
   const state = params.get("state");
   const loading = state === "loading";
   const workflows = state === "empty" ? [] : allWorkflows;
+  const failing = state === "failed";
 
   const [selectedId, setSelectedId] = useState<string | null>(allWorkflows[0].id);
   const [query, setQuery] = useState("");
@@ -81,7 +82,11 @@ export function WorkflowLibraryScreen() {
     );
   }, [query, workflows]);
 
-  const selected = filtered.find((w) => w.id === selectedId) ?? filtered[0] ?? null;
+  const found = filtered.find((w) => w.id === selectedId) ?? filtered[0] ?? null;
+  /* Run Failed 156:1620 is the same workflow after a bad run, not a different
+     one, so the switch marks the selected workflow rather than swapping data. */
+  const selected: Workflow | null =
+    found && failing ? { ...found, status: "failed" } : found;
   const searching = query.trim().length > 0;
 
   return (
@@ -224,6 +229,11 @@ export function WorkflowLibraryScreen() {
 
 function WorkflowDetail({ workflow }: { workflow: Workflow }) {
   const done = workflow.steps.every((s) => s.state === "done");
+  const failed = workflow.status === "failed";
+  /* 156:1669 ends the status line with why the run stopped, not with the step
+     it was in the middle of. The reason is the failure's own title, so the two
+     cannot drift apart. */
+  const detail = failed && workflow.failure ? workflow.failure.title : workflow.currentStepDetail;
 
   return (
     <section className={styles.detail}>
@@ -244,16 +254,26 @@ function WorkflowDetail({ workflow }: { workflow: Workflow }) {
         <IconButton icon="ellipsis" label="Workflow menu" size="md" />
       </header>
 
-      {/* Actions 63:62 */}
+      {/* Actions 63:62. 156:1620 greys Run now and turns the last control into
+          Retry: nothing is running to stop, and a failed workflow re-runs from
+          the failure rather than from the top. */}
       <div className={styles.actions}>
-        <Button variant="primary">Run now</Button>
+        <Button variant="primary" disabled={failed}>
+          Run now
+        </Button>
         <Button variant="secondary" icon="flask">
           Test with sample data
         </Button>
         <TriggerSchedule value={workflow.triggerLabel} />
-        <Button variant="secondary" icon="stop">
-          Stop
-        </Button>
+        {failed ? (
+          <Button variant="secondary" icon="refresh">
+            Retry
+          </Button>
+        ) : (
+          <Button variant="secondary" icon="stop">
+            Stop
+          </Button>
+        )}
       </div>
 
       {/* Live Status 63:77. The frame shows this line and the timeline's own
@@ -267,8 +287,20 @@ function WorkflowDetail({ workflow }: { workflow: Workflow }) {
           aria-hidden="true"
         />
         {statusLabel(workflow.status)} · Step {workflow.currentStepIndex + 1} of{" "}
-        {workflow.steps.length} · {workflow.currentStepDetail}
+        {workflow.steps.length} · {detail}
       </p>
+
+      {/* Run Failure Banner 160:1568. The frame floats it over the top of the
+          timeline; here it sits in the flow above it, so it covers nothing. */}
+      {failed && workflow.failure && (
+        <div className={styles.failure} role="alert">
+          <span className={styles.failureDot} aria-hidden="true" />
+          <span className={styles.failureCopy}>
+            <span className={styles.failureTitle}>{workflow.failure.title}</span>
+            <span className={styles.failureText}>{workflow.failure.description}</span>
+          </span>
+        </div>
+      )}
 
       {/* Selected workflow timeline 63:80 */}
       <div className={styles.timeline}>
@@ -290,7 +322,7 @@ function WorkflowDetail({ workflow }: { workflow: Workflow }) {
           summary={
             done
               ? `${statusLabel(workflow.status)} · ${workflow.steps.length} of ${workflow.steps.length} phases`
-              : `${statusLabel(workflow.status)} · Step ${workflow.currentStepIndex + 1} of ${workflow.steps.length} · ${workflow.currentStepDetail}`
+              : `${statusLabel(workflow.status)} · Step ${workflow.currentStepIndex + 1} of ${workflow.steps.length} · ${detail}`
           }
           summaryTone={done ? "success" : "neutral"}
         />

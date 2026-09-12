@@ -52,6 +52,12 @@ export interface WorkflowStepView {
   state: "done" | "current" | "upcoming";
 }
 
+/** Why the last run stopped, for Run Failure Banner 160:1568. */
+export interface WorkflowFailure {
+  title: string;
+  description: string;
+}
+
 export interface Workflow {
   id: string;
   name: string;
@@ -66,6 +72,8 @@ export interface Workflow {
   currentStepIndex: number;
   currentStepDetail: string;
   runs: WorkflowRun[];
+  /** Present only when the workflow needs a human to look at it. */
+  failure?: WorkflowFailure;
 }
 
 /* --- Recorder overlay (browser extension) --- */
