@@ -99,8 +99,12 @@ None of these can be resolved by reading the file — they need the team.
 | Text Input Error does not change its border | `16:52` keeps `border/default`; Textarea `17:47` and Select `18:67` both switch to `#d92d36`. Three sibling fields, two behaviours. |
 | ~~`#aeb4be` vs `#aeb5bc`~~ — **SETTLED**: typo. `color/border/strong` is `#aeb5bc`; `#aeb4be` has no source anywhere in the file. Normalised in code. | — |
 | "Evidence Thumbnail" names two different things | Component set `35:95` is 160×100 with four states; Phase Card contains a plain 64×44 frame with the same name. An implementer will reach for the wrong one. |
-| Phase Card has no Hover variant | The row is clickable but has no pre-click affordance. |
-| Reviewing's disabled CTA | Only the "Review needed" footer status hints at what unlocks it. |
+| Four text greys, one variable | `text/secondary` `#6b727a` is the only one with a variable. Page 03 also uses `#777f8b` (metadata/helper) and `#5c6470` (footer status), and the toolbar uses `#858c97` for its idle timer. All three are now tokens with no Figma counterpart. Merge them or promote them — not decided here. |
+| Phase Card has no Hover variant | The row is clickable but has no pre-click affordance. Not invented; the card ships with selection as its only pointer affordance. |
+| Reviewing's disabled CTA | Only the "Review needed" footer status hints at what unlocks it. The code gates it on every phase having been renamed off the recorder's own title, because that is the only difference between `36:53` and `36:107` — grey chips to green. If the intended gate is something else, this is where to say so. |
+| The sidebar set has no live-recording frame | `36:237` covers reviewing and sending, but the panel is open while a recording runs and Stop has to be reachable from it. A seventh state was written to match the register of the six. Needs a frame, or a ruling that the overlay toolbar alone owns Stop. |
+| Two dark greens | `36:107` and `148:407` mark success with `#147a4b`; page 03's components use `#16794d`. The code ships one green, `--color-success-text` `#16794d`, so the sidebar renders slightly darker than its frame. Same shape as the `#aeb4be` typo but not provably one — needs a human. |
+| Re-recording chips | `149:1009` draws the untouched rows with grey chips, though they are reviewed phases and every other frame would draw them green. The code keeps them green and lets the 0.6 dim carry the state. |
 | Delete `94:627` on page 04 | A stray remote gloss layer leaves the Phase Cut card double-glossed. Canvas litter, not spec. |
 | ~~`Type / Countdown` 96/104 vs 190 px~~ — **SETTLED**: components win, shipped as `clamp(96px, 16vw, 190px)`. | — |
 

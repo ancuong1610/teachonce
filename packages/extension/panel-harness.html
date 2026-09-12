@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>TeachOnce side panel — dev harness</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        background: linear-gradient(160deg, #eceeef, #d9dde0);
+        min-height: 100vh;
+        display: flex;
+        gap: 24px;
+        padding: 24px;
+        box-sizing: border-box;
+      }
+      #scenes {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        align-items: stretch;
+        width: 200px;
+        flex: none;
+      }
+      #scenes button {
+        font: inherit;
+        font-size: 12px;
+        padding: 8px 10px;
+        border-radius: 8px;
+        border: 1px solid #ccc;
+        background: #fff;
+        cursor: pointer;
+        text-align: left;
+      }
+      #scenes button:hover {
+        background: #f4f5f7;
+      }
+      /* Chrome's side panel is ~420 wide by default; the harness pins that so
+         geometry can be measured against the 420 Figma frame. */
+      #panel {
+        width: 420px;
+        height: 720px;
+        flex: none;
+        overflow: hidden;
+        border-radius: 12px;
+        box-shadow: 0 8px 30px rgba(0, 0, 0, 0.18);
+        background: #fff;
+      }
+      #panel .sp {
+        height: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="scenes"></div>
+    <div id="panel"></div>
+    <script type="module" src="./dev/panelHarness.tsx"></script>
+  </body>
+</html>

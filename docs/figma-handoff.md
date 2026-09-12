@@ -167,6 +167,37 @@ Set `36:237`. Reviewing `36:53` · Ready `36:107` · Sending `36:172` · Failed 
 
 Fixed footer always reachable; phase list scrolls independently; evidence state never reorders phases; Re-recording dims untouched rows to `0.6`.
 
+**Built — the table above was incomplete.** Reading all six frames added three
+things the footer table did not carry:
+
+| State | Header title | Description | Notice in the list |
+|---|---|---|---|
+| Reviewing | Review your phases | Choose a phase to edit or re-record before sending. | — |
+| Ready | Review your phases | Everything is ready to send. | — |
+| Sending | Sending workflow… | Keep this tab open while TeachOnce prepares the workflow. | — |
+| Failed | Couldn't send workflow | Your reviewed phases are safe. Check the connection and try again. | error, red |
+| Sent | Workflow ready | All N reviewed phases were saved successfully. | success, green |
+| Re-recording | Re-recording Phase N | Repeat only this phase. Earlier and later phases stay unchanged. | — |
+
+- **Phase Card Completed `33:76` means reviewed, not finished.** Every index
+  chip is grey in `36:53` and green in `36:107`; the only thing that changes
+  between those frames is that the phases have been reviewed. The code reads a
+  phase as reviewed once its title is no longer the recorder's own.
+- **Only Reviewing draws a selected card.** Every other frame shows a flat list,
+  so selection is suppressed outside Reviewing and a live recording.
+- **The re-recording card carries no actions** and no in-card countdown — the
+  countdown belongs to the overlay scrim (`30:98`), the footer ends the
+  re-record.
+- **No frame puts an icon on the footer button.**
+
+Geometry verified in the browser against the frames: panel 420, header 130 (128
+in Figma), list gap 10, card 380x92 radius 14 / selected 380x142, summary row
+58, index chip 28, thumbnail 64x44 with a 48x28 window, actions 36, footer 100,
+action 380x42 radius 11, progress track 380x4.
+
+Harness: `packages/extension/panel-harness.html` on the extension dev server,
+which stubs `chrome.*` and drives all six variants plus the start screen.
+
 ### 3d. Supporting components — NEW
 Phase Card `33:94` (Default, Selected, Completed, Re-recording — **no Hover variant exists, ask before inventing one**) · Evidence Thumbnail `35:95` · Evidence Inspector `133:436` (Editing, Preview) · Create Workflow Setup `170:501` (Empty, Filled) · Test Step Row `75:225`.
 

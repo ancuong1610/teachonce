@@ -87,6 +87,24 @@ export type OverlayStatus =
   | "capture-confirmed"
   | "phasecut-confirmed";
 
+/**
+ * Phase Review Sidebar — Figma 36:237.
+ *
+ * Six variants: Reviewing 36:53 · Ready 36:107 · Sending 36:172 ·
+ * Failed 147:383 · Sent 148:407 · Re-recording 149:1009.
+ *
+ * The set draws no live-recording frame, yet a recording can be running while
+ * the panel is open and Stop has to stay reachable. The panel therefore carries
+ * one runtime key beyond this union; see FOOTER in SidePanel.tsx.
+ */
+export type SidebarState =
+  | "reviewing"
+  | "ready"
+  | "sending"
+  | "failed"
+  | "sent"
+  | "re-recording";
+
 /** Backwards-compatible alias used by the toolbar component. */
 export type RecorderStatus = Exclude<OverlayStatus, "idle">;
 

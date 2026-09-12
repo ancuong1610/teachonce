@@ -30,6 +30,11 @@
   --color-text-secondary: #6b727a;          /* [var] */
   --color-text-muted: #858c97;              /* 27:7 idle Timer */
   --color-text-disabled: #a4abb5;           /* 27:11 idle Phase Cut label */
+  /* Page 03 introduces two more text greys with no variable behind them.
+     Counting text/secondary (#6b727a [var]) and the toolbar's idle #858c97,
+     the system now has four. Logged as a decision, not merged by guesswork. */
+  --color-text-meta: #777f8b;               /* 33:61, 36:113 metadata + helper */
+  --color-text-status: #5c6470;             /* 36:111, footer status neutral */
   --color-text-inverse: #ffffff;            /* [var] color/text/inverse */
 
   /* surface */
@@ -41,6 +46,7 @@
   /* border */
   --color-border-default: #dde2ea;          /* page 03 components */
   --color-border-strong: #aeb5bc;           /* [var] no swatch on 7:2 */
+  --color-border-card: #e1e4e8;             /* 33:53 Phase Card hairline */
   --color-border-divider: #e5e7eb;          /* 27:60 Timer Region rule */
 
   /* semantic — recording */

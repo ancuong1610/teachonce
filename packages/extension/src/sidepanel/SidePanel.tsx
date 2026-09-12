@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   Icon,
@@ -6,6 +6,7 @@ import {
   type LivePhase,
   type RecordedSession,
   type RecorderState,
+  type SidebarState,
 } from "@teachonce/shared";
 
 import {
@@ -28,6 +29,100 @@ const IDLE: RecorderState = {
   workflowName: "Untitled task",
 };
 
+/**
+ * Phase Review Sidebar — Figma 36:237.
+ *
+ * `recording` is the one key beyond the six Figma variants. The set has no
+ * live-recording frame, but a session can be running while the panel is open
+ * and the panel must be able to end it, so Stop lives here rather than only on
+ * the injected toolbar. Raised as an open decision in docs/handover.md.
+ */
+type PanelState = SidebarState | "recording";
+
+interface StateSpec {
+  /** Fixed Header title. `%n` is the phase count, `%p` the phase being re-recorded. */
+  title: string;
+  description: string;
+  /** Left-hand status text on the footer summary row. */
+  status: string;
+  tone: "neutral" | "good" | "bad";
+  cta: string;
+  cta_state: "enabled" | "disabled" | "busy";
+  /** A notice pinned under the last card, inside the scrolling list. */
+  banner?: { tone: "error" | "success"; text: string };
+}
+
+/* 36:237 — copy and footer read off all six frames, not paraphrased. */
+const SPECS: Record<PanelState, StateSpec> = {
+  reviewing: {
+    title: "Review your phases",
+    description: "Choose a phase to edit or re-record before sending.",
+    status: "Review needed",
+    tone: "neutral",
+    cta: "Done — Send %n phases",
+    cta_state: "disabled",
+  },
+  ready: {
+    title: "Review your phases",
+    description: "Everything is ready to send.",
+    status: "Ready to send",
+    tone: "good",
+    cta: "Done — Send %n phases",
+    cta_state: "enabled",
+  },
+  sending: {
+    title: "Sending workflow…",
+    description: "Keep this tab open while TeachOnce prepares the workflow.",
+    status: "Processing",
+    tone: "neutral",
+    cta: "Sending…",
+    cta_state: "busy",
+  },
+  failed: {
+    title: "Couldn't send workflow",
+    description: "Your reviewed phases are safe. Check the connection and try again.",
+    status: "Send failed",
+    tone: "bad",
+    cta: "Retry sending",
+    cta_state: "enabled",
+    banner: { tone: "error", text: "No phases were lost" },
+  },
+  sent: {
+    title: "Workflow ready",
+    description: "All %n reviewed phases were saved successfully.",
+    status: "Saved",
+    tone: "good",
+    cta: "View workflow",
+    cta_state: "enabled",
+    banner: { tone: "success", text: "%n phases saved · Ready to test" },
+  },
+  "re-recording": {
+    title: "Re-recording Phase %p",
+    description: "Repeat only this phase. Earlier and later phases stay unchanged.",
+    status: "Recording",
+    tone: "neutral",
+    cta: "Finish re-recording",
+    cta_state: "enabled",
+  },
+  /* Not drawn by 36:237. Copy written to match the register of the six. */
+  recording: {
+    title: "Recording your task",
+    description: "Phases appear here as you work. Stop when the task is finished.",
+    status: "Recording",
+    tone: "neutral",
+    cta: "Stop recording",
+    cta_state: "enabled",
+  },
+};
+
+/**
+ * A phase the recorder named for itself, which nobody has looked at yet.
+ * This is what separates Reviewing from Ready: the design shows a disabled CTA
+ * in Reviewing without saying what unlocks it, so the gate is spelled out here
+ * rather than left implicit. Flagged for the team.
+ */
+const AUTO_TITLE = /^(Phase \d+|Open the first screen)$/;
+
 interface Ack {
   ok: boolean;
   error?: string;
@@ -47,6 +142,10 @@ function fmt(ms: number): string {
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 }
 
+function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
 export function SidePanel() {
   const [state, setState] = useState<RecorderState>(IDLE);
   const [hasSession, setHasSession] = useState(false);
@@ -55,6 +154,8 @@ export function SidePanel() {
   const [busy, setBusy] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [enabled, setEnabled] = useState(true);
+  const [sendPhase, setSendPhase] = useState<"idle" | "sending" | "failed" | "sent">("idle");
+  const [handoffUrl, setHandoffUrl] = useState<string | null>(null);
   const [, setTick] = useState(0);
 
   useEffect(() => {
@@ -79,6 +180,7 @@ export function SidePanel() {
   }, []);
 
   const recording = state.status !== "idle";
+  const counting = state.status === "countdown";
 
   // Keep the live duration moving.
   useEffect(() => {
@@ -87,13 +189,17 @@ export function SidePanel() {
     return () => window.clearInterval(id);
   }, [recording]);
 
-  // Follow the phase being recorded unless the user picked another one.
+  /* While recording, follow the phase being recorded into. Once the session is
+     over, 36:53 opens on the first phase — the one the user reviews first —
+     rather than the last one the recorder touched. Either way an explicit pick
+     wins. */
   useEffect(() => {
     setSelectedId((cur) => {
       if (cur && state.phases.some((p) => p.id === cur)) return cur;
-      return state.activePhaseId ?? state.phases[0]?.id ?? null;
+      const live = state.status !== "idle";
+      return (live ? state.activePhaseId : null) ?? state.phases[0]?.id ?? null;
     });
-  }, [state.phases, state.activePhaseId]);
+  }, [state.phases, state.activePhaseId, state.status]);
 
   const mode: "start" | "review" = recording || state.phases.length ? "review" : "start";
 
@@ -103,6 +209,29 @@ export function SidePanel() {
   }, [recording, state.startedAt, state.phases]);
 
   const totalCaptures = state.phases.reduce((a, p) => a + p.captureCount, 0);
+  const needsReview = state.phases.some((p) => AUTO_TITLE.test(p.title));
+
+  /* Order matters: a re-record countdown outranks the send lifecycle, and a
+     live recording outranks "reviewing" — you cannot review what is still being
+     recorded. */
+  const panel: PanelState = counting
+    ? "re-recording"
+    : recording
+      ? "recording"
+      : sendPhase !== "idle"
+        ? sendPhase
+        : needsReview || !hasSession
+          ? "reviewing"
+          : "ready";
+
+  const rePhase = state.phases.find((p) => p.id === state.activePhaseId);
+  const spec = SPECS[panel];
+  const fill = (t: string) =>
+    t.replace("%n", String(state.phases.length)).replace("%p", String(rePhase?.index ?? 1));
+  const ctaLabel = fill(spec.cta);
+  /* Only 36:53 (Reviewing) draws a selected card. Everywhere else the list is
+     flat, so selection is suppressed rather than carried over. */
+  const selectable = panel === "reviewing" || panel === "recording";
 
   /**
    * Turning the recorder off unmounts the overlay in every tab. Stop first, so a
@@ -127,213 +256,300 @@ export function SidePanel() {
     if (!res.ok) setError(res.error ?? "Could not start recording.");
   }
 
-  async function sendToDashboard() {
-    const v = await chrome.storage.local.get(SESSION_STORAGE_KEY);
-    const session = v[SESSION_STORAGE_KEY] as RecordedSession | undefined;
-    if (!session) return;
+  const sendToDashboard = useCallback(async () => {
+    setError(null);
+    setSendPhase("sending");
     try {
-      const json = JSON.stringify(session, null, 2);
-      const bytes = new TextEncoder().encode(json);
-      let bin = "";
-      bytes.forEach((b) => (bin += String.fromCharCode(b)));
-      await chrome.downloads.download({
-        url: "data:application/json;base64," + btoa(bin),
-        filename: `teachonce-session-${session.id}.json`,
-        saveAs: false,
-      });
-    } catch {
-      /* downloads can be blocked; the dashboard tab below is the real handoff */
+      const v = await chrome.storage.local.get(SESSION_STORAGE_KEY);
+      const session = v[SESSION_STORAGE_KEY] as RecordedSession | undefined;
+      if (!session) throw new Error("No recorded session to send.");
+      try {
+        const json = JSON.stringify(session, null, 2);
+        const bytes = new TextEncoder().encode(json);
+        let bin = "";
+        bytes.forEach((b) => (bin += String.fromCharCode(b)));
+        await chrome.downloads.download({
+          url: "data:application/json;base64," + btoa(bin),
+          filename: `teachonce-session-${session.id}.json`,
+          saveAs: false,
+        });
+      } catch {
+        /* downloads can be blocked; the dashboard tab below is the real handoff */
+      }
+      const url = `${DASHBOARD_URL}/library?handoff=${session.id}`;
+      await chrome.tabs.create({ url });
+      setHandoffUrl(url);
+      setSendPhase("sent");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Sending failed.");
+      setSendPhase("failed");
     }
-    await chrome.tabs.create({ url: `${DASHBOARD_URL}/library?handoff=${session.id}` });
+  }, []);
+
+  function onPrimary() {
+    switch (panel) {
+      case "recording":
+      case "re-recording":
+        void send({ type: "TEACHONCE_STOP" });
+        break;
+      case "ready":
+      case "failed":
+        void sendToDashboard();
+        break;
+      case "sent":
+        if (handoffUrl) void chrome.tabs.create({ url: handoffUrl });
+        break;
+      default:
+        break;
+    }
+  }
+
+  if (mode === "start") {
+    return (
+      <div className="sp">
+        <Header
+          phaseCount={0}
+          enabled={enabled}
+          onToggle={() => void toggleEnabled()}
+          title="Record a task"
+          description="Name the task, then start. A toolbar appears at the top of the active tab and every step lands here as a phase."
+        />
+
+        <div className="sp__body sp__body--form">
+          <label className="sp__label" htmlFor="wf">
+            Task name
+          </label>
+          <input
+            id="wf"
+            className="sp__input"
+            placeholder="e.g. Add a new team member"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && void start()}
+          />
+          {error && (
+            <p className="sp__error">
+              <Icon name="info" size={13} /> {error}
+            </p>
+          )}
+          <p className="sp__note">
+            Inputs are masked and blocked regions are skipped before anything is stored.
+          </p>
+        </div>
+
+        <footer className="sp__foot">
+          <div className="sp__summary">
+            <span className="sp__summaryLeft">Nothing recorded yet</span>
+            <span className="sp__status" data-tone="neutral">
+              Ready
+            </span>
+          </div>
+          <button className="sp__send" disabled={busy} onClick={() => void start()}>
+            <Icon name="record" size={15} /> {busy ? "Starting…" : "Start recording"}
+          </button>
+        </footer>
+      </div>
+    );
   }
 
   return (
     <div className="sp">
-      <header className="sp__head">
-        <span className="sp__mark" />
-        <span className="sp__brand">TeachOnce</span>
-        <span className="sp__sub">· Side Panel</span>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={enabled}
-          aria-label="Recorder overlay"
-          className={`sp__switch${enabled ? " sp__switch--on" : ""}`}
-          title={
-            enabled
-              ? "Recorder is on — click to remove the overlay from every tab"
-              : "Recorder is off — no overlay on any tab"
-          }
-          onClick={() => void toggleEnabled()}
-        >
-          <span className="sp__switchTrack">
-            <span className="sp__switchThumb" />
-          </span>
-          <span className="sp__switchLabel">{enabled ? "On" : "Off"}</span>
-        </button>
-        <button className="sp__close" aria-label="Close" onClick={() => window.close()}>
-          <Icon name="close" size={15} />
-        </button>
-      </header>
+      <Header
+        phaseCount={state.phases.length}
+        enabled={enabled}
+        onToggle={() => void toggleEnabled()}
+        title={fill(spec.title)}
+        description={fill(spec.description)}
+      />
 
-      {mode === "start" ? (
-        <div className="sp__body">
-          <div className="sp__titleBlock">
-            <h1 className="sp__title">Record a task</h1>
-            <p className="sp__lead">
-              Name the task, then start. A toolbar appears at the top of the active
-              tab and every step lands here as a phase.
-            </p>
-          </div>
+      <div className="sp__body">
+        {error && !spec.banner && (
+          <p className="sp__error">
+            <Icon name="info" size={13} /> {error}
+          </p>
+        )}
 
-          <div className="sp__form">
-            <label className="sp__label" htmlFor="wf">
-              Task name
-            </label>
-            <input
-              id="wf"
-              className="sp__input"
-              placeholder="e.g. Add a new team member"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && void start()}
-            />
-            {error && (
-              <p className="sp__error">
-                <Icon name="info" size={13} /> {error}
-              </p>
-            )}
-            <button className="sp__cta" disabled={busy} onClick={() => void start()}>
-              <Icon name="record" size={15} /> {busy ? "Starting…" : "Start recording"}
-            </button>
-            <p className="sp__note">
-              Inputs are masked and blocked regions are skipped before anything is
-              stored.
-            </p>
-          </div>
-        </div>
-      ) : (
-        <>
-          <div className="sp__titleBlock">
-            <div className="sp__titleRow">
-              <h1 className="sp__title">Review phases</h1>
-              <span className="sp__count">{state.phases.length} phases</span>
-            </div>
-            <p className="sp__lead">
-              {recording
-                ? "Rename or re-record a phase while you work."
-                : "Choose a phase to rename or re-record before sending."}
-            </p>
-          </div>
+        <ul className="sp__list">
+          {state.phases.map((p) => {
+            const isReRecording = counting && p.id === state.activePhaseId;
+            return (
+              <PhaseCard
+                key={p.id}
+                phase={p}
+                selected={selectable && p.id === selectedId && !isReRecording}
+                /* Completed 33:76 means reviewed, not merely finished: every
+                   chip is grey in 36:53 and green in 36:107, and the only thing
+                   that changed between those two frames is the review. */
+                completed={!AUTO_TITLE.test(p.title)}
+                reRecording={isReRecording}
+                /* 149:1009 — untouched rows drop to 60 % during a re-record. */
+                dimmed={counting && !isReRecording}
+                onSelect={() => setSelectedId(p.id)}
+                onRename={(title) =>
+                  void send({ type: "TEACHONCE_RENAME_PHASE", id: p.id, title })
+                }
+                onReRecord={() => void send({ type: "TEACHONCE_RERECORD", phaseId: p.id })}
+              />
+            );
+          })}
 
-          <div className="sp__body">
-            {error && (
-              <p className="sp__error">
-                <Icon name="info" size={13} /> {error}
-              </p>
-            )}
-
-            <ul className="sp__phases">
-              {state.phases.map((p) => (
-                <PhaseCard
-                  key={p.id}
-                  phase={p}
-                  selected={p.id === selectedId}
-                  counting={state.status === "countdown" && p.id === selectedId}
-                  countdownValue={state.countdownValue}
-                  onSelect={() => setSelectedId(p.id)}
-                  onRename={(title) => void send({ type: "TEACHONCE_RENAME_PHASE", id: p.id, title })}
-                  onReRecord={() => void send({ type: "TEACHONCE_RERECORD", phaseId: p.id })}
-                  onCancel={() => void send({ type: "TEACHONCE_CANCEL_RERECORD" })}
-                />
-              ))}
-            </ul>
-
-            <p className="sp__hint">
-              <Icon name="info" size={14} />
-              Phases will be converted into modular test steps inside the Test Lab tab.
-            </p>
-          </div>
-
-          <footer className="sp__foot">
-            <div className="sp__footRow">
-              <span className="sp__footMeta">
-                <b>
-                  {state.phases.length} {state.phases.length === 1 ? "phase" : "phases"}
-                </b>{" "}
-                · {totalCaptures} {totalCaptures === 1 ? "capture" : "captures"} ·{" "}
-                {fmt(totalMs)}
+          {/* 147:383 / 148:407 pin the outcome notice under the last card, inside
+              the list, not under the button. 195:5: each carries its own icon. */}
+          {spec.banner && (
+            <li className="sp__banner" data-tone={spec.banner.tone} role="status">
+              <Icon name={spec.banner.tone === "error" ? "info" : "check"} size={13} />
+              <span>
+                {spec.banner.tone === "error" && error ? `${error} · ` : ""}
+                {fill(spec.banner.text)}
               </span>
-              {recording ? (
-                <span className="sp__pill sp__pill--rec">
-                  <span className="sp__pillDot" /> Recording
-                </span>
-              ) : (
-                <span className="sp__pill sp__pill--ready">
-                  <span className="sp__pillDot" /> Ready to send
-                </span>
-              )}
-            </div>
+            </li>
+          )}
+        </ul>
+      </div>
 
-            {recording ? (
-              <button className="sp__cta" onClick={() => void send({ type: "TEACHONCE_STOP" })}>
-                <Icon name="stop" size={15} /> Stop recording
-              </button>
-            ) : (
-              <button
-                className="sp__cta"
-                disabled={!hasSession}
-                onClick={() => void sendToDashboard()}
-              >
-                Done — Send {state.phases.length} phases <Icon name="arrow-right" size={15} />
-              </button>
-            )}
-            <p className="sp__footNote">
-              {recording
-                ? "Stop when the task is finished — nothing is sent until you do."
-                : "TeachOnce will process and assemble the phases after sending."}
-            </p>
-          </footer>
-        </>
-      )}
+      <footer className="sp__foot">
+        <div className="sp__summary">
+          <span className="sp__summaryLeft">
+            {plural(state.phases.length, "phase")} · {plural(totalCaptures, "image")} ·{" "}
+            {fmt(totalMs)}
+          </span>
+          <span className="sp__status" data-tone={spec.tone}>
+            {spec.tone === "bad" && <Icon name="info" size={12} />}
+            {spec.status}
+          </span>
+        </div>
+
+        {/* Send Progress 285:2599 — 380x4 above the action. There is no progress
+            signal to report, so the bar sweeps rather than claiming a
+            percentage; the design's 55 % is a static mock. */}
+        {panel === "sending" && (
+          <div className="sp__progress" role="progressbar" aria-label="Sending">
+            <span className="sp__progressBar" />
+          </div>
+        )}
+
+        <button
+          className="sp__send"
+          data-busy={spec.cta_state === "busy" || undefined}
+          disabled={spec.cta_state !== "enabled"}
+          onClick={onPrimary}
+        >
+          {/* No frame in 36:237 puts an icon on this button — not the arrow on
+              Ready, not an external-link on Sent. The label carries it. */}
+          {ctaLabel}
+        </button>
+      </footer>
     </div>
   );
 }
 
+/** Fixed Header 36:108 — h128, brand row / title / description. */
+function Header({
+  phaseCount,
+  enabled,
+  onToggle,
+  title,
+  description,
+}: {
+  phaseCount: number;
+  enabled: boolean;
+  onToggle: () => void;
+  title: string;
+  description: string;
+}) {
+  return (
+    <header className="sp__head">
+      <div className="sp__brandRow">
+        <span className="sp__brand">TeachOnce</span>
+        <span className="sp__brandRight">
+          {phaseCount > 0 && <span className="sp__count">{plural(phaseCount, "phase")}</span>}
+          {/* Not in 36:237. Turning the overlay off has to be reachable from
+              somewhere, and the panel is the only surface that outlives it. */}
+          <button
+            type="button"
+            role="switch"
+            aria-checked={enabled}
+            aria-label="Recorder overlay"
+            className="sp__switch"
+            data-on={enabled || undefined}
+            title={
+              enabled
+                ? "Recorder is on — click to remove the overlay from every tab"
+                : "Recorder is off — no overlay on any tab"
+            }
+            onClick={onToggle}
+          >
+            <span className="sp__switchTrack">
+              <span className="sp__switchThumb" />
+            </span>
+            <span className="sp__switchLabel">{enabled ? "On" : "Off"}</span>
+          </button>
+        </span>
+      </div>
+      <h1 className="sp__title">{title}</h1>
+      <p className="sp__desc">{description}</p>
+    </header>
+  );
+}
+
+/**
+ * Phase Card 33:94 — Default 33:53 · Selected 33:62 · Completed 33:76 ·
+ * Re-recording 33:85.
+ *
+ * The set has no Hover variant, so none is invented here; selection is the only
+ * pointer affordance. Heights are minimums rather than the fixed 92/142, so a
+ * long phase title wraps instead of being clipped.
+ */
 function PhaseCard({
   phase,
   selected,
-  counting,
-  countdownValue,
+  completed,
+  reRecording,
+  dimmed,
   onSelect,
   onRename,
   onReRecord,
-  onCancel,
 }: {
   phase: LivePhase;
   selected: boolean;
-  counting: boolean;
-  countdownValue: number;
+  completed: boolean;
+  reRecording: boolean;
+  dimmed: boolean;
   onSelect: () => void;
   onRename: (title: string) => void;
   onReRecord: () => void;
-  onCancel: () => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(phase.title);
   useEffect(() => setDraft(phase.title), [phase.title]);
 
   const thumb = phase.thumbs[phase.thumbs.length - 1];
+  const tone = reRecording ? "re-recording" : completed ? "completed" : "default";
 
   return (
-    <li className={`sp__phase${selected ? " sp__phase--selected" : ""}`}>
-      <button type="button" className="sp__phaseTop" onClick={onSelect}>
-        <span className="sp__num">{phase.index}</span>
+    <li
+      className="sp__card"
+      data-selected={selected || undefined}
+      data-tone={tone}
+      data-dim={dimmed || undefined}
+    >
+      <button type="button" className="sp__cardSummary" onClick={onSelect} aria-pressed={selected}>
+        <span className="sp__index">{phase.index}</span>
 
-        <span className="sp__phaseText">
+        {/* Evidence Thumbnail 33:57 — 64x44 with a 48x28 window at (7,7). The
+            window is the empty state; a real capture replaces it. */}
+        <span className="sp__thumb">
+          {thumb ? (
+            <img src={thumb} alt="" />
+          ) : (
+            <span className="sp__thumbWindow" aria-hidden="true" />
+          )}
+        </span>
+
+        <span className="sp__copy">
           {editing ? (
             <input
-              className="sp__renameInput"
+              className="sp__rename"
               autoFocus
               value={draft}
               onClick={(e) => e.stopPropagation()}
@@ -352,51 +568,28 @@ function PhaseCard({
               }}
             />
           ) : (
-            <span className="sp__phaseTitle">{phase.title}</span>
+            <span className="sp__cardTitle">{phase.title}</span>
           )}
-          <span className="sp__phaseMeta">
-            {fmt(phase.durationMs)} · {phase.captureCount}{" "}
-            {phase.captureCount === 1 ? "capture" : "captures"}
+          <span className="sp__cardMeta">
+            {fmt(phase.durationMs)} · {plural(phase.captureCount, "image")}
           </span>
-        </span>
-
-        {selected ? (
-          <span className="sp__selected">
-            <Icon name="check" size={13} /> Selected
-          </span>
-        ) : (
-          <Icon name="chevron-right" size={15} className="sp__chev" />
-        )}
-
-        <span className="sp__thumb">
-          {thumb ? <img src={thumb} alt="" /> : <span className="sp__thumbEmpty" />}
         </span>
       </button>
 
+      {/* Actions 33:71 — only the Selected variant exposes them, and 149:1009
+          shows the re-recording card with none: the countdown belongs to the
+          overlay scrim, and the footer is what ends the re-record. */}
       {selected && (
-        <>
-          <span className="sp__phaseDivider" />
-          {counting ? (
-            <div className="sp__reRow">
-              <span className="sp__reText">
-                <span className="sp__pillDot" /> Re-recording in {countdownValue || 3}…
-              </span>
-              <button className="sp__link" onClick={onCancel}>
-                Cancel
-              </button>
-            </div>
-          ) : (
-            <div className="sp__phaseActions">
-              <button className="sp__phaseBtn" onClick={() => setEditing(true)}>
-                <Icon name="pencil" size={14} /> Rename
-              </button>
-              <button className="sp__phaseBtn" onClick={onReRecord}>
-                <Icon name="refresh" size={14} /> Re-record
-              </button>
-            </div>
-          )}
-        </>
+        <div className="sp__actions">
+          <button type="button" className="sp__act" onClick={() => setEditing(true)}>
+            Edit
+          </button>
+          <button type="button" className="sp__act sp__act--alt" onClick={onReRecord}>
+            Re-record
+          </button>
+        </div>
       )}
+
     </li>
   );
 }
