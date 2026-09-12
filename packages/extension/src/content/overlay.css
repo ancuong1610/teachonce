@@ -1,18 +1,39 @@
-/* Self-contained styles for the Shadow-DOM overlay. No dependency on the host page. */
+/* Recorder Toolbar — Figma 27:146, behaviour annotated by page 04 (99:8).
+ *
+ * Self-contained: the content script injects this into a Shadow DOM, so nothing
+ * here may depend on the host page or on tokens.css.
+ *
+ * Eight variants, four runtime states. Start Hover 27:20, Start Pressed 27:38
+ * and Stop Hover 27:110 are :hover/:active; Inert 27:128 is data-state="inert".
+ *
+ * The gloss layer nested in the Figma variants is the "macOS 27 Notification
+ * Light" reference, which 27:56 marks prototype-only and page 00 marks never to
+ * ship. It is deliberately not reproduced.
+ */
 
 :host {
-  --ink: #101012;
-  --text: #1c1c1f;
-  --text-2: #6c6c72;
-  --on-dark: #f6f6f7;
-  --rec: #ec4d3d;
-  --rec-bg: #fdecea;
-  --border: rgba(17, 17, 20, 0.1);
-  --surface: rgba(255, 255, 255, 0.94);
-  --radius: 14px;
-  --shadow: 0 6px 24px rgba(16, 16, 18, 0.16), 0 1px 3px rgba(16, 16, 18, 0.1);
+  --ink: #202328;
+  --ink-hover: #3d4249;
+  --ink-pressed: #0c0e10;
+  --ink-stop-hover: #32363b;
+  --text: #202328;
+  --text-idle: #858c97;
+  --text-disabled: #a4abb5;
+  --on-dark: #ffffff;
+  --rec: #d92d36;
+  --rec-bg: rgba(255, 240, 240, 0.9);
+  --divider: #e5e7eb;
+  --confirm-bg: #eaf9f1;
+  --confirm-border: #b8ebd1;
+  --confirm-fg: #147a4b;
+  --surface: rgba(255, 255, 255, 0.72);
+  --surface-border: rgba(255, 255, 255, 0.86);
   --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+
+  --fast: 140ms;
+  --standard: 200ms;
+  --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
 
   all: initial;
 }
@@ -25,11 +46,8 @@
   font-family: var(--font);
 }
 
-/* ---------- top-anchored toolbar ---------- */
-
-/* NOTE: `.to-countdown` must NOT be nested inside this element — a `transform`
-   creates a containing block for `position: fixed` descendants, which would
-   trap the full-screen dim overlay inside the toolbar's box. */
+/* NOTE: `.to-countdown` must NOT be nested inside `.to-root` — a transform
+   creates a containing block for position: fixed and would trap the scrim. */
 .to-root {
   position: fixed;
   left: 50%;
@@ -38,43 +56,62 @@
   z-index: 2147483647;
 }
 
+/* ---------- the bar ---------- */
+
 .to-bar {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 22px;
-  padding: 8px 8px 8px 18px;
-  border-radius: var(--radius);
+  gap: 4px;
+  height: 72px;
+  padding: 10px 12px;
+  border-radius: 22px;
+  border: 1px solid var(--surface-border);
   background: var(--surface);
   -webkit-backdrop-filter: blur(16px) saturate(1.4);
   backdrop-filter: blur(16px) saturate(1.4);
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow);
+  box-shadow:
+    0 4px 12px rgba(97, 122, 173, 0.13),
+    0 20px 38px rgba(20, 26, 41, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
   color: var(--text);
-  font-size: 13px;
-  line-height: 1;
   user-select: none;
+  /* Width is the ONE property allowed to animate: every region below is a fixed
+     width, so nothing reflows when REC appears. 412 -> 492 is exactly the REC
+     pill (76) plus its gap (4). */
+  width: 412px;
+  transition: width var(--standard) var(--ease-out), opacity var(--fast) var(--ease-out);
 }
 
-.to-bar--dim {
-  opacity: 0.9;
-}
+.to-bar[data-state="live"] { width: 492px; }
+
+/* Inert 27:128 — the toolbar during the countdown, above the scrim. */
+.to-bar[data-state="inert"] { opacity: 0.62; }
+.to-bar[data-state="inert"] .to-toggle { opacity: 0.7; }
+
+/* ---------- REC pill (live only) ---------- */
 
 .to-rec {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 7px;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
+  width: 76px;
+  height: 40px;
+  flex: none;
+  border-radius: 10px;
+  background: var(--rec-bg);
   color: var(--rec);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 17px;
 }
 
 .to-rec-dot {
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: var(--rec);
-  animation: to-pulse 1.6s ease-in-out infinite;
+  animation: to-pulse 1.8s var(--ease-out) infinite;
 }
 
 @keyframes to-pulse {
@@ -82,110 +119,196 @@
   50% { opacity: 0.35; }
 }
 
+/* ---------- timer ---------- */
+
 .to-time {
-  margin-left: -14px;
-  font-family: var(--mono);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 70px;
+  height: 40px;
+  flex: none;
+  border-left: 1px solid var(--divider);
+  border-right: 1px solid var(--divider);
   font-size: 14px;
+  font-weight: 600;
+  line-height: 19px;
   font-variant-numeric: tabular-nums;
   color: var(--text);
 }
 
+.to-bar[data-state="idle"] .to-time,
+.to-bar[data-state="inert"] .to-time { color: var(--text-idle); }
+
+/* ---------- Phase Cut / Capture ---------- */
+
 .to-action {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 7px;
-  padding: 7px 10px;
-  border: none;
+  width: 112px;
+  height: 40px;
+  flex: none;
+  border: 1px solid transparent;
+  border-radius: 10px;
   background: transparent;
-  border-radius: 9px;
-  font-size: 12.5px;
-  font-weight: 550;
   color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 17px;
   cursor: pointer;
-  transition: background 140ms ease, color 140ms ease;
+  /* Only tint and elevation animate on hover (195:4). */
+  transition:
+    background var(--fast) var(--ease-out),
+    border-color var(--fast) var(--ease-out),
+    color var(--fast) var(--ease-out);
 }
 
-.to-action > svg { color: var(--text-2); }
+.to-action > svg { color: currentColor; }
 
-.to-action:hover:not(:disabled) {
-  background: rgba(17, 17, 20, 0.06);
+.to-action:hover:not(:disabled) { background: rgba(17, 17, 20, 0.06); }
+
+.to-action:active:not(:disabled) {
+  transform: translateY(1px);
+  transition-timing-function: var(--ease-in);
 }
 
-.to-action:disabled { opacity: 0.4; cursor: default; }
+/* Idle 27:2 — both actions sit at 50 % and are unavailable. */
+.to-action:disabled {
+  opacity: 0.5;
+  color: var(--text-disabled);
+  cursor: default;
+}
 
-.to-action--done > svg { color: var(--ink); }
+/* One confirmation treatment for both buttons — 27:74 and 27:92. In place, no
+   layout shift, 1200 ms, driven by the recorder not by CSS. */
+.to-action[data-confirmed] {
+  background: var(--confirm-bg);
+  border-color: var(--confirm-border);
+  color: var(--confirm-fg);
+}
 
-.to-action--failed { color: var(--rec); }
-.to-action--failed > svg { color: var(--rec); }
+.to-action[data-failed] {
+  background: var(--rec-bg);
+  border-color: rgba(217, 45, 54, 0.35);
+  color: var(--rec);
+}
 
-.to-stop {
+/* ---------- the single Start/Stop toggle ---------- */
+
+.to-toggle {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 7px;
-  padding: 9px 16px;
-  border: none;
-  border-radius: 10px;
+  width: 82px;
+  height: 40px;
+  flex: none;
+  margin-left: auto;           /* anchored to the right edge */
+  border: 1px solid var(--ink);
+  border-radius: 12px;
   background: var(--ink);
   color: var(--on-dark);
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 17px;
   cursor: pointer;
-  transition: background 140ms ease;
+  transition:
+    background var(--fast) var(--ease-out),
+    border-color var(--fast) var(--ease-out),
+    box-shadow var(--fast) var(--ease-out),
+    opacity var(--fast) var(--ease-out);
 }
-.to-stop > svg { color: var(--on-dark); }
-.to-stop:hover { background: #2a2a31; }
 
-/* ---------- re-record countdown ---------- */
+.to-toggle > svg { color: var(--on-dark); }
+
+/* Start Hover 27:20 */
+.to-toggle:hover:not(:disabled) { background: var(--ink-hover); border-color: var(--ink-hover); }
+
+/* Start Pressed 27:38 */
+.to-toggle:active:not(:disabled) {
+  background: var(--ink-pressed);
+  border-color: var(--ink-pressed);
+  box-shadow: inset 0 1.5px 3px rgba(0, 0, 0, 0.55);
+  transform: translateY(1px);
+  transition-timing-function: var(--ease-in);
+}
+
+/* Stop Hover 27:110 — a ring, never a solid red fill. */
+.to-toggle[data-live]:hover:not(:disabled) {
+  background: var(--ink-stop-hover);
+  border-color: var(--ink-stop-hover);
+  box-shadow: 0 0 0 1.5px var(--rec);
+}
+
+.to-toggle:disabled { cursor: default; }
+
+/* ---------- countdown scrim ---------- */
 
 .to-countdown {
   position: fixed;
   inset: 0;
   width: 100vw;
   height: 100vh;
+  /* Below the toolbar: 3b requires the Inert toolbar to render above it. */
   z-index: 2147483646;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 10px;
-  background: rgba(24, 26, 28, 0.62);
-  -webkit-backdrop-filter: blur(3px);
-  backdrop-filter: blur(3px);
+  background: rgba(37, 42, 49, 0.82);
 }
 
 .to-count {
-  font-size: clamp(96px, 16vw, 180px);
-  font-weight: 700;
-  line-height: 1;
-  color: #fff;
-  text-shadow: 0 8px 40px rgba(0, 0, 0, 0.4);
-}
-
-.to-count-title {
-  font-size: 22px;
+  font-size: 190px;
   font-weight: 600;
-  color: #fff;
+  line-height: 1;
+  letter-spacing: -1.92px;
+  color: #ffffff;
 }
 
-.to-count-label {
-  font-size: 14px;
-  color: rgba(255, 255, 255, 0.8);
-}
+.to-count-title { font-size: 20px; font-weight: 600; color: #ffffff; }
+.to-count-label { font-size: 14px; color: rgba(255, 255, 255, 0.8); }
 
 .to-count-cancel {
   margin-top: 14px;
   border: none;
   background: transparent;
-  color: rgba(255, 255, 255, 0.7);
-  font-size: 12px;
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 15px;
   cursor: pointer;
 }
 
 .to-count-cancel kbd {
-  font-family: var(--mono);
-  font-size: 11px;
+  font-size: 13px;
   background: rgba(255, 255, 255, 0.16);
   border-radius: 4px;
-  padding: 2px 5px;
+  padding: 2px 6px;
   color: #fff;
+}
+
+/* ---------- 195:5 fallbacks ---------- */
+
+/* Page 04 card 99:262 documents the reduced-transparency *rendering* of Inert,
+   not a ninth state: opaque surface, stronger border, no blur. */
+@media (prefers-reduced-transparency: reduce) {
+  .to-bar {
+    background: #ffffff;
+    border-color: #aeb5bc;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .to-rec { background: #ffecec; }
+  .to-countdown { background: #252a31; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .to-bar,
+  .to-action,
+  .to-toggle { transition-duration: 1ms; }
+  .to-rec-dot { animation: none; }
+  .to-action:active:not(:disabled),
+  .to-toggle:active:not(:disabled) { transform: none; }
 }

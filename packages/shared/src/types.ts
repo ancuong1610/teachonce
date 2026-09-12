@@ -70,8 +70,22 @@ export interface Workflow {
 
 /* --- Recorder overlay (browser extension) --- */
 
-/** Visual state of the injected overlay toolbar. */
-export type OverlayStatus = "idle" | "recording" | "capture-feedback" | "countdown";
+/**
+ * Visual state of the injected overlay toolbar — Figma Recorder Toolbar 27:146.
+ *
+ * The set has eight variants; only four are distinct runtime states. The other
+ * four are pure CSS:
+ *   Start Hover 27:20 / Start Pressed 27:38 -> :hover / :active while idle
+ *   Stop Hover  27:110                      -> :hover while live
+ *   Inert       27:128                      -> the toolbar during "countdown",
+ *                                              which renders above the scrim
+ */
+export type OverlayStatus =
+  | "idle"
+  | "countdown"
+  | "recording"
+  | "capture-confirmed"
+  | "phasecut-confirmed";
 
 /** Backwards-compatible alias used by the toolbar component. */
 export type RecorderStatus = Exclude<OverlayStatus, "idle">;

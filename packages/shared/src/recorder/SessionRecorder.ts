@@ -25,6 +25,9 @@ type Listener = (state: RecorderState) => void;
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 
+/** Motion/Feedback on page 01 (7:129). */
+const CONFIRM_MS = 1200;
+
 /**
  * Thin wrapper around `rrweb.record` that also tracks user-marked phase
  * boundaries and evidence captures, and exposes a subscribable status.
@@ -44,6 +47,7 @@ export class SessionRecorder {
   private countdownToken = 0;
   private status: RecorderState["status"] = "idle";
   private workflowName = "Untitled task";
+  private confirmToken = 0;
 
   constructor(private readonly privacy: RecorderPrivacyOptions = PRIVACY_DEFAULTS) {}
 
@@ -91,7 +95,9 @@ export class SessionRecorder {
     };
     this.phases.push(marker);
     record.addCustomEvent("teachonce-phase-cut", { id: marker.id, title: marker.title });
-    this.emit();
+    /* 27:92 — Phase Cut confirms in place with the same treatment and the same
+       1200 ms window as Capture (27:74). One feedback pattern, two buttons. */
+    this.flashConfirm("phasecut-confirmed");
   }
 
   /** Rename a phase (from the side panel). */
@@ -114,14 +120,22 @@ export class SessionRecorder {
     };
     this.captures.push(marker);
     record.addCustomEvent("teachonce-capture", { id: marker.id, phaseId: marker.phaseId });
-    this.status = "capture-feedback";
+    this.flashConfirm("capture-confirmed");
+  }
+
+  /** Hold a confirmation state for the feedback window, then fall back. */
+  private flashConfirm(state: "capture-confirmed" | "phasecut-confirmed"): void {
+    this.confirmToken += 1;
+    const token = this.confirmToken;
+    this.status = state;
     this.emit();
     window.setTimeout(() => {
-      if (this.status === "capture-feedback") {
-        this.status = "recording";
+      if (token !== this.confirmToken) return;
+      if (this.status === state) {
+        this.status = this.stopFn ? "recording" : "idle";
         this.emit();
       }
-    }, 1200);
+    }, CONFIRM_MS);
   }
 
   /** Show the "3… 2… 1…" countdown before re-recording a phase. */

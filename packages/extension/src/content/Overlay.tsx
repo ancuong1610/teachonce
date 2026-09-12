@@ -46,6 +46,11 @@ export function Overlay() {
   const recorderRef = useRef<SessionRecorder | null>(null);
   const [state, setState] = useState<RecorderState>(IDLE);
   const [shotFailed, setShotFailed] = useState(false);
+  /* Pre-record countdown. It cannot live on the recorder: 27:146 routes Start
+     through the countdown *before* a recorder exists, so the recorder's own
+     countdown (used by re-record) is not available yet. */
+  const [preCount, setPreCount] = useState<number | null>(null);
+  const preToken = useRef(0);
   const [, setNow] = useState(0);
 
   const pushState = useCallback((s: RecorderState) => {
@@ -76,6 +81,28 @@ export function Overlay() {
     rec.dispose();
     recorderRef.current = null;
     setState(IDLE);
+  }, []);
+
+  /** 3b: ~700 ms per numeral, Esc cancels, then recording begins. */
+  const startWithCountdown = useCallback(
+    async (workflowName?: string) => {
+      if (recorderRef.current) return;
+      const token = ++preToken.current;
+      for (let n = 3; n >= 1; n -= 1) {
+        if (token !== preToken.current) return;
+        setPreCount(n);
+        await new Promise((r) => window.setTimeout(r, 700));
+      }
+      if (token !== preToken.current) return;
+      setPreCount(null);
+      start(workflowName);
+    },
+    [start],
+  );
+
+  const cancelPreCount = useCallback(() => {
+    preToken.current += 1;
+    setPreCount(null);
   }, []);
 
   const phaseCut = useCallback(() => recorderRef.current?.markPhaseCut(), []);
@@ -156,16 +183,17 @@ export function Overlay() {
 
   // Esc cancels a re-record countdown.
   useEffect(() => {
-    if (state.status !== "countdown") return;
+    const counting = state.status === "countdown" || preCount !== null;
+    if (!counting) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        cancelReRecord();
-      }
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      if (preCount !== null) cancelPreCount();
+      else cancelReRecord();
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [state.status, cancelReRecord]);
+  }, [state.status, preCount, cancelReRecord, cancelPreCount]);
 
   // 1s tick for the elapsed timer.
   useEffect(() => {
@@ -176,53 +204,91 @@ export function Overlay() {
 
   useEffect(() => () => recorderRef.current?.dispose(), []);
 
-  if (state.status === "idle") return null;
-
-  const captured = state.status === "capture-feedback";
-  const counting = state.status === "countdown";
+  const preRecording = preCount !== null;
+  const counting = state.status === "countdown" || preRecording;
+  const countValue = preCount ?? state.countdownValue ?? 3;
+  const live = state.status === "recording" || state.status === "capture-confirmed" ||
+    state.status === "phasecut-confirmed";
+  const captureConfirmed = state.status === "capture-confirmed";
+  const phaseCutConfirmed = state.status === "phasecut-confirmed";
 
   return (
     <>
       {counting && (
         <div className="to-countdown" role="status">
-          <span className="to-count">{state.countdownValue || 3}</span>
-          <span className="to-count-title">Ready to re-record</span>
-          {state.countdownLabel && <span className="to-count-label">{state.countdownLabel}</span>}
-          <button type="button" className="to-count-cancel" onClick={cancelReRecord}>
+          <span className="to-count">{countValue || 3}</span>
+          <span className="to-count-title">
+            {preRecording ? "Ready to record" : "Ready to re-record"}
+          </span>
+          {!preRecording && state.countdownLabel && (
+            <span className="to-count-label">{state.countdownLabel}</span>
+          )}
+          <button
+            type="button"
+            className="to-count-cancel"
+            onClick={preRecording ? cancelPreCount : cancelReRecord}
+          >
             Press <kbd>Esc</kbd> to cancel
           </button>
         </div>
       )}
 
       <div className="to-root">
-        <div className={`to-bar${counting ? " to-bar--dim" : ""}`} role="toolbar" aria-label="TeachOnce recorder">
-        <span className="to-rec">
-          <span className="to-rec-dot" />
-          REC
-        </span>
-        <span className="to-time">{fmtElapsed(state.startedAt)}</span>
-
-        <button type="button" className="to-action" onClick={phaseCut} disabled={counting}>
-          <Icon name="scissors" size={15} />
-          <span>Phase Cut</span>
-        </button>
-
-        <button
-          type="button"
-          className={`to-action${captured ? " to-action--done" : ""}${
-            shotFailed ? " to-action--failed" : ""
-          }`}
-          onClick={() => void capture()}
-          disabled={counting}
-          title={shotFailed ? "Bring this tab to the front, then capture again." : undefined}
+        {/* Compact 412 (Idle/Inert) vs live 492: the REC pill is 76 + 4 gap = 80,
+            exactly the delta, so width is the only thing that moves. */}
+        <div
+          className="to-bar"
+          data-state={counting ? "inert" : live ? "live" : "idle"}
+          role="toolbar"
+          aria-label="TeachOnce recorder"
         >
-          <Icon name={shotFailed ? "info" : captured ? "check" : "camera"} size={15} />
-          <span>{shotFailed ? "Tab not in front" : captured ? "Captured" : "Capture"}</span>
-        </button>
+          {live && (
+            <span className="to-rec">
+              <span className="to-rec-dot" />
+              REC
+            </span>
+          )}
 
-          <button type="button" className="to-stop" onClick={stop}>
-            <Icon name="stop" size={14} />
-            <span>Stop</span>
+          <span className="to-time">{live ? fmtElapsed(state.startedAt) : "00:00"}</span>
+
+          <button
+            type="button"
+            className="to-action"
+            data-confirmed={phaseCutConfirmed || undefined}
+            onClick={phaseCut}
+            disabled={!live}
+          >
+            <Icon name={phaseCutConfirmed ? "check" : "scissors"} size={16} />
+            <span>{phaseCutConfirmed ? "Phase cut" : "Phase Cut"}</span>
+          </button>
+
+          <button
+            type="button"
+            className="to-action"
+            data-confirmed={captureConfirmed || undefined}
+            data-failed={shotFailed || undefined}
+            onClick={() => void capture()}
+            disabled={!live}
+            title={shotFailed ? "Bring this tab to the front, then capture again." : undefined}
+          >
+            <Icon name={shotFailed ? "info" : captureConfirmed ? "check" : "camera"} size={16} />
+            <span>
+              {shotFailed ? "Tab not in front" : captureConfirmed ? "Captured" : "Capture"}
+            </span>
+          </button>
+
+          {/* One toggle, never two buttons: Start in compact, Stop when live.
+              27:146 — Start routes through the countdown, it does not record
+              directly. Stop never becomes a solid red button. */}
+          <button
+            type="button"
+            className="to-toggle"
+            data-live={live || undefined}
+            onClick={live ? stop : () => void startWithCountdown()}
+            disabled={counting}
+          >
+            <Icon name={live ? "stop" : "play"} size={14} />
+            <span>{live ? "Stop" : "Start"}</span>
           </button>
         </div>
       </div>
