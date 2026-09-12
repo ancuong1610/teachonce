@@ -1,0 +1,70 @@
+/* Empty Detail State 163:1909 — 520x250, radius 22, padding 36, gap 10. */
+
+.card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 520px;
+  max-width: 100%;
+  min-height: 250px;
+  margin: auto;
+  padding: 36px;
+  border: 1px solid #dce1e8; /* ~ --color-border-default #dde2ea */
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.68);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  text-align: center;
+}
+
+/* 163:1910 — a 48px disc, drawn rather than fetched: the frame exports it as an
+   SVG whose whole content is one circle with a fill and a stroke. */
+.mark {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: #f2f4f7;
+  box-shadow: inset 0 0 0 1px #d7dde6;
+}
+
+.title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 22px;
+  color: #1d2433;
+}
+
+.description {
+  margin: 0;
+  width: 390px;
+  max-width: 100%;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 19px;
+  color: #667085;
+}
+
+/* Primary action 163:1913 */
+.action {
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 11px;
+  background: #20242b; /* ~ --color-action-primary #202328 */
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 16px;
+  color: var(--color-text-inverse);
+  cursor: pointer;
+  transition: background var(--motion-fast) ease;
+}
+
+.action:hover {
+  background: #3d4249;
+}
+
+.action:focus-visible {
+  outline: none;
+  box-shadow: var(--effect-focus-ring);
+}

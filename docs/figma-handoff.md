@@ -355,6 +355,26 @@ The timeline card comes out 202 tall against the frame's 230; the frame is a
 fixed height with slack, the same way Phase Card `33:53` is 92 around 82 of
 content.
 
+**Empty Library `161:1701`, Search Empty `161:1757` and Loading `161:1813` built.**
+All three are the same screen under different data, so they are states rather
+than routes.
+
+| State | Master pane | Detail pane |
+|---|---|---|
+| Empty Library | header only — legend `161:1726` and helper `161:1729` both hidden | "Teach your first workflow" + New workflow |
+| Search Empty | count reads "0 results", helper names the query | "No workflow selected" + Clear search |
+| Loading | unchanged underneath | unchanged, under a veil |
+
+- Empty Detail State `163:1909` and `163:1915` are one card, 520x250: same
+  geometry, different copy and action.
+- The count says "workflows" normally and "results" while a search narrows the
+  list, which is the only difference between `60:11` and `161:1780`.
+- The loading spinner `163:1923` is a 14px raster in the frame. Drawn as a CSS
+  ring instead: a PNG on a 7-day URL is not shippable, and a spinner has to turn.
+- `?state=empty` and `?state=loading` reach the two states that need data the
+  screen does not have yet. Search Empty needs no switch — type into the field.
+
+
 
 **Recorder** — Ready to Teach `173:1879` · Live Session `70:119` · Countdown 3/2/1 `86:240` / `86:287` / `86:334`.
 

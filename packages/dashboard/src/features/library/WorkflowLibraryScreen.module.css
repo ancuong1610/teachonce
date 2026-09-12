@@ -2,6 +2,7 @@
    each pane padded 30 and scrolling on its own. */
 
 .screen {
+  position: relative;
   display: grid;
   grid-template-columns: 780px minmax(0, 1fr);
   flex: 1;
@@ -299,5 +300,63 @@
   .master {
     border-right: 0;
     border-bottom: 1px solid var(--color-border-default);
+  }
+}
+
+/* Empty Detail State lives centred in the pane it replaces. */
+.detailEmpty {
+  display: flex;
+  min-height: 0;
+  padding: 30px;
+  overflow-y: auto;
+}
+
+/* Loading veil 163:1921 — over the body, not the top bar. */
+.veil {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(248, 250, 252, 0.32);
+}
+
+/* Loading status 163:1922 */
+.loadingPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 18px;
+  border: 1px solid #dce1e8;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.88);
+  box-shadow: 0 10px 24px rgba(13, 18, 26, 0.1);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 16px;
+  color: #1d2433;
+}
+
+/* 163:1923 is a 14px raster in the frame. Drawn as a ring here: a PNG on a
+   7-day URL is not something to ship, and a spinner has to actually turn. */
+.spinner {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border-radius: 50%;
+  border: 2px solid #d7dde6;
+  border-top-color: #1d2433;
+  animation: spin 900ms linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation-duration: 2400ms;
   }
 }

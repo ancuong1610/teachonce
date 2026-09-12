@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import { Icon, type Workflow } from "@teachonce/shared";
 import {
@@ -13,7 +14,8 @@ import {
   type RunState,
   type RunRowState,
 } from "@/components/ui";
-import { workflows } from "@/mocks";
+import { workflows as allWorkflows } from "@/mocks";
+import { EmptyDetailState } from "./EmptyDetailState";
 import styles from "./WorkflowLibraryScreen.module.css";
 
 /*
@@ -57,7 +59,16 @@ function statusLabel(status: Workflow["status"]): string {
 }
 
 export function WorkflowLibraryScreen() {
-  const [selectedId, setSelectedId] = useState(workflows[0].id);
+  /* Empty Library 161:1701 and Loading 161:1813 are states this screen reaches
+     from data it does not have yet — there is no API behind it, and an empty
+     mock array would make the populated frame unreachable. `?state=` selects
+     them for review, the same way /ui exists to review primitives. */
+  const [params, setParams] = useSearchParams();
+  const state = params.get("state");
+  const loading = state === "loading";
+  const workflows = state === "empty" ? [] : allWorkflows;
+
+  const [selectedId, setSelectedId] = useState<string | null>(allWorkflows[0].id);
   const [query, setQuery] = useState("");
 
   const filtered = useMemo(() => {
@@ -68,12 +79,13 @@ export function WorkflowLibraryScreen() {
         w.name.toLowerCase().includes(q) ||
         w.description.toLowerCase().includes(q),
     );
-  }, [query]);
+  }, [query, workflows]);
 
-  const selected = workflows.find((w) => w.id === selectedId) ?? workflows[0];
+  const selected = filtered.find((w) => w.id === selectedId) ?? filtered[0] ?? null;
+  const searching = query.trim().length > 0;
 
   return (
-    <div className={styles.screen}>
+    <div className={styles.screen} data-loading={loading || undefined}>
       {/* Master Pane 59:2 */}
       <section className={styles.master}>
         {/* Intro 59:3 */}
@@ -102,14 +114,24 @@ export function WorkflowLibraryScreen() {
         <div className={styles.list}>
           <div className={styles.listHead}>
             <h2 className={styles.listTitle}>All workflows</h2>
+            {/* Count 60:11 counts workflows, 161:1780 counts results. The word
+                follows whether a search is narrowing the list. */}
             <span className={styles.listCount}>
               {filtered.length}{" "}
-              {filtered.length === 1 ? "workflow" : "workflows"}
+              {searching
+                ? filtered.length === 1
+                  ? "result"
+                  : "results"
+                : filtered.length === 1
+                  ? "workflow"
+                  : "workflows"}
             </span>
             <span className={styles.spacer} />
             {/* Legend 60:13. Figma draws it as one text run of two dots and two
                 words; the dots are what the legend is for, so they are real
-                marks rather than characters in a string. */}
+                marks rather than characters in a string. Hidden in 161:1722 and
+                161:1778 — with no rows, it explains nothing. */}
+            {filtered.length > 0 && (
             <span className={styles.legend}>
               <span className={styles.legendItem}>
                 <span
@@ -128,6 +150,7 @@ export function WorkflowLibraryScreen() {
                 Stopped
               </span>
             </span>
+            )}
           </div>
 
           {filtered.map((w) => (
@@ -146,20 +169,55 @@ export function WorkflowLibraryScreen() {
             />
           ))}
 
-          {filtered.length === 0 ? (
-            <p className={styles.helper}>No workflows match “{query}”.</p>
-          ) : (
-            /* List helper 60:60 */
+          {/* List helper 60:60. Hidden outright in Empty Library 161:1729 —
+              there is nothing to select and the detail pane already says so. */}
+          {searching && filtered.length === 0 ? (
             <p className={styles.helper}>
-              Select a workflow to inspect phases, test with sample data, or
-              manage its schedule.
+              No workflows match “{query}”. Try a different name or clear the search.
             </p>
-          )}
+          ) : filtered.length > 0 ? (
+            <p className={styles.helper}>
+              Select a workflow to inspect phases, test with sample data, or manage its
+              schedule.
+            </p>
+          ) : null}
         </div>
       </section>
 
       {/* Detail Pane 63:47 */}
-      <WorkflowDetail workflow={selected} />
+      {selected ? (
+        <WorkflowDetail workflow={selected} />
+      ) : searching ? (
+        /* Search Empty 163:1915 */
+        <section className={styles.detailEmpty}>
+          <EmptyDetailState
+            title="No workflow selected"
+            description="Clear the search to browse your taught workflows."
+            actionLabel="Clear search"
+            onAction={() => setQuery("")}
+          />
+        </section>
+      ) : (
+        /* Empty Library 163:1909 */
+        <section className={styles.detailEmpty}>
+          <EmptyDetailState
+            title="Teach your first workflow"
+            description="Record a task once, review its phases, then TeachOnce can run it again."
+            actionLabel="New workflow"
+            onAction={() => setParams({})}
+          />
+        </section>
+      )}
+
+      {/* Loading veil 163:1921 and Loading status 163:1922 */}
+      {loading && (
+        <div className={styles.veil} role="status">
+          <span className={styles.loadingPill}>
+            <span className={styles.spinner} aria-hidden="true" />
+            Loading workflows…
+          </span>
+        </div>
+      )}
     </div>
   );
 }
