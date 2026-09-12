@@ -1,9 +1,8 @@
 import { useMemo, useState } from "react";
 
 import { Icon, type Workflow } from "@teachonce/shared";
-import { Button, IconButton, SearchInput, StatusPill } from "@/components/ui";
+import { Button, IconButton, PhaseTimeline, SearchInput, StatusPill } from "@/components/ui";
 import { workflows } from "@/mocks";
-import { HorizontalStepper } from "./HorizontalStepper";
 import styles from "./WorkflowLibraryScreen.module.css";
 
 export function WorkflowLibraryScreen() {
@@ -120,19 +119,31 @@ function WorkflowDetail({ workflow }: { workflow: Workflow }) {
         </Button>
       </div>
 
-      <p className={styles.progressLine}>
-        <StatusPill status={workflow.status} subtle>
-          {statusLabel(workflow.status)}
-        </StatusPill>
-        <span className={styles.dotSep}>·</span>
-        <span>
-          Step {workflow.currentStepIndex + 1} of {workflow.steps.length}
-        </span>
-        <span className={styles.dotSep}>·</span>
-        <span>{workflow.currentStepDetail}</span>
-      </p>
-
-      <HorizontalStepper steps={workflow.steps} />
+      {/* Phase Timeline 51:239 carries its own summary line, which said the
+          same thing the separate progress line above it used to. One of them
+          had to go, and the frame keeps the summary inside the card. */}
+      <PhaseTimeline
+        phases={workflow.steps.map((step) => ({
+          id: step.id,
+          step: String(step.index),
+          label: step.title,
+          supportingText: step.caption,
+          state:
+            step.state === "done"
+              ? "completed"
+              : step.state === "current"
+                ? workflow.status === "failed"
+                  ? "failed"
+                  : "active"
+                : "upcoming",
+        }))}
+        summary={
+          workflow.steps.every((s) => s.state === "done")
+            ? `${statusLabel(workflow.status)} · ${workflow.steps.length} of ${workflow.steps.length} phases`
+            : `${statusLabel(workflow.status)} · Step ${workflow.currentStepIndex + 1} of ${workflow.steps.length} · ${workflow.currentStepDetail}`
+        }
+        summaryTone={workflow.steps.every((s) => s.state === "done") ? "success" : "neutral"}
+      />
 
       <div className={styles.runs}>
         <h3 className={styles.runsTitle}>Recent runs</h3>

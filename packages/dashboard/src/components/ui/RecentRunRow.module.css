@@ -1,0 +1,146 @@
+/* Recent Run Row 52:236 — 760x72, radius 14, px18 py14, gap 14. */
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 760px;
+  max-width: 100%;
+  height: 72px;
+  padding: 14px 18px;
+  border: 1px solid var(--color-border-default);
+  border-radius: 14px;
+  background: var(--color-surface-default);
+  transition:
+    background var(--motion-fast) ease,
+    border-color var(--motion-fast) ease;
+}
+
+/* Hover 52:227 */
+.row:hover {
+  background: #f8fafc;
+  border-color: #c9d0da;
+}
+
+/* Result icon 52:201 — 26px. */
+.result {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.row[data-state="completed"] .result {
+  background: #ecfdf3;
+  border-color: rgba(32, 197, 116, 0.35);
+  color: var(--color-success);
+}
+
+.row[data-state="running"] .result {
+  background: #ecfdf3;
+  border-color: rgba(22, 121, 77, 0.35);
+  color: var(--color-success-text);
+}
+
+.row[data-state="failed"] .result {
+  background: #fff1f0;
+  border-color: rgba(217, 45, 32, 0.35);
+  color: #d92d20;
+}
+
+.timestamp {
+  flex: none;
+  width: 126px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  color: #111827;
+}
+
+.message {
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 18px;
+  color: #475467;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 52:222 — the failure message is the one that changes colour, and it is the
+   message itself that carries the meaning, not the colour. */
+.row[data-state="failed"] .message {
+  color: var(--color-danger);
+}
+
+.duration {
+  flex: none;
+  width: 62px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  color: #344054;
+  text-align: right;
+}
+
+/* Evidence action 52:206 — borderless until the row is hovered. */
+.action {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+  padding: 7px 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: var(--color-surface-default);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 17px;
+  color: #111827;
+  cursor: pointer;
+  transition: border-color var(--motion-fast) ease;
+}
+
+.action > svg {
+  color: #475467;
+}
+
+.row:hover .action {
+  border-color: var(--color-border-default);
+}
+
+.action:focus-visible {
+  outline: none;
+  border-color: var(--color-border-default);
+  box-shadow: var(--effect-focus-ring);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 780px) {
+  .row {
+    width: 100%;
+    height: auto;
+    flex-wrap: wrap;
+  }
+  .message {
+    flex: 1 1 100%;
+    order: 3;
+  }
+}

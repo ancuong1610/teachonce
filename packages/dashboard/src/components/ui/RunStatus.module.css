@@ -1,0 +1,77 @@
+/* Run Status 44:145 — pill, px10 py6, gap 7, 7px dot, 12px medium label.
+ *
+ * Four of the five fill the border with the same colour as the background, so
+ * the pill has a border only in Draft. Setting it on every state keeps all five
+ * the same height.
+ */
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+/* 44:130 */
+.pill[data-state="running"] {
+  background: #eafbf2;
+  border-color: #eafbf2;
+  color: var(--color-success-text);
+}
+.pill[data-state="running"] .dot {
+  background: var(--color-success);
+}
+
+/* 44:133 — a different green from Running, and a different tint. */
+.pill[data-state="completed"] {
+  background: #f1f9f5;
+  border-color: #f1f9f5;
+  color: #27644a;
+}
+.pill[data-state="completed"] .dot {
+  background: var(--color-success);
+}
+
+/* 44:136 */
+.pill[data-state="stopped"] {
+  background: #f2f4f7;
+  border-color: #f2f4f7;
+  color: #596273;
+}
+.pill[data-state="stopped"] .dot {
+  background: #98a2b3;
+}
+
+/* 44:139 */
+.pill[data-state="failed"] {
+  background: #fff1f0;
+  border-color: #fff1f0;
+  color: var(--color-danger);
+}
+.pill[data-state="failed"] .dot {
+  background: #f04438;
+}
+
+/* 44:142 — the only outlined one. */
+.pill[data-state="draft"] {
+  background: var(--color-surface-default);
+  border-color: #d9dee7;
+  color: #667085;
+}
+.pill[data-state="draft"] .dot {
+  background: #98a2b3;
+}

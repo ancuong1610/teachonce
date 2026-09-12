@@ -9,6 +9,12 @@ import {
   TestStepRow,
   CreateWorkflowSetup,
   EvidenceInspector,
+  RunStatus,
+  WorkflowRow,
+  TriggerSchedule,
+  PhaseStep,
+  PhaseTimeline,
+  RecentRunRow,
   type CensorRegion,
   type InspectorMode,
   SelectField,
@@ -38,6 +44,13 @@ const TONE_LABEL: Record<(typeof TONES)[number], string> = {
   warning: "Needs review",
   stopped: "Stopped",
 };
+
+const TIMELINE = [
+  { id: "p1", step: "1", label: "Open member list", supportingText: "People page" },
+  { id: "p2", step: "2", label: "Open invite form", supportingText: "Add member" },
+  { id: "p3", step: "3", label: "Enter details", supportingText: "Name and role" },
+  { id: "p4", step: "4", label: "Send invitation", supportingText: "Email invite" },
+];
 
 export function UiPreviewScreen() {
   const [on, setOn] = useState(true);
@@ -247,6 +260,150 @@ export function UiPreviewScreen() {
             onClose={() => setInspecting(false)}
           />
         )}
+      </section>
+
+      <section className={styles.block}>
+        <h2>Run Status — 44:145</h2>
+        <div className={styles.evidence}>
+          <RunStatus state="running" />
+          <RunStatus state="completed" />
+          <RunStatus state="stopped" />
+          <RunStatus state="failed" />
+          <RunStatus state="draft" />
+        </div>
+        <p className={styles.note}>
+          Dot plus label in every state, so meaning never rests on colour. Draft is the only
+          outlined one.
+        </p>
+      </section>
+
+      <section className={styles.block}>
+        <h2>Workflow Row — 45:235</h2>
+        <div className={styles.rows}>
+          <WorkflowRow
+            title="Add a new team member"
+            description="Open the member list, enter details, and send an invitation."
+            icon="user-plus"
+            state="running"
+            triggerLabel="Daily · 09:00"
+            lastRunLabel="Today, 09:00"
+            successRate={98}
+          />
+          <WorkflowRow
+            title="Weekly revenue rollup"
+            description="Pull the sheet, deduplicate rows, and post the summary."
+            icon="table"
+            state="running"
+            triggerLabel="Mon · 08:00"
+            lastRunLabel="Yesterday, 08:00"
+            successRate={100}
+            selected
+          />
+          <WorkflowRow
+            title="Invoice reminder"
+            description="Check overdue invoices and email the owner."
+            icon="mail"
+            state="stopped"
+            triggerLabel="Daily · 17:30"
+            lastRunLabel="30 Aug, 17:30"
+            successRate={94}
+          />
+          <WorkflowRow
+            title="Support triage"
+            description="Sort new tickets by topic before the morning stand-up."
+            icon="bot"
+            state="running"
+            triggerLabel="Daily · 07:45"
+            lastRunLabel="Never"
+            successRate={0}
+            disabled
+          />
+        </div>
+        <p className={styles.note}>
+          Hover the first row for the shadow. Stopped is not a row variant: the frame draws it
+          exactly like Default and only the pill changes. The disabled row shows Draft.
+        </p>
+      </section>
+
+      <section className={styles.block}>
+        <h2>Trigger Schedule — 43:170</h2>
+        <div className={styles.evidence}>
+          <TriggerSchedule value="Daily · 09:00" />
+          <TriggerSchedule />
+          <TriggerSchedule value="Daily · 09:00" disabled />
+        </div>
+        <p className={styles.note}>
+          Hover and Focus are CSS. Unset is drawn identically to Default, so the absence of a
+          value is what tells them apart.
+        </p>
+      </section>
+
+      <section className={styles.block}>
+        <h2>Phase Step — 50:164</h2>
+        <div className={styles.evidence}>
+          <PhaseStep step="1" label="Open member list" supportingText="People page" state="completed" />
+          <PhaseStep step="2" label="Open invite form" supportingText="Add member" state="active" />
+          <PhaseStep step="3" label="Enter details" supportingText="Name and role" state="upcoming" />
+          <PhaseStep step="4" label="Send invitation" supportingText="Email invite" state="failed" />
+        </div>
+        <p className={styles.note}>Ring, marker and label all carry the state, never colour alone.</p>
+      </section>
+
+      <section className={styles.block}>
+        <h2>Phase Timeline — 51:239</h2>
+        <div className={styles.rows}>
+          <PhaseTimeline
+            phases={TIMELINE.map((p, i) => ({ ...p, state: i === 0 ? "completed" : i === 1 ? "active" : "upcoming" }))}
+            summary="Running · Step 2 of 4 · Opening invite form"
+            onNext={() => undefined}
+          />
+          <PhaseTimeline
+            phases={TIMELINE.map((p) => ({ ...p, state: "completed" as const }))}
+            summary="Completed successfully · 4 of 4 phases"
+            summaryTone="success"
+            onNext={() => undefined}
+          />
+          <PhaseTimeline
+            phases={TIMELINE.map((p, i) => ({ ...p, state: i === 0 ? "completed" : "upcoming" }))}
+            summary="Stopped · Last completed phase 1"
+            onNext={() => undefined}
+          />
+        </div>
+        <p className={styles.note}>
+          Replaces HorizontalStepper, which came from an older reference. The library screen now
+          uses this.
+        </p>
+      </section>
+
+      <section className={styles.block}>
+        <h2>Recent Run Row — 52:236</h2>
+        <div className={styles.rows}>
+          <RecentRunRow
+            state="completed"
+            timestamp="Today, 09:00"
+            message="Completed successfully"
+            duration="2m 14s"
+            actionLabel="View evidence"
+          />
+          <RecentRunRow
+            state="running"
+            timestamp="Today, 09:02"
+            message="Opening the invite form"
+            duration="0m 41s"
+            actionLabel="Watch live"
+          />
+          <RecentRunRow
+            state="failed"
+            timestamp="Yesterday, 09:00"
+            message="The invite form did not load"
+            duration="1m 02s"
+            actionLabel="Open logs"
+          />
+        </div>
+        <p className={styles.note}>
+          Every frame previews the same "Completed successfully" string, Failed included. All four
+          text slots are props; none of the copy comes from the state.
+        </p>
       </section>
     </div>
   );

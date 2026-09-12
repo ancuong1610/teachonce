@@ -1,0 +1,113 @@
+/* Phase Timeline 51:239 — 760x230, radius 18, pt24 pb18 px26, gap 14. */
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 760px;
+  max-width: 100%;
+  padding: 24px 26px 18px;
+  border-radius: 18px;
+  background: var(--color-surface-default);
+  /* Figma puts the 1px stroke outside the 760 box: 760 - 2x26 leaves exactly
+     the 708 the lane needs for four phases. A CSS border would eat 2px of that
+     and put a scrollbar under a lane that fits. */
+  box-shadow: 0 0 0 1px var(--color-border-default);
+}
+
+/* Timeline 51:141 — h130. Scrolls past four phases rather than squeezing them. */
+.lane {
+  display: flex;
+  align-items: center;
+  min-height: 130px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+/* The first phase is fixed; the rest share whatever the lane has spare, which
+   all lands in their connectors. */
+.slot {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.slot:first-child {
+  flex: none;
+}
+
+/* Connector 51:148 — 60x2, sitting level with the middle of the rings. The
+   48px Active ring is 3px taller than the rest, so the offset keeps every
+   connector on one line. */
+/* Connector 51:148 — 60x2 drawn, and 60 is the ceiling. Four phases fit with
+   room to spare so every connector reaches it; past four they close up to 24
+   and then the lane scrolls, which is the behaviour the component asks for. */
+.connector {
+  flex: 1 1 60px;
+  min-width: 24px;
+  max-width: 60px;
+  height: 2px;
+  margin-bottom: 44px;
+  background: #d8dde5;
+}
+
+.connector[data-travelled] {
+  background: #aeb6c2;
+}
+
+/* Timeline footer 51:169 */
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.summary {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 16px;
+  color: #344054;
+}
+
+.summary[data-tone="success"] {
+  color: var(--color-success-text);
+}
+
+/* Next phase 51:171 — 32px round. */
+.next {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--color-border-default);
+  border-radius: 999px;
+  background: var(--color-surface-default);
+  color: #344054;
+  cursor: pointer;
+  transition: background var(--motion-fast) ease;
+}
+
+.next:hover {
+  background: var(--color-action-pressed);
+}
+
+.next:focus-visible {
+  outline: none;
+  box-shadow: var(--effect-focus-ring);
+}
+
+@media (max-width: 780px) {
+  .card {
+    width: 100%;
+    padding: 20px 16px 16px;
+  }
+}

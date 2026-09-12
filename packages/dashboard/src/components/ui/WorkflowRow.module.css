@@ -1,0 +1,192 @@
+/* Workflow Row 45:235 — 720x112, radius 16, padding 16, gap 14.
+ *
+ * Columns are fixed on purpose (Figma: "Preserve fixed column widths across all
+ * rows"), so the row keeps its width rather than filling a fluid pane. The
+ * library pane scrolls if it has to.
+ */
+
+.row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 720px;
+  max-width: 100%;
+  height: 112px;
+  padding: 16px;
+  border: 1px solid var(--color-border-default);
+  border-radius: 16px;
+  background: var(--color-surface-default);
+  transition:
+    border-color var(--motion-fast) ease,
+    box-shadow var(--motion-fast) ease;
+}
+
+/* Hover 45:151. The brief recorded this shadow as 0 2 8; the frame draws
+   0 2 4, which is what ships. Default carries none. */
+.row:hover:not([data-disabled]) {
+  border-color: #c8d0dc;
+  box-shadow: 0 2px 4px rgba(15, 23, 41, 0.1);
+}
+
+/* Selected 45:172 — 1.5px, absorbed by the padding so nothing shifts. */
+.row[data-selected] {
+  padding: 15.5px;
+  border: 1.5px solid #161b22;
+}
+
+/* Disabled 45:214 */
+.row[data-disabled] {
+  background: rgba(255, 255, 255, 0.6);
+  opacity: 0.48;
+}
+
+/* The row's hit area sits behind the content. Everything below it is either
+   plain text or the actions button, which stacks above. */
+.hit {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  cursor: pointer;
+}
+
+.hit:disabled {
+  cursor: default;
+}
+
+.hit:focus-visible {
+  outline: none;
+  box-shadow: var(--effect-focus-ring);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Workflow icon 45:131 — 44px, radius 13. */
+.icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 13px;
+  background: #f3f4f6;
+  color: #1f2937;
+}
+
+/* Workflow identity 45:133 — fixed 220 so titles cannot push the metrics
+   around; the description is clamped to the two lines the 34px box allows. */
+.identity {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: none;
+  width: 220px;
+  min-width: 0;
+}
+
+.title {
+  height: 20px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  color: #111827;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.description {
+  height: 34px;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 17px;
+  color: #667085;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+/* Metrics 45:136 — 394 wide, gap 12, pushed to the right edge. */
+.metrics {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  margin-left: auto;
+  height: 48px;
+}
+
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: none;
+  width: 76px;
+}
+
+.rate {
+  width: 42px;
+}
+
+.columnLabel {
+  font-size: 9px;
+  font-weight: 400;
+  line-height: 12px;
+  letter-spacing: 0.3px;
+  color: #98a2b3;
+}
+
+/* The frame fixes this column at 76px and only ever fills it with "Today,
+   09:00". Real data is longer — "Yesterday, 08:00" overruns it and lands on top
+   of the rate. The column stays fixed, as the component's description demands,
+   and the value is clipped instead. */
+.columnValue {
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 15px;
+  color: #344054;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rateValue {
+  font-weight: 600;
+}
+
+/* Stacks above the row's hit area so the menu is reachable. */
+.actions {
+  position: relative;
+  z-index: 1;
+}
+
+@media (max-width: 780px) {
+  .row {
+    width: 100%;
+    height: auto;
+    flex-wrap: wrap;
+  }
+  .identity {
+    flex: 1 1 auto;
+    width: auto;
+  }
+  .metrics {
+    flex-wrap: wrap;
+    height: auto;
+    margin-left: 0;
+  }
+}

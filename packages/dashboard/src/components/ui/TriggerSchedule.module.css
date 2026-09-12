@@ -1,0 +1,79 @@
+/* Trigger Schedule 43:170 — 166x48, radius 12, px14 py8, gap 10.
+   Figma: "a stable 48px control height", so the box never grows with its text. */
+
+.control {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 166px;
+  height: 48px;
+  padding: 8px 14px;
+  border: 1px solid var(--color-border-default);
+  border-radius: 12px;
+  background: #f4f6f8; /* ~ --color-surface-subtle #eef1f4 */
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--motion-fast) ease,
+    border-color var(--motion-fast) ease;
+}
+
+/* Hover 43:138 */
+.control:hover:not(:disabled) {
+  background: #f7f8fa;
+}
+
+/* Focus 43:146 — a 1.5px strong border, absorbed by the padding. */
+.control:focus-visible {
+  outline: none;
+  padding: 7.5px 13.5px;
+  border: 1.5px solid var(--color-border-strong);
+  box-shadow: var(--effect-focus-ring);
+}
+
+/* Disabled 43:162 */
+.control:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.icon {
+  display: inline-flex;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  color: #7b8494;
+}
+
+.labels {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.eyebrow {
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 14px;
+  letter-spacing: 0.5px;
+  color: #7b8494;
+}
+
+.value {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  color: #111827;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Unset 43:154 — same chrome, and the value reads as a prompt rather than a
+   setting, which is the only thing that tells the two apart. */
+.control[data-unset] .value {
+  font-weight: 400;
+  color: #7b8494;
+}

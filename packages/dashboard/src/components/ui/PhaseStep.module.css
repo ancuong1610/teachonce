@@ -1,0 +1,119 @@
+/* Phase Step 50:164 — 164x116 standalone, 132 wide inside Phase Timeline. */
+
+.step {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  width: 164px;
+  height: 116px;
+  padding: 4px 0;
+  flex: none;
+}
+
+.step[data-compact] {
+  width: 132px;
+}
+
+/* Step indicator 50:141 — 42px, except Active at 48px. */
+.indicator {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 42px;
+  height: 42px;
+  border: 1.4px solid transparent;
+  border-radius: 999px;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+/* Completed 50:140 — filled, white numeral. */
+.step[data-state="completed"] .indicator {
+  background: var(--color-success-text);
+  border-color: var(--color-success-text);
+  color: var(--color-text-inverse);
+}
+
+/* Active 50:146 — white, a 2px near-black ring, and the only one that lifts. */
+.step[data-state="active"] .indicator {
+  width: 48px;
+  height: 48px;
+  border: 2px solid #171c24;
+  background: var(--color-surface-default);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.12);
+  color: #111827;
+  font-size: 19px;
+}
+
+/* Upcoming 50:152 */
+.step[data-state="upcoming"] .indicator {
+  background: #fafbfc;
+  border-color: #c9ced7;
+  color: #667085;
+}
+
+/* Failed 50:158 */
+.step[data-state="failed"] .indicator {
+  background: #fff6f5;
+  border-color: #e5484d;
+  color: var(--color-danger);
+}
+
+.label {
+  width: 100%;
+  height: 18px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  color: #111827;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.supporting {
+  width: 100%;
+  height: 16px;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 16px;
+  color: #667085;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* State marker 50:145 — 9px. The third carrier of the state. */
+.marker {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.step[data-state="completed"] .marker {
+  background: var(--color-success-text);
+}
+.step[data-state="active"] .marker {
+  background: var(--color-success);
+}
+.step[data-state="upcoming"] .marker {
+  background: #c9ced7;
+}
+.step[data-state="failed"] .marker {
+  background: #e5484d;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

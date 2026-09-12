@@ -239,6 +239,30 @@ Trigger Schedule `43:170` · Run Status `44:145` · Workflow Row `45:235` · Pha
 - Recent Run Row exposes `Timestamp`, `Message`, `Duration`, `Action label` as **text props** — the variant preview shows one shared default string, so drive copy from data, never from the variant.
 - `HorizontalStepper` already exists — check it against Phase Timeline `51:239` rather than adding a second stepper.
 
+**Built.** All six are in `packages/dashboard/src/components/ui/` and on `/ui`.
+
+- **HorizontalStepper is gone.** It came from an older reference and did not match
+  `51:239`. Phase Timeline replaces it, and the library screen uses it. The screen's
+  separate progress line went with it: the timeline's own summary said the same thing.
+- **The hover shadow is `0 2px 4px`, not `0 2px 8px`.** The brief had it wrong; the
+  frame is what ships.
+- **Stopped is not a Workflow Row variant.** `45:193` is drawn exactly like Default
+  and only the pill inside changes, so it arrives through `state` rather than as a
+  fifth row treatment.
+- **Unset is not a Trigger Schedule variant either.** `43:154` is drawn like Default
+  and every variant previews "Daily · 09:00", so the absence of a value is what
+  distinguishes it.
+- **Phase Timeline's stroke sits outside its box.** 760 minus 2x26 padding leaves
+  exactly the 708 the lane needs, so a CSS `border` would eat 2px and put four
+  phases into a scroll they fit in. Shipped as an outside stroke, with the
+  connectors giving back whatever a visible scrollbar takes.
+- **Workflow Row columns are fixed and now clip.** Figma fixes them at 76px and only
+  ever fills them with "Today, 09:00"; "Yesterday, 08:00" overran the column and
+  landed on top of the rate.
+
+Still page-03 markup in the library list: the rows there are not `WorkflowRow`
+instances yet. That is Step 5, where every element must be a phase-A component.
+
 ## Step 4 · Gate
 
 Page 04 is not a build step — its content is folded into 3a above.
