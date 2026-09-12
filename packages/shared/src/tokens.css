@@ -22,6 +22,7 @@
   --color-action-primary: #202328;          /* 27:16 Record Toggle fill */
   --color-action-primary-hover: #2c3037;    /* [derived] */
   --color-action-hover: #e8edf5;            /* [var] secondary hover wash */
+  --color-action-pressed: #e5e7eb;          /* [var] no swatch on 7:2 */
   --color-action-disabled: #d8dde2;         /* [var] */
 
   /* text */
@@ -29,7 +30,7 @@
   --color-text-secondary: #6b727a;          /* [var] */
   --color-text-muted: #858c97;              /* 27:7 idle Timer */
   --color-text-disabled: #a4abb5;           /* 27:11 idle Phase Cut label */
-  --color-text-on-dark: #ffffff;            /* 27:19 Start label */
+  --color-text-inverse: #ffffff;            /* [var] color/text/inverse */
 
   /* surface */
   --color-bg-canvas: #f4f6f8;               /* [var] */
@@ -39,6 +40,7 @@
 
   /* border */
   --color-border-default: #dde2ea;          /* page 03 components */
+  --color-border-strong: #aeb5bc;           /* [var] no swatch on 7:2 */
   --color-border-divider: #e5e7eb;          /* 27:60 Timer Region rule */
 
   /* semantic — recording */
@@ -63,6 +65,19 @@
   --radius-large-panel: 20px;
   --radius-floating-toolbar: 22px;
   --radius-pill: 999px;
+
+  /* sizes — TeachOnce/Dimensions */
+  --size-control: 36px;
+  --size-hit-target: 44px;
+  --size-icon: 16px;
+
+  /* spacing — TeachOnce/Dimensions ramp is 4/8/12/16/24/32 */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
 
   /* ---------------------------------------------------------------- *
    * Effects — page 01 `7:111` (Figma blur halved for CSS)
@@ -121,7 +136,7 @@
   --c-text: var(--color-text-primary);
   --c-text-secondary: var(--color-text-secondary);
   --c-text-muted: var(--color-text-muted);
-  --c-text-on-dark: var(--color-text-on-dark);
+  --c-text-on-dark: var(--color-text-inverse);
 
   --c-bg: var(--color-bg-canvas);
   --c-bg-tint: var(--color-surface-subtle);
@@ -136,7 +151,7 @@
 
   --c-border: var(--color-border-default);
   --c-border-soft: var(--color-border-divider);
-  --c-border-strong: #c8d0dc;
+  --c-border-strong: var(--color-border-strong);
 
   --c-accent: var(--color-success);
   --c-accent-strong: var(--color-success-text);
@@ -158,16 +173,17 @@
   --r-2xl: var(--radius-large-panel);
   --r-pill: var(--radius-pill);
 
-  /* Page 01 specs no spacing ramp; this 4px scale is code-owned. */
-  --s-1: 4px;
-  --s-2: 8px;
-  --s-3: 12px;
-  --s-4: 16px;
-  --s-5: 20px;
-  --s-6: 24px;
-  --s-8: 32px;
-  --s-10: 40px;
-  --s-12: 48px;
+  /* TeachOnce/Dimensions ramp, plus three code-owned extras (20/40/48)
+     that the ramp does not define but existing layouts already use. */
+  --s-1: var(--space-1);
+  --s-2: var(--space-2);
+  --s-3: var(--space-3);
+  --s-4: var(--space-4);
+  --s-5: 20px;                              /* code-owned */
+  --s-6: var(--space-6);
+  --s-8: var(--space-8);
+  --s-10: 40px;                             /* code-owned */
+  --s-12: 48px;                             /* code-owned */
 
   --fs-micro: 11px;
   --fs-caption: 12px;
