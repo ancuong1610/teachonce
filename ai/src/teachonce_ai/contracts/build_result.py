@@ -17,6 +17,11 @@ class N8nWorkflowCandidate(ContractModel):
     meta: dict[str, JsonValue] | None = None
     tags: list[JsonValue] | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def reject_secret_fields(cls, value):
+        return reject_secret_payload(value)
+
 
 class BuildDiagnostic(ContractModel):
     severity: Literal["warning", "error"]
@@ -46,6 +51,8 @@ class ImplementationReport(ContractModel):
         step_ids = [step.ir_step_id for step in self.steps]
         if len(set(step_ids)) != len(step_ids):
             raise ValueError("duplicate irStepId")
+        if any(step.status == "implemented" and not step.node_ids for step in self.steps):
+            raise ValueError("implemented report step must contain a node ID")
         counts = {
             status: sum(step.status == status for step in self.steps)
             for status in ("implemented", "incomplete", "unsupported")
@@ -125,6 +132,16 @@ class BuildResult(ContractModel):
         if self.status == "IMPORTABLE_DRAFT":
             if self.workflow is None or not self.importable:
                 raise ValueError("IMPORTABLE_DRAFT requires a workflow and importable true")
+            node_ids = {
+                node["id"]
+                for node in self.workflow.nodes
+                if isinstance(node.get("id"), str)
+            }
+            if any(
+                step.status == "implemented" and set(step.node_ids) - node_ids
+                for step in self.report.steps
+            ):
+                raise ValueError("implemented report node ID is missing from workflow")
         elif (
             self.workflow is not None
             or self.importable

@@ -1,0 +1,9 @@
+{
+  "policyVersion": "local-policy-1",
+  "rules": [
+    {
+      "policyId": "policy_credential_free",
+      "instruction": "Use only local safe nodes."
+    }
+  ]
+}

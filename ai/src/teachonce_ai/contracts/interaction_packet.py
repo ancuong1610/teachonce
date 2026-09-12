@@ -154,7 +154,7 @@ class InteractionPacket(ContractModel):
 
     @model_validator(mode="after")
     def validate_semantics(self):
-        if not self.privacy.reviewed_by_user or not self.privacy.allowed_for_ai:
+        if not self.privacy.allowed_for_ai:
             raise ValueError("packet is not approved for AI")
         if self.privacy.credentials_included:
             raise ValueError("packet includes credentials")

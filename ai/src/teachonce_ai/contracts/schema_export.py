@@ -4,6 +4,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from .build_result import BuildCandidate, BuildResult
 from .clarification import ClarificationQuestion
 from .interaction_packet import InteractionPacket
 from .n8n_artifact import N8nArtifact
@@ -24,6 +25,8 @@ SCHEMAS = (
     SchemaDefinition("clarification.schema.json", "1.0.0", ClarificationQuestion),
     SchemaDefinition("workflow-ir.schema.json", "1.0.0", WorkflowIR),
     SchemaDefinition("n8n-artifact.schema.json", "1.0.0", N8nArtifact),
+    SchemaDefinition("build-candidate.schema.json", "2.0.0", BuildCandidate),
+    SchemaDefinition("build-result.schema.json", "2.0.0", BuildResult),
 )
 
 

@@ -91,8 +91,8 @@ class FakeRetrieval:
 
 
 @pytest.fixture
-def packet():
-    return InteractionPacket.model_validate({
+def packet_payload():
+    return {
         "schemaVersion": "1.0.0",
         "packetId": "pkt_001",
         "session": {
@@ -152,7 +152,27 @@ def packet():
             "errors": [],
             "warnings": [],
         },
-    })
+    }
+
+
+@pytest.fixture
+def packet(packet_payload):
+    return InteractionPacket.model_validate(packet_payload)
+
+
+def test_packet_can_be_sent_to_plan_agent_when_not_reviewed_by_user(packet_payload):
+    packet_payload["privacy"]["reviewedByUser"] = False
+
+    packet = InteractionPacket.model_validate(packet_payload)
+
+    assert packet.privacy.reviewed_by_user is False
+
+
+def test_packet_privacy_rejects_credentials_before_planning(packet_payload):
+    packet_payload["privacy"]["credentialsIncluded"] = True
+
+    with pytest.raises(ValueError, match="packet includes credentials"):
+        InteractionPacket.model_validate(packet_payload)
 
 
 @pytest.fixture

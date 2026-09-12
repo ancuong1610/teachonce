@@ -8,7 +8,10 @@ from jsonschema.validators import Draft202012Validator
 from pydantic import BaseModel
 
 from teachonce_ai.contracts import schema_export
+from teachonce_ai.contracts.build_result import BuildCandidate, N8nWorkflowCandidate
+from teachonce_ai.contracts.runtime_profile import TargetRuntimeProfile
 from teachonce_ai.contracts.schema_export import export_schemas
+from teachonce_ai.minimal_checker import check_workflow
 
 SCHEMA_FILENAMES = {
     "interaction-packet.schema.json",
@@ -16,6 +19,13 @@ SCHEMA_FILENAMES = {
     "clarification.schema.json",
     "workflow-ir.schema.json",
     "n8n-artifact.schema.json",
+    "build-candidate.schema.json",
+    "build-result.schema.json",
+}
+
+V1_SCHEMA_FILENAMES = SCHEMA_FILENAMES - {
+    "build-candidate.schema.json",
+    "build-result.schema.json",
 }
 
 
@@ -54,6 +64,35 @@ def test_schema_id_uses_each_definition_version(tmp_path: Path, monkeypatch):
         )
 
 
+def test_v2_build_roots_are_exported_with_v2_ids(tmp_path: Path):
+    schemas = {path.name: json.loads(path.read_text()) for path in export_schemas(tmp_path)}
+
+    assert schemas["build-candidate.schema.json"]["$id"] == (
+        "https://teachonce.dev/schemas/2.0.0/build-candidate.schema.json"
+    )
+    assert schemas["build-result.schema.json"]["$id"] == (
+        "https://teachonce.dev/schemas/2.0.0/build-result.schema.json"
+    )
+
+
+def test_v1_schemas_remain_byte_identical_when_v2_roots_are_exported(tmp_path: Path):
+    repository_schemas = Path(__file__).parents[2] / "schemas"
+    v1_definitions = tuple(
+        definition
+        for definition in schema_export.SCHEMAS
+        if definition.filename in V1_SCHEMA_FILENAMES
+    )
+    original_definitions = schema_export.SCHEMAS
+    try:
+        schema_export.SCHEMAS = v1_definitions
+        export_schemas(tmp_path)
+    finally:
+        schema_export.SCHEMAS = original_definitions
+
+    for filename in V1_SCHEMA_FILENAMES:
+        assert (tmp_path / filename).read_bytes() == (repository_schemas / filename).read_bytes()
+
+
 def test_committed_schemas_match_models(tmp_path: Path):
     generated = export_schemas(tmp_path)
     repository_schemas = Path(__file__).parents[2] / "schemas"
@@ -67,11 +106,15 @@ def test_committed_schemas_match_models(tmp_path: Path):
 
 
 def test_exported_schemas_are_versioned_draft_2020_12(tmp_path: Path):
+    versions = {
+        definition.filename: definition.contract_version
+        for definition in schema_export.SCHEMAS
+    }
     for path in export_schemas(tmp_path):
         schema = json.loads(path.read_text())
         Draft202012Validator.check_schema(schema)
         assert schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
-        assert schema["$id"] == f"https://teachonce.dev/schemas/1.0.0/{path.name}"
+        assert schema["$id"] == f"https://teachonce.dev/schemas/{versions[path.name]}/{path.name}"
 
 
 def test_exported_properties_use_camel_case_aliases(tmp_path: Path):
@@ -105,6 +148,54 @@ def test_backend_fixture_validates_with_exported_json_schema():
     )
     Draft202012Validator.check_schema(schema)
     Draft202012Validator(schema).validate(fixture)
+
+
+def test_manual_trigger_noop_fixture_is_a_checked_v2_candidate():
+    fixture_path = (
+        Path(__file__).parents[2] / "fixtures" / "local-runtime" / "manual-trigger-noop.json"
+    )
+    fixture = json.loads(fixture_path.read_text())
+    candidate = N8nWorkflowCandidate.model_validate(fixture)
+    profile = TargetRuntimeProfile.model_validate({
+        "schemaVersion": "2.0.0",
+        "profileId": "n8n-local",
+        "profileVersion": "1.0.0",
+        "runtime": "n8n",
+        "runtimeVersion": "2.38.7",
+        "knownNodeVersions": {
+            "n8n-nodes-base.manualTrigger": [1],
+            "n8n-nodes-base.noOp": [1],
+        },
+        "supportedCredentialTypes": [],
+        "requiredWorkflowFields": [
+            "name", "nodes", "active", "pinData", "settings", "nodeGroups", "connections",
+        ],
+        "prohibitedNodeTypes": [
+            "n8n-nodes-base.code", "n8n-nodes-base.executeCommand",
+            "n8n-nodes-base.httpRequest", "n8n-nodes-base.googleSheets",
+            "n8n-nodes-base.gmail", "n8n-nodes-base.slack",
+            "n8n-nodes-base.dataTable", "n8n-nodes-base.executeWorkflow",
+            "n8n-nodes-base.webhook",
+        ],
+        "prohibitedOperations": [],
+        "prohibitedPolicyVersion": "1.0.0",
+        "metadataVersion": "1.0.0",
+    })
+
+    assert BuildCandidate.model_validate({
+        "schemaVersion": "2.0.0",
+        "workflow": fixture,
+        "connectionSlots": [],
+        "report": {
+            "totalIrSteps": 0,
+            "implementedSteps": 0,
+            "incompleteSteps": 0,
+            "unsupportedSteps": 0,
+            "steps": [],
+        },
+        "diagnostics": [],
+    }).workflow == candidate
+    assert check_workflow(fixture, profile) == []
 
 
 def load_fixture(name: str) -> dict:

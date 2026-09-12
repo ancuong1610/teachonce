@@ -677,7 +677,7 @@ def valid_build_result_payload():
             "implementedSteps": 1,
             "incompleteSteps": 0,
             "unsupportedSteps": 0,
-            "steps": [{"irStepId": "step_001", "status": "implemented"}],
+            "steps": [{"irStepId": "step_001", "status": "implemented", "nodeIds": ["set_1"]}],
         },
         "diagnostics": [],
         "provenance": deepcopy(VALID_PROVENANCE_PAYLOAD),
@@ -823,6 +823,17 @@ def test_workflow_accepts_main_and_ai_language_model_connection_keys(
     assert set(result.workflow.connections["Set values"]) == {"main", "ai_languageModel"}
 
 
+def test_importable_result_rejects_implemented_node_id_missing_from_workflow(
+    valid_build_result_payload,
+):
+    valid_build_result_payload["report"]["steps"][0]["nodeIds"] = ["missing_node"]
+
+    with pytest.raises(
+        ValidationError, match="implemented report node ID is missing from workflow"
+    ):
+        BuildResult.model_validate(valid_build_result_payload)
+
+
 def test_candidate_rejects_active_workflow():
     candidate = {
         "schemaVersion": "2.0.0",
@@ -892,6 +903,18 @@ def test_candidate_rejects_prevalidated_workflow_with_credentials():
         })
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("meta", {"token": "not-allowed"}), ("tags", ["Bearer abcdefghijklmnop"])],
+)
+def test_direct_candidate_construction_rejects_secret_content(field, value):
+    payload = deepcopy(SAFE_WORKFLOW_PAYLOAD)
+    payload[field] = value
+
+    with pytest.raises(ValidationError, match="secret-shaped payload content"):
+        N8nWorkflowCandidate(**payload)
+
+
 def test_result_rejects_prevalidated_diagnostic_with_secret(valid_build_result_payload):
     valid_build_result_payload["diagnostics"] = [BuildDiagnostic(
         severity="warning",
@@ -920,6 +943,30 @@ def test_candidate_allows_ordinary_authentication_configuration():
     candidate["workflow"]["nodes"][0]["parameters"]["authentication"] = "none"
 
     assert BuildCandidate.model_validate(candidate).workflow.name == "Credential-free draft"
+
+
+def test_implementation_report_rejects_implemented_step_without_node_ids():
+    with pytest.raises(ValidationError, match="implemented report step must contain a node ID"):
+        ImplementationReport.model_validate({
+            "totalIrSteps": 1,
+            "implementedSteps": 1,
+            "incompleteSteps": 0,
+            "unsupportedSteps": 0,
+            "steps": [{"irStepId": "step_001", "status": "implemented"}],
+        })
+
+
+@pytest.mark.parametrize("status", ["incomplete", "unsupported"])
+def test_implementation_report_allows_empty_node_ids_for_nonimplemented_steps(status):
+    report = ImplementationReport.model_validate({
+        "totalIrSteps": 1,
+        "implementedSteps": 0,
+        "incompleteSteps": int(status == "incomplete"),
+        "unsupportedSteps": int(status == "unsupported"),
+        "steps": [{"irStepId": "step_001", "status": status}],
+    })
+
+    assert report.steps[0].node_ids == []
 
 
 @pytest.mark.parametrize(

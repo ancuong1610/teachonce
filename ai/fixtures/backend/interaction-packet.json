@@ -1,0 +1,150 @@
+{
+  "schemaVersion": "1.0.0",
+  "packetId": "ai-packet-gmail-be99af2e-bda6-4320-950b-78554e8b5283",
+  "session": {
+    "sessionId": "gmail-be99af2e-bda6-4320-950b-78554e8b5283",
+    "workspaceId": "workspace-001",
+    "userId": "user-001",
+    "taskName": "Understand recorded web workflow",
+    "locale": "en-US",
+    "timezone": "UTC",
+    "startedAt": "2026-09-12T02:12:36.746Z",
+    "endedAt": "2026-09-12T02:12:38.766Z",
+    "rrwebEventCount": 27
+  },
+  "privacy": {
+    "reviewedByUser": false,
+    "credentialsIncluded": false,
+    "allowedForAI": false
+  },
+  "goalHint": {
+    "summary": "Understand recorded web workflow",
+    "userAnnotations": []
+  },
+  "availableConnections": [
+    {
+      "connectionId": "connection-001",
+      "provider": "gmail",
+      "capability": "read_email_attachments"
+    },
+    {
+      "connectionId": "connection-002",
+      "provider": "google_sheets",
+      "capability": "append_rows"
+    }
+  ],
+  "phases": [
+    {
+      "phaseId": "phase-001",
+      "label": "Recorded www.youtube.com session",
+      "sequence": 1,
+      "actionIds": [
+        "action-001",
+        "action-002",
+        "action-003",
+        "action-004",
+        "action-005",
+        "action-006"
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "kind": "open_page",
+      "application": "www.youtube.com",
+      "target": "www.youtube.com page",
+      "timestampMs": 1789179156746,
+      "sourceEventIndex": 0,
+      "input": null,
+      "result": {
+        "downloadRef": null
+      },
+      "evidenceRefs": [],
+      "confidence": 0.95,
+      "actionId": "action-001",
+      "phaseId": "phase-001",
+      "sequence": 1
+    },
+    {
+      "kind": "mouse_interaction",
+      "application": "www.youtube.com",
+      "target": "rrweb-node--1",
+      "timestampMs": 1789179157311,
+      "sourceEventIndex": 2,
+      "input": null,
+      "result": {
+        "downloadRef": null
+      },
+      "evidenceRefs": [],
+      "confidence": 0.65,
+      "actionId": "action-002",
+      "phaseId": "phase-001",
+      "sequence": 2
+    },
+    {
+      "kind": "mouse_interaction",
+      "application": "www.youtube.com",
+      "target": "rrweb-node--1",
+      "timestampMs": 1789179158663,
+      "sourceEventIndex": 23,
+      "input": null,
+      "result": {
+        "downloadRef": null
+      },
+      "evidenceRefs": [],
+      "confidence": 0.65,
+      "actionId": "action-003",
+      "phaseId": "phase-001",
+      "sequence": 3
+    },
+    {
+      "kind": "mouse_interaction",
+      "application": "www.youtube.com",
+      "target": "rrweb-node--1",
+      "timestampMs": 1789179158665,
+      "sourceEventIndex": 24,
+      "input": null,
+      "result": {
+        "downloadRef": null
+      },
+      "evidenceRefs": [],
+      "confidence": 0.65,
+      "actionId": "action-004",
+      "phaseId": "phase-001",
+      "sequence": 4
+    },
+    {
+      "kind": "mouse_interaction",
+      "application": "www.youtube.com",
+      "target": "rrweb-node--1",
+      "timestampMs": 1789179158764,
+      "sourceEventIndex": 25,
+      "input": null,
+      "result": {
+        "downloadRef": null
+      },
+      "evidenceRefs": [],
+      "confidence": 0.65,
+      "actionId": "action-005",
+      "phaseId": "phase-001",
+      "sequence": 5
+    },
+    {
+      "kind": "click",
+      "application": "www.youtube.com",
+      "target": "rrweb-node--1",
+      "timestampMs": 1789179158765,
+      "sourceEventIndex": 26,
+      "input": null,
+      "result": {
+        "downloadRef": null
+      },
+      "evidenceRefs": [],
+      "confidence": 0.65,
+      "actionId": "action-006",
+      "phaseId": "phase-001",
+      "sequence": 6
+    }
+  ],
+  "captures": []
+}

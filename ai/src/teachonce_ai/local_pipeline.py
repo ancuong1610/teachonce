@@ -1,0 +1,374 @@
+import argparse
+import json
+import os
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Literal
+
+from .adapters.openrouter import OpenRouterStructuredModel
+from .backend_packet import adapt_backend_packet
+from .build import BuildService
+from .contracts.build_result import BuildContext, BuildResult
+from .contracts.runtime_profile import TargetRuntimeProfile
+from .contracts.workflow_draft import (
+    WorkflowConfirmation,
+    WorkflowDraft,
+    WorkflowDraftContent,
+    workflow_draft_hash,
+)
+from .contracts.workflow_ir_v2 import FinalizationResult
+from .plan import PlanService, finalize_workflow
+from .ports import (
+    CapabilityCatalogSnapshot,
+    PlanningPolicySnapshot,
+    RetrievalPort,
+    RetrievedSource,
+    StructuredModelPort,
+)
+from .runtime import (
+    _IMPORT_PROFILE,
+    LocalN8nCliRuntime,
+    N8nImportRuntimePort,
+    RuntimeImportResult,
+)
+
+_FIXTURES_DIR = Path(__file__).parents[2] / "fixtures/backend"
+_BUILD_SKILL = "Use only local, credential-free, inactive n8n nodes."
+
+_FIXTURE_DRAFT_CONTENT = {
+    "goal": "Represent the recorded YouTube visit.",
+    "summary": "Start a manual workflow and complete without external effects.",
+    "businessPhases": [{
+        "businessPhaseId": "phase_local",
+        "sequence": 1,
+        "name": "Manual local workflow",
+        "stepIds": ["step_trigger", "step_finish"],
+        "provenance": [{"kind": "observed", "evidenceActionIds": ["action-001"]}],
+    }],
+    "steps": [
+        {
+            "stepId": "step_trigger",
+            "sequence": 1,
+            "name": "Start manually",
+            "description": "Start the workflow manually.",
+            "kind": "trigger",
+            "capability": "n8n.manualTrigger",
+            "capabilityVersion": "1",
+            "outcomes": [],
+            "dependsOn": [],
+            "connectionRef": None,
+            "config": [],
+            "inputMapping": [],
+            "provenance": [{"kind": "observed", "evidenceActionIds": ["action-001"]}],
+        },
+        {
+            "stepId": "step_finish",
+            "sequence": 2,
+            "name": "Complete safely",
+            "description": "Complete without external effects.",
+            "kind": "transform",
+            "capability": "n8n.noOp",
+            "capabilityVersion": "1",
+            "outcomes": [],
+            "dependsOn": [{"stepId": "step_trigger"}],
+            "connectionRef": None,
+            "config": [],
+            "inputMapping": [],
+            "provenance": [{"kind": "observed", "evidenceActionIds": ["action-001"]}],
+        },
+    ],
+    "assumptions": [],
+    "alternatives": [],
+    "unsupportedOperations": [],
+    "risks": [],
+    "readiness": {"status": "confirmable", "issues": []},
+    "errorPolicy": {"mode": "stop", "notifyOwner": True, "maxAttempts": 0},
+}
+
+_FIXTURE_BUILD_CANDIDATE = {
+    "schemaVersion": "2.0.0",
+    "workflow": {
+        "name": "Local inactive draft",
+        "nodes": [
+            {
+                "id": "manual_1",
+                "name": "Manual Trigger",
+                "type": "n8n-nodes-base.manualTrigger",
+                "typeVersion": 1,
+                "position": [0, 0],
+                "parameters": {},
+            },
+            {
+                "id": "noop_1",
+                "name": "No Operation",
+                "type": "n8n-nodes-base.noOp",
+                "typeVersion": 1,
+                "position": [200, 0],
+                "parameters": {},
+            },
+        ],
+        "active": False,
+        "pinData": {},
+        "settings": {},
+        "nodeGroups": [],
+        "connections": {
+            "Manual Trigger": {
+                "main": [[{"node": "No Operation", "type": "main", "index": 0}]]
+            }
+        },
+    },
+    "connectionSlots": [],
+    "report": {
+        "totalIrSteps": 2,
+        "implementedSteps": 2,
+        "incompleteSteps": 0,
+        "unsupportedSteps": 0,
+        "steps": [
+            {"irStepId": "step_trigger", "status": "implemented", "nodeIds": ["manual_1"]},
+            {"irStepId": "step_finish", "status": "implemented", "nodeIds": ["noop_1"]},
+        ],
+    },
+    "diagnostics": [],
+}
+
+
+class FixtureModel:
+    model_id = "local-fixture-model"
+
+    def generate(self, request, *, max_output_tokens):
+        response = (
+            WorkflowDraftContent.model_validate(_FIXTURE_DRAFT_CONTENT).model_dump(by_alias=True)
+            if "packet" in request
+            else _FIXTURE_BUILD_CANDIDATE
+        )
+        return json.loads(json.dumps(response))
+
+
+class FixtureRetrieval:
+    def __init__(self, sources: list[RetrievedSource]):
+        self.sources = sources
+
+    def search(self, query: str, *, corpus_version: str, limit: int) -> list[RetrievedSource]:
+        matching_sources = [
+            source for source in self.sources if source.corpus_version == corpus_version
+        ]
+        return matching_sources[:limit]
+
+
+@dataclass(frozen=True)
+class LocalPipelineDependencies:
+    model: StructuredModelPort
+    retrieval: RetrievalPort
+    catalog: CapabilityCatalogSnapshot
+    policy: PlanningPolicySnapshot
+    profile: TargetRuntimeProfile
+    runtime: N8nImportRuntimePort
+    corpus_version: str
+
+
+@dataclass(frozen=True)
+class LocalPipelineResult:
+    stage: Literal["draft", "built", "build_failed", "imported", "runtime_failed"]
+    draft_path: Path | None
+    finalization: FinalizationResult | None
+    build: BuildResult | None
+    runtime_import: RuntimeImportResult | None
+
+
+def load_local_dependencies(*, model_fixture: bool = False) -> LocalPipelineDependencies:
+    catalog = CapabilityCatalogSnapshot.model_validate(_load_json("local-catalog.json"))
+    policy = PlanningPolicySnapshot.model_validate(_load_json("local-policy.json"))
+    retrieval_payload = _load_json("local-retrieval.json")
+    corpus_version = retrieval_payload["corpusVersion"]
+    retrieval = FixtureRetrieval([
+        RetrievedSource.model_validate(source) for source in retrieval_payload["sources"]
+    ])
+    if model_fixture:
+        model: StructuredModelPort = FixtureModel()
+    else:
+        api_key = os.environ.get("OPENROUTER_API_KEY")
+        if not api_key:
+            raise ValueError("OPENROUTER_API_KEY is required without --model-fixture")
+        model = OpenRouterStructuredModel(os.environ["TEACHONCE_PLAN_MODEL"], api_key)
+    return LocalPipelineDependencies(
+        model=model,
+        retrieval=retrieval,
+        catalog=catalog,
+        policy=policy,
+        profile=_IMPORT_PROFILE,
+        runtime=LocalN8nCliRuntime(),
+        corpus_version=corpus_version,
+    )
+
+
+def run_plan(
+    packet,
+    mode: Literal["manual", "auto-confirm"],
+    *,
+    dependencies: LocalPipelineDependencies,
+) -> WorkflowDraft | FinalizationResult:
+    draft = PlanService(model=dependencies.model, retrieval=dependencies.retrieval).plan(
+        packet,
+        draft_id="draft_local",
+        approved_action_ids=[action.action_id for action in packet.actions],
+        approved_evidence_refs=list(dict.fromkeys(
+            reference for action in packet.actions for reference in action.evidence_refs
+        )),
+        catalog=dependencies.catalog,
+        policy=dependencies.policy,
+        corpus_version=dependencies.corpus_version,
+    )
+    if mode == "manual":
+        return draft
+    if mode != "auto-confirm":
+        raise ValueError("mode must be manual or auto-confirm")
+    confirmation = WorkflowConfirmation(
+        schemaVersion="2.0.0",
+        confirmationId="confirm_local",
+        draftId=draft.draft_id,
+        draftRevision=draft.revision,
+        draftContentHash=workflow_draft_hash(draft),
+        actorId="local-auto-confirm",
+        confirmedAt=datetime.now(UTC),
+        catalogVersion=draft.catalog_version,
+        policyVersion=draft.policy_version,
+    )
+    return finalize_workflow(draft, confirmation)
+
+
+def run_local_pipeline(
+    packet_path: Path,
+    *,
+    mode: Literal["manual", "auto-confirm"],
+    output_dir: Path,
+    dependencies: LocalPipelineDependencies,
+    import_inactive: bool = False,
+) -> LocalPipelineResult:
+    with packet_path.open(encoding="utf-8") as source:
+        packet = adapt_backend_packet(json.load(source))
+    result = run_plan(packet, mode, dependencies=dependencies)
+    if isinstance(result, WorkflowDraft):
+        output_dir.mkdir(parents=True, exist_ok=True)
+        draft_path = output_dir / "workflow-draft.json"
+        with draft_path.open("w", encoding="utf-8") as destination:
+            json.dump(result.model_dump(mode="json", by_alias=True), destination, indent=2)
+        return LocalPipelineResult("draft", draft_path, None, None, None)
+
+    return _build_finalization(
+        result, dependencies=dependencies, import_inactive=import_inactive
+    )
+
+
+def _build_finalization(
+    finalization: FinalizationResult,
+    *,
+    dependencies: LocalPipelineDependencies,
+    import_inactive: bool,
+) -> LocalPipelineResult:
+    build = BuildService(dependencies.model, _BUILD_SKILL).build(
+        finalization.ir,
+        dependencies.profile,
+        BuildContext(corpusVersion=dependencies.corpus_version),
+        build_id="build_local",
+    )
+    if not build.importable:
+        return LocalPipelineResult("build_failed", None, finalization, build, None)
+    if not import_inactive:
+        return LocalPipelineResult("built", None, finalization, build, None)
+    runtime_import = dependencies.runtime.import_inactive(build.workflow)
+    stage = "imported" if runtime_import.imported else "runtime_failed"
+    return LocalPipelineResult(stage, None, finalization, build, runtime_import)
+
+
+def _load_confirmation(path: Path) -> WorkflowConfirmation:
+    with path.open(encoding="utf-8") as source:
+        return WorkflowConfirmation.model_validate(json.load(source))
+
+
+def _load_draft(path: Path) -> WorkflowDraft:
+    with path.open(encoding="utf-8") as source:
+        return WorkflowDraft.model_validate(json.load(source))
+
+
+def _result_payload(result: LocalPipelineResult) -> dict[str, object]:
+    diagnostics = []
+    if result.build is not None:
+        diagnostics.extend(
+            diagnostic.model_dump(mode="json", by_alias=True)
+            for diagnostic in result.build.diagnostics
+        )
+    if result.runtime_import is not None:
+        diagnostics.extend(
+            diagnostic.model_dump(mode="json", by_alias=True)
+            for diagnostic in result.runtime_import.diagnostics
+        )
+    return {
+        "stage": result.stage,
+        "draftPath": str(result.draft_path) if result.draft_path else None,
+        "diagnostics": diagnostics,
+    }
+
+
+def _write_result(output_dir: Path, result: LocalPipelineResult) -> dict[str, object]:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    payload = _result_payload(result)
+    with (output_dir / "result.json").open("w", encoding="utf-8") as destination:
+        json.dump(payload, destination, indent=2)
+    return payload
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Create an inactive local n8n workflow draft.")
+    parser.add_argument("--packet", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--manual-review", action="store_true")
+    mode.add_argument("--auto-confirm", action="store_true")
+    parser.add_argument("--confirmation", type=Path)
+    parser.add_argument("--import-inactive", action="store_true")
+    parser.add_argument("--model-fixture", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--output-dir", type=Path, default=Path("local-pipeline-output"))
+    return parser
+
+
+def main(arguments: list[str] | None = None) -> int:
+    parser = _parser()
+    args = parser.parse_args(arguments)
+    if args.confirmation and not args.manual_review:
+        parser.error("--confirmation requires --manual-review")
+    if args.import_inactive and args.manual_review and not args.confirmation:
+        parser.error("--import-inactive requires confirmation or --auto-confirm")
+
+    try:
+        dependencies = load_local_dependencies(model_fixture=args.model_fixture)
+        if args.confirmation:
+            draft = _load_draft(args.output_dir / "workflow-draft.json")
+            result = _build_finalization(
+                finalize_workflow(draft, _load_confirmation(args.confirmation)),
+                dependencies=dependencies,
+                import_inactive=args.import_inactive,
+            )
+        else:
+            result = run_local_pipeline(
+                args.packet,
+                mode="manual" if args.manual_review else "auto-confirm",
+                output_dir=args.output_dir,
+                dependencies=dependencies,
+                import_inactive=args.import_inactive,
+            )
+        payload = _write_result(args.output_dir, result)
+    except (OSError, ValueError):
+        print(json.dumps({"stage": "failed", "diagnostics": ["local pipeline failed"]}))
+        return 1
+
+    print(json.dumps(payload))
+    return 0 if result.stage not in {"build_failed", "runtime_failed"} else 1
+
+
+def _load_json(name: str):
+    with (_FIXTURES_DIR / name).open(encoding="utf-8") as source:
+        return json.load(source)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

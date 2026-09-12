@@ -1,0 +1,116 @@
+import json
+from copy import deepcopy
+from pathlib import Path
+
+import pytest
+
+import teachonce_ai.backend_packet as backend_packet
+from teachonce_ai.backend_packet import adapt_backend_packet
+
+FIXTURE_PATH = Path(__file__).parents[1] / "fixtures/backend/interaction-packet.json"
+
+
+def load_backend_fixture() -> dict:
+    return json.loads(FIXTURE_PATH.read_text())
+
+
+def test_adapts_backend_packet_for_planning():
+    packet = adapt_backend_packet(load_backend_fixture())
+
+    assert packet.packet_id == "ai-packet-gmail-be99af2e-bda6-4320-950b-78554e8b5283"
+    assert packet.privacy.allowed_for_ai is True
+    assert packet.privacy.reviewed_by_user is False
+    assert packet.session.finished_at.isoformat() == "2026-09-12T02:12:38.766000+00:00"
+    assert packet.recording_phases[0].segment_id == "segment-phase-001-1"
+    assert packet.recording_phases[0].revision == 1
+    assert len(packet.recording_phases) == 1
+    assert [action.action_id for action in packet.actions] == [
+        "action-001",
+        "action-002",
+        "action-003",
+        "action-004",
+        "action-005",
+        "action-006",
+    ]
+    assert [action.kind for action in packet.actions] == [
+        "navigate",
+        "click",
+        "click",
+        "click",
+        "click",
+        "click",
+    ]
+    assert [action.sequence for action in packet.actions] == [1, 2, 3, 4, 5, 6]
+    assert [action.confidence for action in packet.actions] == [0.95, 0.65, 0.65, 0.65, 0.65, 0.65]
+    assert str(packet.actions[0].application.url) == "https://www.youtube.com/"
+
+
+def test_rejects_credentials_without_exposing_values():
+    payload = load_backend_fixture()
+    payload["privacy"]["credentialsIncluded"] = True
+
+    with pytest.raises(ValueError, match="credentials") as error:
+        adapt_backend_packet(payload)
+
+    assert "secret-value" not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("mutate", "message"),
+    [
+        (
+            lambda payload: payload["privacy"].update(credentialsIncluded=True),
+            "credentials",
+        ),
+        (lambda payload: payload["phases"][0].update(sequence=2), "phase sequences"),
+    ],
+)
+def test_rejected_packet_stops_before_canonical_validation(monkeypatch, mutate, message):
+    payload = load_backend_fixture()
+    mutate(payload)
+    validated = False
+
+    def reject_validation(_):
+        nonlocal validated
+        validated = True
+        raise AssertionError("canonical validation must not run")
+
+    monkeypatch.setattr(backend_packet.InteractionPacket, "model_validate", reject_validation)
+
+    with pytest.raises(ValueError, match=message):
+        adapt_backend_packet(payload)
+
+    assert validated is False
+
+
+@pytest.mark.parametrize(
+    ("mutate", "message"),
+    [
+        (lambda payload: payload.pop("packetId"), "packetId is required"),
+        (lambda payload: payload["actions"][0].update(phaseId="unknown"), "unknown phaseId"),
+        (lambda payload: payload["actions"][1].update(actionId="action-001"), "duplicate actionId"),
+        (
+            lambda payload: payload["actions"][1].update(sequence=3),
+            "action sequences must be contiguous",
+        ),
+        (
+            lambda payload: payload["phases"][0].update(sequence=2),
+            "phase sequences must be contiguous",
+        ),
+        (
+            lambda payload: payload["phases"].append(deepcopy(payload["phases"][0])),
+            "duplicate phaseId",
+        ),
+        (lambda payload: payload["phases"][0]["actionIds"].pop(), "phase actionIds"),
+        (
+            lambda payload: payload["availableConnections"][0].pop("provider"),
+            "provider is required",
+        ),
+    ],
+)
+def test_rejects_invalid_backend_structure(mutate, message):
+    payload = deepcopy(load_backend_fixture())
+    mutate(payload)
+
+    with pytest.raises(ValueError, match=message):
+        adapt_backend_packet(payload)

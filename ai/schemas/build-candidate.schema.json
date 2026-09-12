@@ -1,0 +1,303 @@
+{
+  "$defs": {
+    "BuildDiagnostic": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "irStepId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Irstepid"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Path"
+        },
+        "severity": {
+          "enum": [
+            "warning",
+            "error"
+          ],
+          "title": "Severity",
+          "type": "string"
+        }
+      },
+      "required": [
+        "severity",
+        "code",
+        "message"
+      ],
+      "title": "BuildDiagnostic",
+      "type": "object"
+    },
+    "ConnectionSlot": {
+      "additionalProperties": false,
+      "properties": {
+        "connectionRef": {
+          "pattern": "^conn_[A-Za-z0-9_-]+$",
+          "title": "Connectionref",
+          "type": "string"
+        },
+        "requiredCredentialType": {
+          "title": "Requiredcredentialtype",
+          "type": "string"
+        },
+        "slot": {
+          "title": "Slot",
+          "type": "string"
+        }
+      },
+      "required": [
+        "slot",
+        "connectionRef",
+        "requiredCredentialType"
+      ],
+      "title": "ConnectionSlot",
+      "type": "object"
+    },
+    "ImplementationReport": {
+      "additionalProperties": false,
+      "properties": {
+        "implementedSteps": {
+          "minimum": 0,
+          "title": "Implementedsteps",
+          "type": "integer"
+        },
+        "incompleteSteps": {
+          "minimum": 0,
+          "title": "Incompletesteps",
+          "type": "integer"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/StepImplementation"
+          },
+          "title": "Steps",
+          "type": "array"
+        },
+        "totalIrSteps": {
+          "minimum": 0,
+          "title": "Totalirsteps",
+          "type": "integer"
+        },
+        "unsupportedSteps": {
+          "minimum": 0,
+          "title": "Unsupportedsteps",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "totalIrSteps",
+        "implementedSteps",
+        "incompleteSteps",
+        "unsupportedSteps",
+        "steps"
+      ],
+      "title": "ImplementationReport",
+      "type": "object"
+    },
+    "JsonValue": {},
+    "N8nWorkflowCandidate": {
+      "additionalProperties": false,
+      "properties": {
+        "active": {
+          "const": false,
+          "title": "Active",
+          "type": "boolean"
+        },
+        "connections": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Connections",
+          "type": "object"
+        },
+        "meta": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "$ref": "#/$defs/JsonValue"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Meta"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "nodeGroups": {
+          "items": {
+            "additionalProperties": {
+              "$ref": "#/$defs/JsonValue"
+            },
+            "type": "object"
+          },
+          "title": "Nodegroups",
+          "type": "array"
+        },
+        "nodes": {
+          "items": {
+            "additionalProperties": {
+              "$ref": "#/$defs/JsonValue"
+            },
+            "type": "object"
+          },
+          "title": "Nodes",
+          "type": "array"
+        },
+        "pinData": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Pindata",
+          "type": "object"
+        },
+        "settings": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Settings",
+          "type": "object"
+        },
+        "tags": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/JsonValue"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tags"
+        }
+      },
+      "required": [
+        "name",
+        "nodes",
+        "active",
+        "pinData",
+        "settings",
+        "nodeGroups",
+        "connections"
+      ],
+      "title": "N8nWorkflowCandidate",
+      "type": "object"
+    },
+    "StepImplementation": {
+      "additionalProperties": false,
+      "properties": {
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/BuildDiagnostic"
+          },
+          "title": "Diagnostics",
+          "type": "array"
+        },
+        "irStepId": {
+          "title": "Irstepid",
+          "type": "string"
+        },
+        "missingConfiguration": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Missingconfiguration",
+          "type": "array"
+        },
+        "nodeIds": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Nodeids",
+          "type": "array"
+        },
+        "status": {
+          "enum": [
+            "implemented",
+            "incomplete",
+            "unsupported"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "irStepId",
+        "status"
+      ],
+      "title": "StepImplementation",
+      "type": "object"
+    }
+  },
+  "$id": "https://teachonce.dev/schemas/2.0.0/build-candidate.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "connectionSlots": {
+      "items": {
+        "$ref": "#/$defs/ConnectionSlot"
+      },
+      "title": "Connectionslots",
+      "type": "array"
+    },
+    "diagnostics": {
+      "items": {
+        "$ref": "#/$defs/BuildDiagnostic"
+      },
+      "title": "Diagnostics",
+      "type": "array"
+    },
+    "report": {
+      "$ref": "#/$defs/ImplementationReport"
+    },
+    "schemaVersion": {
+      "pattern": "^2\\.[0-9]+\\.[0-9]+$",
+      "title": "Schemaversion",
+      "type": "string"
+    },
+    "workflow": {
+      "$ref": "#/$defs/N8nWorkflowCandidate"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "workflow",
+    "connectionSlots",
+    "report",
+    "diagnostics"
+  ],
+  "title": "BuildCandidate",
+  "type": "object"
+}

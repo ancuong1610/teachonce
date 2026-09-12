@@ -1,0 +1,13 @@
+{
+  "corpusVersion": "local-1",
+  "sources": [
+    {
+      "sourceId": "local-n8n-overview",
+      "sourceKind": "documentation",
+      "contentHash": "7c4fd9236baf9f9a9934f72e2737d25c6c5bf2d4968c164ded3ebc7dd4e3fb08",
+      "corpusVersion": "local-1",
+      "runtimeVersion": "2.38.7",
+      "content": "The local workflow starts manually and has no external effects."
+    }
+  ]
+}
