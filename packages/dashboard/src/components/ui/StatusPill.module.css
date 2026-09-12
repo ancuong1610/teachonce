@@ -24,6 +24,17 @@
   color: var(--color-success-text);
 }
 
+/* Neutral 15:32 and Stopped 15:44 are the .pill defaults. Declared anyway:
+   without them styles.neutral is undefined, which reached the DOM as a literal
+   "undefined" class and left the tone resting on whatever .pill happened to
+   set. */
+.pill.neutral,
+.pill.stopped,
+.pill.warning {
+  background: var(--color-surface-subtle);
+  color: var(--color-text-secondary);
+}
+
 .pill.subtle {
   background: transparent;
   padding: 0;
@@ -42,5 +53,6 @@
   background: var(--color-record);
   box-shadow: 0 0 0 3px rgba(255, 68, 68, 0.18);
 }
+.dot.neutral { background: var(--color-text-muted); }
 .dot.stopped { background: var(--color-border-strong); }
 .dot.warning { background: var(--color-text-muted); }

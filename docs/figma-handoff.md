@@ -269,6 +269,54 @@ Page 04 is not a build step — its content is folded into 3a above.
 
 **Do not start phase B until every component renders all its states from props and matches its Figma screenshot**, and `npm run typecheck` is clean.
 
+**Run.** `typecheck` and `build` clean, no console errors on `/ui`, no button
+without an accessible name, no input without a label.
+
+Variant counts checked against the file, not against notes:
+
+| Set | Figma | In code |
+|---|---|---|
+| Button 9:36 / 9:67 / 9:98 | 3 variants x 3 sizes x 5 states | primary/secondary/ghost, sm/md/lg, 5 states |
+| Icon Button 14:65 | 3 sizes x 5 states | sm/md/lg, Pressed distinct |
+| Status Badge 15:47 | 5 tones | 5 tones |
+| Text Input 16:62 | 6 states | 6 |
+| Textarea 17:57 | 5 states, **no Hover** | 5 |
+| Select 18:81 | 7 states (Open is `18:53`) | 7, Open on `:focus` — logged debt |
+| Toggle 18:98 | 8 = on/off x default/hover/focus/disabled | 8 |
+| Tooltip 19:52 | 4 placements | 4 |
+| Sheet 20:112 | 2 widths x 2 scroll | 2 widths, scroll self-detected |
+| Resizable Panel 21:56 | Closed 48 / Open 360 / Resizing 420 | 3 |
+| Recorder Toolbar 27:146 | 8 variants | 4 runtime states, 4 in CSS |
+| Record Countdown 30:98 | — | built |
+| Phase Card 33:94 | 4 states | 4 |
+| Evidence Thumbnail 35:95 | 4 states | 3 props + Hover in CSS |
+| Phase Review Sidebar 36:237 | 6 states | 6 + one for live recording |
+| Trigger Schedule 43:170 | 5 states | value/disabled + 2 in CSS |
+| Run Status 44:145 | 5 states | 5 |
+| Workflow Row 45:235 | 5 states | 4 + Stopped through the pill |
+| Phase Step 50:164 | 4 states | 4 |
+| Phase Timeline 51:239 | 3 states | data-driven |
+| Recent Run Row 52:236 | 4 states | 3 + Hover in CSS |
+| Test Step Row 75:225 | 4 states | 4 |
+| Evidence Inspector 133:436 | 2 states | 2 |
+| Create Workflow Setup 170:501 | 2 states | 1 card, gated |
+
+**Two defects the gate caught, both fixed.**
+
+- `StatusPill` had no `neutral` class at all, so `styles.neutral` was `undefined`
+  and reached the DOM as a literal `undefined` class. The tone rendered only
+  because `.pill`'s defaults happened to match. All five tones are now declared.
+- Textarea was picking up the shared `:hover` rule. `17:57` ships five states and
+  Hover is not one of them, unlike Text Input and Select which both have it. Now
+  excluded — the same "three sibling fields, two behaviours" split already logged
+  for the error border.
+
+**Two components have no Figma frame at all:** `SearchInput` and `Surface`. They
+predate this brief and match nothing in the file, so "matches its Figma
+screenshot" cannot be checked for either. Neither is on `/ui`. Page 05's Workflow
+Manager has a search field that `SearchInput` should probably be reconciled
+against in Step 5.
+
 ---
 
 # Phase B — assembly (pages 05→06)

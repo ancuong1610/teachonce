@@ -46,7 +46,11 @@
 
 /* Select 18:39 hovers at #aeb4be. That value has no source anywhere in the
    file — color/border/strong is #aeb5bc — so it is a typo, normalised here. */
-.control:hover:not(:disabled):not(:focus) {
+/* Textarea 17:57 ships five states and Hover is not among them, unlike Text
+   Input 16:62 and Select 18:81 which both have one. Excluded rather than
+   levelled up — the same "three sibling fields, two behaviours" split already
+   logged for the error border. */
+.control:hover:not(:disabled):not(:focus):not(.textarea) {
   border-color: var(--color-border-strong);
 }
 
