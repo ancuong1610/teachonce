@@ -1,0 +1,109 @@
+/* Schedule Popover 160:1537 — 360 wide, gap 12, padding 18. */
+
+.header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 19px;
+  color: #1d2433;
+}
+
+.description {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 15px;
+  color: #667085;
+}
+
+/* Schedule option 160:1541 — h36, px12 py10, radius 10. */
+.option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 324px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.option[data-active] {
+  background: #f2f4f7;
+}
+
+.option:hover:not([data-active]) {
+  background: rgba(242, 244, 247, 0.6);
+}
+
+.option:focus-visible {
+  outline: none;
+  box-shadow: var(--effect-focus-ring);
+}
+
+.optionLabel {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 16px;
+  color: #1d2433;
+}
+
+.optionValue {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 15px;
+  color: #667085;
+}
+
+/* Popover Actions 160:1550 — right-aligned, gap 8. */
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.cancel,
+.save {
+  border: 1px solid transparent;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.cancel {
+  padding: 9px 14px;
+  border-color: #d7dde6;
+  background: rgba(255, 255, 255, 0.72);
+  color: #1d2433;
+}
+
+.cancel:hover {
+  background: var(--color-surface-default);
+}
+
+.save {
+  padding: 9px 16px;
+  background: #20242b;
+  color: var(--color-text-inverse);
+}
+
+.save:hover {
+  background: #3d4249;
+}
+
+.cancel:focus-visible,
+.save:focus-visible {
+  outline: none;
+  box-shadow: var(--effect-focus-ring);
+}

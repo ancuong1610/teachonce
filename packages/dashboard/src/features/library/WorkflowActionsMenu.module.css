@@ -1,0 +1,60 @@
+/* Workflow Actions Menu 160:1555 — 250 wide, padding 8, gap 4. */
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 234px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Menu Item 160:1556 — px12 py10, radius 10. */
+.item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.item:hover {
+  background: #f2f4f7;
+}
+
+.item:focus-visible {
+  outline: none;
+  box-shadow: var(--effect-focus-ring);
+}
+
+.label {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 16px;
+  color: #1d2433;
+}
+
+.supporting {
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 13px;
+  color: #7b8495;
+}
+
+.item[data-danger] .label {
+  color: #c43d3d;
+}
+
+.item[data-danger] .supporting {
+  color: #d06a6a;
+}
+
+.item[data-danger]:hover {
+  background: #fff1f0;
+}

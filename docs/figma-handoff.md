@@ -391,6 +391,25 @@ workflow after a bad run.
 - `Workflow.failure` is new in the shared contract: a title and a description,
   present only when a workflow needs a human to look at it.
 
+**Schedule Open `156:1508` and Actions Open `156:1564` built.** Both layers share
+one shell — radius 18, a 0.95-alpha border, a 0.9 white ground over a blur, one
+shadow and one inset highlight — so it is built once and the contents differ.
+
+- **Neither frame draws how the layer closes.** Both close on Escape, on a click
+  outside, and take focus when they open. A layer that traps the pointer with no
+  way out is a dead end.
+- **The last action control is a toggle, and the frames disagree on purpose.**
+  `56:2` (running) draws Stop, `156:1508` (stopped) draws Run, `156:1620`
+  (failed) draws Retry. The instance is even renamed "Run toggle" in `156:1554`.
+- **Run now is only lit while the workflow is live.** It is greyed in both the
+  stopped and the failed frames: there is nothing to run "now" on top of a
+  schedule that is switched off.
+- The filled row in the schedule popover is selection, not decoration, so it
+  follows the row the user is on rather than always sitting on Frequency.
+- Delete names its consequence, "Move to archive", so the destructive item is
+  not marked by red alone.
+
+
 
 
 

@@ -16,6 +16,8 @@ import {
 } from "@/components/ui";
 import { workflows as allWorkflows } from "@/mocks";
 import { EmptyDetailState } from "./EmptyDetailState";
+import { SchedulePopover } from "./SchedulePopover";
+import { WorkflowActionsMenu } from "./WorkflowActionsMenu";
 import styles from "./WorkflowLibraryScreen.module.css";
 
 /*
@@ -228,8 +230,11 @@ export function WorkflowLibraryScreen() {
 }
 
 function WorkflowDetail({ workflow }: { workflow: Workflow }) {
+  const [openLayer, setOpenLayer] = useState<"schedule" | "actions" | null>(null);
+  const [scheduleRow, setScheduleRow] = useState("frequency");
   const done = workflow.steps.every((s) => s.state === "done");
   const failed = workflow.status === "failed";
+  const live = workflow.status === "running" || workflow.status === "active";
   /* 156:1669 ends the status line with why the run stopped, not with the step
      it was in the middle of. The reason is the failure's own title, so the two
      cannot drift apart. */
@@ -251,44 +256,71 @@ function WorkflowDetail({ workflow }: { workflow: Workflow }) {
           state={RUN_STATE[workflow.status]}
           label={statusLabel(workflow.status)}
         />
-        <IconButton icon="ellipsis" label="Workflow menu" size="md" />
+        <span className={styles.anchor}>
+          <IconButton
+            icon="ellipsis"
+            label="Workflow menu"
+            size="md"
+            aria-expanded={openLayer === "actions"}
+            onClick={() => setOpenLayer(openLayer === "actions" ? null : "actions")}
+          />
+          {openLayer === "actions" && (
+            <WorkflowActionsMenu
+              onClose={() => setOpenLayer(null)}
+              onEdit={() => undefined}
+              onDuplicate={() => undefined}
+              onShare={() => undefined}
+              onDelete={() => undefined}
+            />
+          )}
+        </span>
       </header>
 
-      {/* Actions 63:62. 156:1620 greys Run now and turns the last control into
-          Retry: nothing is running to stop, and a failed workflow re-runs from
-          the failure rather than from the top. */}
+      {/* Actions 63:62. The frames disagree about the last control on purpose:
+          56:2 (running) draws Stop, 156:1508 (stopped) draws Run, 156:1620
+          (failed) draws Retry. Run now is only lit while the workflow is live —
+          there is nothing to run "now" on top of a schedule that is switched
+          off. */}
       <div className={styles.actions}>
-        <Button variant="primary" disabled={failed}>
+        <Button variant="primary" disabled={!live}>
           Run now
         </Button>
         <Button variant="secondary" icon="flask">
           Test with sample data
         </Button>
-        <TriggerSchedule value={workflow.triggerLabel} />
+        <span className={styles.anchor}>
+          <TriggerSchedule
+            value={workflow.triggerLabel}
+            onClick={() => setOpenLayer(openLayer === "schedule" ? null : "schedule")}
+          />
+          {openLayer === "schedule" && (
+            <SchedulePopover
+              options={[
+                { id: "frequency", label: "Frequency", value: "Daily" },
+                { id: "time", label: "Time", value: workflow.triggerLabel.split("· ")[1] ?? "09:00" },
+                { id: "timezone", label: "Timezone", value: "Local time" },
+              ]}
+              activeId={scheduleRow}
+              onActivate={setScheduleRow}
+              onCancel={() => setOpenLayer(null)}
+              onSave={() => setOpenLayer(null)}
+            />
+          )}
+        </span>
         {failed ? (
           <Button variant="secondary" icon="refresh">
             Retry
           </Button>
-        ) : (
+        ) : live ? (
           <Button variant="secondary" icon="stop">
             Stop
           </Button>
+        ) : (
+          <Button variant="secondary" icon="play">
+            Run
+          </Button>
         )}
       </div>
-
-      {/* Live Status 63:77. The frame shows this line and the timeline's own
-          summary 35px apart, both reading "Running · Step 2 of 4 · Opening
-          invite form". Built as drawn and raised in docs/handover.md rather
-          than silently dropping one. */}
-      <p className={styles.live}>
-        <span
-          className={styles.liveDot}
-          data-state={RUN_STATE[workflow.status]}
-          aria-hidden="true"
-        />
-        {statusLabel(workflow.status)} · Step {workflow.currentStepIndex + 1} of{" "}
-        {workflow.steps.length} · {detail}
-      </p>
 
       {/* Run Failure Banner 160:1568. The frame floats it over the top of the
           timeline; here it sits in the flow above it, so it covers nothing. */}

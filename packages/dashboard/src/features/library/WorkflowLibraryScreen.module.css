@@ -401,3 +401,9 @@
   line-height: 15px;
   color: #9e4b40;
 }
+
+/* Popovers are positioned against the control that opens them. */
+.anchor {
+  position: relative;
+  display: inline-flex;
+}
