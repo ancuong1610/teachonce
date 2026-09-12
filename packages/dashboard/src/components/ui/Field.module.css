@@ -1,38 +1,78 @@
+/* Figma page 02 · Text Input 16:62, Textarea 17:57, Select 18:81.
+ *
+ * The three disagree in the design (see the commit body). Normalised onto
+ * tokens here, following the 2-of-3 majority where they conflict, because the
+ * Test Lab renders TextField and SelectField in the same column and three
+ * different border greys would be visible.
+ *
+ * The focus ring lives on .control / .trigger — the inner Control/Trigger
+ * frame — never on the wrapper. Do not add a second ring at the root.
+ */
+
 .field {
   display: flex;
   flex-direction: column;
-  gap: var(--s-2);
+  gap: 6px;
+}
+
+.field[data-disabled="true"] {
+  opacity: 0.55;
 }
 
 .label {
-  font-size: var(--fs-sm);
-  font-weight: 550;
-  color: var(--c-text-secondary);
+  font: var(--type-label);
+  line-height: 16px;
+  color: var(--color-text-primary);
 }
 
 .control {
   width: 100%;
   height: 40px;
-  padding: 0 var(--s-3);
-  font: inherit;
-  font-size: var(--fs-body);
-  color: var(--c-text);
-  background: var(--c-surface);
-  border: 1px solid var(--c-border);
-  border-radius: var(--r-md);
+  padding: 0 var(--space-3);
+  font: var(--type-body);
+  line-height: 20px;
+  color: var(--color-text-primary);
+  background: var(--color-surface-default);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-control);
   transition:
-    border-color var(--dur) var(--ease),
-    box-shadow var(--dur) var(--ease);
+    border-color var(--motion-fast) var(--motion-ease),
+    box-shadow var(--motion-fast) var(--motion-ease);
 }
 
 .control::placeholder {
-  color: var(--c-text-muted);
+  color: var(--color-text-muted);
 }
 
-.control:focus-visible {
-  border-color: var(--c-focus);
-  box-shadow: var(--ring-focus);
+/* Select 18:39 hovers at #aeb4be. That value has no source anywhere in the
+   file — color/border/strong is #aeb5bc — so it is a typo, normalised here. */
+.control:hover:not(:disabled):not(:focus) {
+  border-color: var(--color-border-strong);
 }
+
+/* Focus: Textarea 17:37 and Select 18:46 both use the ink border; Text Input
+   16:42 uses border-strong. Majority wins so the column stays coherent. */
+.control:focus-visible,
+.control:focus {
+  outline: none;
+  border-color: var(--color-action-primary);
+  box-shadow: var(--effect-focus-ring);
+}
+
+/* Error: Textarea 17:47 and Select 18:67 change the border; Text Input 16:52
+   does not. Majority wins — a field that reads as an error only in its helper
+   text fails 195:5. */
+.control[data-error="true"] {
+  border-color: var(--color-record-text);
+}
+
+.control:disabled {
+  background: var(--color-surface-subtle);
+  color: var(--color-text-muted);
+  cursor: not-allowed;
+}
+
+/* ---------- select ---------- */
 
 .selectWrap {
   position: relative;
@@ -41,41 +81,61 @@
 .selectWrap .control {
   appearance: none;
   -webkit-appearance: none;
-  padding-right: var(--s-8);
+  padding-right: var(--space-8);
   cursor: pointer;
 }
 
 .selectIcon {
   position: absolute;
-  right: var(--s-3);
+  right: 10px;
   top: 50%;
   transform: translateY(-50%);
-  color: var(--c-text-muted);
+  color: var(--color-text-muted);
   pointer-events: none;
+  transition: transform var(--motion-fast) var(--motion-ease);
 }
 
+/* DELIBERATE DEBT — Select 18:53 "Open" is a separate variant in Figma, but a
+   native <select> cannot report its open state, so :focus stands in. Two
+   consequences: Open and Focus collapse into one thing in code, and the
+   chevron flips on focus even before the menu drops.
+   Escape condition: the moment Test Lab needs a multi-select or a searchable
+   filter, a native <select> cannot carry it — replace with a custom listbox
+   that exposes a real aria-expanded, and split the two states again. */
+.selectWrap .control:focus ~ .selectIcon {
+  transform: translateY(-50%) rotate(180deg);
+}
+
+/* ---------- textarea ---------- */
+
 .textarea {
-  height: auto;
-  min-height: 84px;
-  padding: var(--s-3);
-  line-height: var(--lh-normal);
+  height: 96px;
+  padding: 10px var(--space-3);
   resize: vertical;
 }
 
 .textareaFoot {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: var(--s-3);
+  gap: var(--space-3);
 }
 
-.hint {
-  font-size: var(--fs-caption);
-  color: var(--c-text-muted);
+/* ---------- helper / error ---------- */
+
+.helper {
+  font: var(--type-caption);
+  line-height: 14px;
+  color: var(--color-text-secondary);
+}
+
+.helperError {
+  color: var(--color-record-text);
 }
 
 .counter {
   margin-left: auto;
-  font-size: var(--fs-caption);
-  color: var(--c-text-muted);
+  font: var(--type-caption);
+  line-height: 14px;
+  color: var(--color-text-secondary);
 }

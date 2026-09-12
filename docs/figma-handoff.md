@@ -52,7 +52,12 @@ Smoke test before step 1 — ask for node `27:146` in file `wHW7yvfWCqiJ8XblysAj
 ### `packages/shared`
 `tokens.css` · `Icon` · `types.ts` (`WorkflowSpecification`, `RecorderState`, `ExtensionMessage`) · `SessionRecorder` (rrweb wrapper with phase cuts, captures, countdown).
 
-> ⚠️ **Three conflicting palettes — resolve before building anything.**
+> ✅ **Palette settled — read this before touching a colour.**
+>
+> **Colour source of truth.** `tokens.css` is the only runtime source. Values follow the page-03 component fills wherever those define a colour; everything else comes from the `TeachOnce / Color` variables and is marked `[var]` in the file. Page-02 components bind to the variables and therefore disagree with page 03 — for example `--color-action-primary` `#202429` against the `#202328` used by the toolbar and the sidebar. **This must be reconciled before Step 3c/3e**, where page-02 primitives are composed inside page-03 components; two greys one unit apart will sit side by side in the same frame. Nothing is bound to a variable inside Figma itself.
+>
+> <details><summary>Original three-palette finding (kept for context)</summary>
+>
 >
 > The design file **does** ship variables: `TeachOnce / Color` (18), `TeachOnce / Dimensions` (14), `TeachOnce / Motion` (4), all properly scoped. The comment in `tokens.css` saying the file has none is out of date — it was written against an older file ("TeachOnce — Neutral Glass Product Design").
 >
@@ -69,7 +74,9 @@ Smoke test before step 1 — ask for node `27:146` in file `wHW7yvfWCqiJ8XblysAj
 >
 > Pick one source of truth and drive the other two from it — this is a decision for the team, not something to resolve by copying whichever hex you happen to read first. Until it is settled, take colours from the **component** you are implementing (that is what the reviewed screens actually look like) and flag the mismatch in the MR.
 >
-> Also mismatched: `Type / Countdown` is specced 96/104 on page 01, but the Record Countdown numeral is **190 px**.
+> Also mismatched: `Type / Countdown` is specced 96/104 on page 01, but the Record Countdown numeral is **190 px**. Settled: components win, shipped as `clamp(96px, 16vw, 190px)`.
+>
+> </details>
 
 ### `packages/extension` — essentially complete
 `manifest.config.ts` (MV3, side panel, `<all_urls>` content script) · `background.ts` · `content/main.tsx` + `Overlay.tsx` + `overlay.css` (Shadow-DOM toolbar) · `content/handoff-bridge.ts` · `sidepanel/SidePanel.tsx` + `sidepanel.css` · `dev/harness.tsx`.

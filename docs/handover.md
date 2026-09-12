@@ -94,12 +94,17 @@ None of these can be resolved by reading the file — they need the team.
 
 | Decision | Why it matters |
 |---|---|
-| One source of truth for colour: Figma variables, component fills, or `tokens.css` | 36 variables exist and **nothing is bound to them**. Until this is settled every new component picks up whichever palette it was copied from. |
+| ~~One source of truth for colour~~ — **SETTLED**, see the statement below the table | — |
+| **Warning has no warning colour** | `Status Badge` Tone=Warning (`15:41`) is byte-identical to Neutral and Stopped: same `#eef1f4` pill, same `#6b727a` dot and label. `TeachOnce / Color` ships no amber, so this cannot be fixed by copying a value — someone has to choose one. Directly violates `195:5` "state is never communicated by colour alone": here it is not communicated by colour at all. |
+| Text Input Error does not change its border | `16:52` keeps `border/default`; Textarea `17:47` and Select `18:67` both switch to `#d92d36`. Three sibling fields, two behaviours. |
+| ~~`#aeb4be` vs `#aeb5bc`~~ — **SETTLED**: typo. `color/border/strong` is `#aeb5bc`; `#aeb4be` has no source anywhere in the file. Normalised in code. | — |
 | "Evidence Thumbnail" names two different things | Component set `35:95` is 160×100 with four states; Phase Card contains a plain 64×44 frame with the same name. An implementer will reach for the wrong one. |
 | Phase Card has no Hover variant | The row is clickable but has no pre-click affordance. |
 | Reviewing's disabled CTA | Only the "Review needed" footer status hints at what unlocks it. |
 | Delete `94:627` on page 04 | A stray remote gloss layer leaves the Phase Cut card double-glossed. Canvas litter, not spec. |
-| `Type / Countdown` specced 96/104, used at 190 px | Spec and usage disagree. |
+| ~~`Type / Countdown` 96/104 vs 190 px~~ — **SETTLED**: components win, shipped as `clamp(96px, 16vw, 190px)`. | — |
+
+**Colour source of truth.** `tokens.css` is the only runtime source. Values follow the page-03 component fills wherever those define a colour; everything else comes from the `TeachOnce / Color` variables and is marked `[var]` in the file. Page-02 components bind to the variables and therefore disagree with page 03 — for example `--color-action-primary` `#202429` against the `#202328` used by the toolbar and the sidebar. **This must be reconciled before Step 3c/3e**, where page-02 primitives are composed inside page-03 components; two greys one unit apart will sit side by side in the same frame. Nothing is bound to a variable inside Figma itself.
 
 ---
 
