@@ -1,61 +1,164 @@
 /*
- * TeachOnce — "Neutral Glass" design tokens.
- * Derived from the approved Figma screens (file: TeachOnce — Neutral Glass Product Design).
- * The Figma file ships no variables, so these values are read from the mockups; adjust
- * against frontend/design/*.png if a screen drifts.
+ * TeachOnce design tokens — Figma page 01 "Foundations" (frame 7:2).
+ *
+ * SOURCE OF TRUTH: component fills on page 03 (team decision).
+ * The file also ships variables (TeachOnce/Color, /Dimensions, /Motion) but no
+ * component is bound to them, and the 30 reviewed screens render off the
+ * component hexes — so components win. Where a component defines no value, the
+ * Figma variable is used and marked [var]. Anything derived is marked [derived].
+ *
+ * Font stack stays system-native by decision: Figma specs Inter, but the
+ * extension overlay must not pull a webfont into arbitrary host pages.
+ *
+ * Figma BACKGROUND_BLUR radius is ~2x a CSS blur, so effect blurs are halved.
  */
 
 :root {
-  /* --- Palette: neutrals --- */
-  --c-ink: #101012;
-  --c-ink-soft: #2b2b2f;
-  --c-text: #1c1c1f;
-  --c-text-secondary: #6c6c72;
-  --c-text-muted: #9a9aa1;
-  --c-text-on-dark: #f6f6f7;
+  /* ---------------------------------------------------------------- *
+   * Colour — page 01 `7:7`, values read off page 03 components
+   * ---------------------------------------------------------------- */
 
-  --c-bg: #f1f2f1;
-  --c-bg-tint: #e9ebe9;
-  --c-surface: #ffffff;
-  --c-surface-2: #fafafa;
-  --c-surface-sunken: #f4f5f4;
+  /* action */
+  --color-action-primary: #202328;          /* 27:16 Record Toggle fill */
+  --color-action-primary-hover: #2c3037;    /* [derived] */
+  --color-action-hover: #e8edf5;            /* [var] secondary hover wash */
+  --color-action-disabled: #d8dde2;         /* [var] */
 
-  /* --- Glass --- */
-  --glass-bg: rgba(255, 255, 255, 0.66);
-  --glass-bg-strong: rgba(255, 255, 255, 0.82);
-  --glass-blur: 18px;
-  --glass-border: rgba(255, 255, 255, 0.6);
+  /* text */
+  --color-text-primary: #202328;            /* 27:61 Timer */
+  --color-text-secondary: #6b727a;          /* [var] */
+  --color-text-muted: #858c97;              /* 27:7 idle Timer */
+  --color-text-disabled: #a4abb5;           /* 27:11 idle Phase Cut label */
+  --color-text-on-dark: #ffffff;            /* 27:19 Start label */
 
-  /* --- Borders / hairlines --- */
-  --c-border: rgba(215, 220, 224, 0.9);
-  --c-border-soft: rgba(17, 17, 20, 0.07);
-  --c-border-strong: rgba(17, 17, 20, 0.14);
+  /* surface */
+  --color-bg-canvas: #f4f6f8;               /* [var] */
+  --color-surface-default: #ffffff;         /* [var] */
+  --color-surface-glass: #f8f9fb;           /* [var] */
+  --color-surface-subtle: #eef1f4;          /* [var] */
 
-  /* --- Accent: green (status / success / running) --- */
-  --c-accent: #23c26e;
-  --c-accent-strong: #1aa85f;
-  --c-accent-bg: #e7f7ee;
-  --c-accent-text: #0f7a45;
+  /* border */
+  --color-border-default: #dde2ea;          /* page 03 components */
+  --color-border-divider: #e5e7eb;          /* 27:60 Timer Region rule */
 
-  /* --- Signal: recording / destructive --- */
-  --c-rec: #ec4d3d;
-  --c-rec-bg: #fdecea;
-  --c-danger: #d64545;
+  /* semantic — recording */
+  --color-record: #ff4444;                  /* page 03 components */
+  --color-record-text: #d92d36;             /* 27:59 REC label */
+  --color-record-surface: rgba(255, 240, 240, 0.9); /* 27:57 Recording Status */
 
-  /* --- Focus --- */
-  --c-focus: #2b6cff;
-  --ring-focus: 0 0 0 3px rgba(43, 108, 255, 0.35);
+  /* semantic — success */
+  --color-success: #20c574;                 /* page 03 components */
+  --color-success-text: #16794d;            /* page 03 components */
+  --color-success-surface: #e7f7ee;         /* [derived] */
 
-  /* --- Radii --- */
+  --color-danger: #b42318;                  /* page 03 Failed state */
+  --color-focus-ring: #4b5563;              /* [var] — was wrongly blue in code */
+
+  /* ---------------------------------------------------------------- *
+   * Geometry — page 01 `7:95`
+   * ---------------------------------------------------------------- */
+  --radius-control: 10px;
+  --radius-toggle: 12px;                    /* 27:16 Record Toggle */
+  --radius-panel: 18px;
+  --radius-large-panel: 20px;
+  --radius-floating-toolbar: 22px;
+  --radius-pill: 999px;
+
+  /* ---------------------------------------------------------------- *
+   * Effects — page 01 `7:111` (Figma blur halved for CSS)
+   * ---------------------------------------------------------------- */
+  --effect-elevation-card: 0 18px 46px -10px rgba(16, 33, 46, 0.08);
+  --effect-glass-panel-blur: 11px;
+  --effect-glass-panel: 0 18px 46px -10px rgba(16, 33, 46, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.82);
+  --effect-glass-floating-blur: 16px;
+  --effect-glass-floating: 0 20px 38px -10px rgba(20, 26, 41, 0.22),
+    0 4px 12px -4px rgba(97, 122, 173, 0.13),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+
+  /* ---------------------------------------------------------------- *
+   * Motion — page 01 `7:129`
+   * ---------------------------------------------------------------- */
+  --motion-fast: 140ms;
+  --motion-standard: 200ms;
+  --motion-feedback: 1200ms;
+  --motion-countdown: 700ms;
+  --motion-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+
+  /* ---------------------------------------------------------------- *
+   * Typography — page 01 `7:62`. Sizes/leading/tracking from Figma,
+   * family deliberately system-native (see header note).
+   * ---------------------------------------------------------------- */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "SF Mono", ui-monospace, "JetBrains Mono", "Menlo", Consolas, monospace;
+
+  --type-display: 600 28px/36px var(--font-sans);
+  --type-display-tracking: -0.28px;
+  --type-heading: 600 20px/28px var(--font-sans);
+  --type-heading-tracking: -0.1px;
+  --type-body: 400 14px/21px var(--font-sans);
+  --type-body-medium: 500 14px/21px var(--font-sans);
+  --type-action: 500 13px/18px var(--font-sans);
+  --type-label: 500 12px/18px var(--font-sans);
+  --type-caption: 400 11px/16px var(--font-sans);
+  --type-timer: 500 15px/20px var(--font-mono);
+
+  /* Spec says 96/104; the Record Countdown numeral ships at 190. Components
+     win, with a clamp so it survives a narrow viewport. */
+  --type-countdown-size: clamp(96px, 16vw, 190px);
+  --type-countdown-tracking: -1.92px;
+
+  /* ================================================================ *
+   * Compatibility aliases.
+   * The dashboard screens and the extension overlay were written against
+   * these names. They now resolve to the tokens above — one source of
+   * truth, no file rewrites. Prefer the canonical names in new code.
+   * ================================================================ */
+
+  --c-ink: var(--color-action-primary);
+  --c-ink-soft: var(--color-action-primary-hover);
+  --c-text: var(--color-text-primary);
+  --c-text-secondary: var(--color-text-secondary);
+  --c-text-muted: var(--color-text-muted);
+  --c-text-on-dark: var(--color-text-on-dark);
+
+  --c-bg: var(--color-bg-canvas);
+  --c-bg-tint: var(--color-surface-subtle);
+  --c-surface: var(--color-surface-default);
+  --c-surface-2: var(--color-surface-glass);
+  --c-surface-sunken: var(--color-surface-subtle);
+
+  --glass-bg: rgba(255, 255, 255, 0.72);
+  --glass-bg-strong: rgba(255, 255, 255, 0.86);
+  --glass-blur: var(--effect-glass-floating-blur);
+  --glass-border: rgba(255, 255, 255, 0.86);
+
+  --c-border: var(--color-border-default);
+  --c-border-soft: var(--color-border-divider);
+  --c-border-strong: #c8d0dc;
+
+  --c-accent: var(--color-success);
+  --c-accent-strong: var(--color-success-text);
+  --c-accent-bg: var(--color-success-surface);
+  --c-accent-text: var(--color-success-text);
+
+  --c-rec: var(--color-record);
+  --c-rec-bg: var(--color-record-surface);
+  --c-danger: var(--color-danger);
+
+  --c-focus: var(--color-focus-ring);
+  --ring-focus: 0 0 0 3px rgba(75, 85, 99, 0.35);
+
   --r-xs: 6px;
   --r-sm: 8px;
-  --r-md: 12px;
+  --r-md: var(--radius-control);
   --r-lg: 16px;
-  --r-xl: 18px;
-  --r-2xl: 24px;
-  --r-pill: 999px;
+  --r-xl: var(--radius-panel);
+  --r-2xl: var(--radius-large-panel);
+  --r-pill: var(--radius-pill);
 
-  /* --- Spacing scale --- */
+  /* Page 01 specs no spacing ramp; this 4px scale is code-owned. */
   --s-1: 4px;
   --s-2: 8px;
   --s-3: 12px;
@@ -66,11 +169,7 @@
   --s-10: 40px;
   --s-12: 48px;
 
-  /* --- Typography --- */
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto,
-    "Helvetica Neue", Arial, sans-serif;
-  --font-mono: "SF Mono", ui-monospace, "JetBrains Mono", "Menlo", Consolas, monospace;
-
+  --fs-micro: 11px;
   --fs-caption: 12px;
   --fs-sm: 13px;
   --fs-body: 14px;
@@ -79,20 +178,20 @@
   --fs-h3: 20px;
   --fs-h2: 24px;
   --fs-h1: 28px;
-  --fs-display: 96px;
+  --fs-display: var(--type-countdown-size);
 
   --lh-tight: 1.2;
   --lh-normal: 1.45;
 
-  /* --- Elevation --- */
-  --shadow-xs: 0 1px 2px rgba(16, 16, 18, 0.05);
-  --shadow-sm: 0 1px 2px rgba(16, 16, 18, 0.05), 0 4px 12px rgba(16, 16, 18, 0.06);
-  --shadow-md: 0 2px 6px rgba(16, 16, 18, 0.06), 0 12px 32px rgba(16, 16, 18, 0.08);
-  --shadow-lg: 0 8px 24px rgba(16, 16, 18, 0.1), 0 24px 60px rgba(16, 16, 18, 0.14);
-  --shadow-toolbar: 0 12px 40px rgba(16, 16, 18, 0.18);
+  --shadow-xs: 0 1px 2px rgba(16, 33, 46, 0.05);
+  --shadow-sm: 0 1px 2px rgba(16, 33, 46, 0.05), 0 4px 12px -4px rgba(97, 122, 173, 0.13);
+  --shadow-md: var(--effect-elevation-card);
+  --shadow-lg: var(--effect-elevation-card);
+  --shadow-toolbar: var(--effect-glass-floating);
 
-  /* --- Motion --- */
-  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
-  --dur-fast: 120ms;
-  --dur: 200ms;
+  --ease: var(--motion-ease);
+  --dur-fast: var(--motion-fast);
+  --dur: var(--motion-standard);
+  --dur-feedback: var(--motion-feedback);
+  --dur-countdown: var(--motion-countdown);
 }
