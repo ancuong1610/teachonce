@@ -1,0 +1,10 @@
+import { build } from 'esbuild';
+import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
+const config = JSON.parse(await readFile('config/recorder.json', 'utf8'));
+await mkdir('dist/extension', {recursive:true});
+await build({entryPoints:['src/extension/background.js'], bundle:true, outfile:'dist/extension/background.js', format:'iife', platform:'browser', define:{__SAFE_ORIGIN__:JSON.stringify(config.safeOrigin),__RECORDING_HOSTS__:JSON.stringify(config.recordingHosts)}});
+await build({entryPoints:['src/extension/content.js'], bundle:true, outfile:'dist/extension/content.js', format:'iife', platform:'browser', define:{__PRIVATE_SELECTOR__:JSON.stringify(config.privateSelector)}});
+await build({entryPoints:['src/extension/sidepanel.js'], bundle:true, outfile:'dist/extension/sidepanel.js', format:'iife', platform:'browser'});
+await cp('src/extension/sidepanel.html', 'dist/extension/sidepanel.html'); await cp('src/extension/sidepanel.css', 'dist/extension/sidepanel.css');
+await writeFile('dist/extension/manifest.json', JSON.stringify({manifest_version:3,name:'TeachOnce Recorder',version:'0.5.2',permissions:['storage','unlimitedStorage','activeTab','sidePanel','scripting','webNavigation'],host_permissions:[config.screenCaptureHostPermission],background:{service_worker:'background.js',type:'module'},action:{default_title:'Open TeachOnce Recorder'},side_panel:{default_path:'sidepanel.html'},content_scripts:[{matches:config.recordingMatches,js:['content.js'],all_frames:true} ]}, null, 2));
+console.log('Built unpacked extension in dist/extension');

@@ -1,0 +1,34 @@
+<!doctype html>
+<html>
+  <head><meta charset="utf-8"><link rel="stylesheet" href="sidepanel.css"></head>
+  <body>
+    <header>
+      <p class="eyebrow">TEACHONCE</p>
+      <h1>Recorder</h1>
+      <p id="status" role="status">Open any website, describe the goal, then Start.</p>
+    </header>
+    <main>
+      <label class="goal-label" for="goal">Workflow goal</label>
+      <textarea id="goal" placeholder="Find newest invoices and add their amount and due date to the Newest invoices sheet."></textarea>
+      <div class="actions" aria-label="Recorder controls">
+        <button class="primary" data-action="START">Start recording</button>
+        <button data-action="PHASE_CUT">Phase Cut</button>
+        <button data-action="CAPTURE">Capture screen</button>
+        <button class="danger" data-action="STOP">Finish recording</button>
+      </div>
+      <section class="review" aria-labelledby="captures-title">
+        <div class="section-heading"><div><p class="eyebrow">LIVE REVIEW</p><h2 id="captures-title">Captured screens</h2></div><span id="capture-count" class="count">0</span></div>
+        <p class="hint">Notes and captures stay local. Remove sensitive images before exporting.</p>
+        <div id="phase-review" aria-live="polite"><p class="empty">Captures from meaningful actions will appear here.</p></div>
+        <label class="approval"><input id="review-approval" type="checkbox"> I reviewed the evidence and allow backend/AI processing</label>
+      </section>
+      <div class="footer-actions">
+        <button data-action="EXPORT_PACKET">Export packet</button>
+        <button data-action="SUBMIT">Submit mock packet</button>
+        <button class="quiet" data-action="RESET">Reset session</button>
+      </div>
+      <pre id="output" aria-live="polite"></pre>
+    </main>
+    <script src="sidepanel.js"></script>
+  </body>
+</html>

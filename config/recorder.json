@@ -1,0 +1,7 @@
+{
+  "safeOrigin": "http://127.0.0.1:4183",
+  "recordingMatches": ["<all_urls>"],
+  "recordingHosts": ["*"],
+  "screenCaptureHostPermission": "<all_urls>",
+  "privateSelector": "[data-teachonce-private]"
+}

@@ -1,0 +1,15 @@
+{
+  "name": "teachonce-recorder-spike",
+  "version": "0.5.2",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "serve": "node src/server.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "lint": "node --check src/session.mjs && node --check src/server.mjs && node --check src/extension/background.js && node --check src/extension/content.js && node --check src/extension/sidepanel.js",
+    "typecheck": "node scripts/typecheck.mjs"
+  },
+  "dependencies": { "@rrweb/record": "^2.0.0-alpha.18" },
+  "devDependencies": { "esbuild": "^0.25.0" }
+}
