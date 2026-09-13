@@ -4,6 +4,7 @@ from typing import Any, Literal, Protocol
 from pydantic import Field, JsonValue
 
 from .contracts.common import ContractModel
+from .contracts.n8n_mcp import NodeCatalog, NodeDefinition
 
 
 class StructuredModelPort(Protocol):
@@ -82,6 +83,13 @@ class ExpressionCheckResult(ContractModel):
 class ReadOnlyN8nMcpPort(Protocol):
     @property
     def metadata_version(self) -> str: ...
+
+    @property
+    def catalog(self) -> NodeCatalog: ...
+
+    def search_nodes(self, query: str) -> list[NodeDefinition]: ...
+
+    def get_node_definition(self, node_type: str) -> NodeDefinition: ...
 
     def validate_node(self, node_json: str) -> NodeValidationResult:
         """Eventually send canonical JSON as {"input": "<canonical JSON>"}."""

@@ -1031,6 +1031,31 @@ class FakeReadOnlyN8nMcpPort:
 
     def __init__(self):
         self.requests: list[str] = []
+        self.nodes = [
+            contracts_package.NodeDefinition(
+                nodeType="n8n-nodes-base.noOp",
+                versions=[1],
+                displayName="No Operation",
+                group=["transform"],
+                properties=[],
+            )
+        ]
+        self.catalog = contracts_package.NodeCatalog(
+            runtimeVersion="2.38.7", catalogHash="a" * 64, nodeCount=len(self.nodes)
+        )
+
+    def search_nodes(self, query: str):
+        query = query.casefold()
+        return [
+            node
+            for node in self.nodes
+            if query in node.node_type.casefold()
+            or query in node.display_name.casefold()
+            or any(query in group.casefold() for group in node.group)
+        ]
+
+    def get_node_definition(self, node_type: str):
+        return next(node for node in self.nodes if node.node_type == node_type)
 
     def validate_node(self, node_json: str) -> NodeValidationResult:
         self.requests.append(node_json)
@@ -1073,6 +1098,16 @@ def test_read_only_mcp_port_accepts_advertised_results_and_strings():
     ]
 
 
+def test_fake_read_only_mcp_port_provides_discovery_metadata_and_node_definitions():
+    port: ReadOnlyN8nMcpPort = FakeReadOnlyN8nMcpPort()
+
+    assert port.catalog.node_count == 1
+    assert [node.node_type for node in port.search_nodes("no operation")] == [
+        "n8n-nodes-base.noOp"
+    ]
+    assert port.get_node_definition("n8n-nodes-base.noOp").display_name == "No Operation"
+
+
 @pytest.mark.parametrize(
     ("model", "payload"),
     [
@@ -1095,4 +1130,12 @@ def test_mcp_result_models_reject_incomplete_advertised_shapes(model, payload):
 def test_read_only_mcp_port_has_no_generic_or_mutating_methods():
     assert {
         name for name in ReadOnlyN8nMcpPort.__dict__ if not name.startswith("_")
-    } == {"metadata_version", "validate_node", "validate_workflow", "check_expressions"}
+    } == {
+        "metadata_version",
+        "catalog",
+        "search_nodes",
+        "get_node_definition",
+        "validate_node",
+        "validate_workflow",
+        "check_expressions",
+    }

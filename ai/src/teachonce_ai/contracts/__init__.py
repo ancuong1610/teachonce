@@ -27,6 +27,7 @@ from .interaction_packet import (
     Session,
     validate_interaction_packet,
 )
+from .n8n_mcp import McpValidationResult, NodeCatalog, NodeDefinition
 from .runtime_profile import ProhibitedOperationRule, TargetRuntimeProfile
 from .workflow_draft import (
     BusinessPhase,
@@ -87,6 +88,9 @@ __all__ = [
     "ImplementationReport",
     "IntegrityStatus",
     "InteractionPacket",
+    "McpValidationResult",
+    "NodeCatalog",
+    "NodeDefinition",
     "NormalizedAction",
     "N8nWorkflowCandidate",
     "PhaseStatus",
