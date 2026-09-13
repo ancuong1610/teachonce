@@ -93,6 +93,9 @@ export function Overlay() {
      are where a durable record of what happened lives. */
   const [toast, setToast] = useState<string | null>(null);
   const toastToken = useRef(0);
+  /* Shutter flash after a successful capture. Keyed so two captures in a row
+     each flash; it starts only once the shot is taken, so it is never in it. */
+  const [flash, setFlash] = useState(0);
 
   const pushState = useCallback((s: RecorderState) => {
     setState(s);
@@ -187,6 +190,7 @@ export function Overlay() {
       if (thumb) {
         setShotFailed(false);
         recorderRef.current?.markCapture(thumb);
+        setFlash((k) => k + 1);
       } else {
         setShotFailed(true);
         window.setTimeout(() => setShotFailed(false), 2400);
@@ -335,7 +339,18 @@ export function Overlay() {
     startX: number;
     startY: number;
     moved: boolean;
+    lastX: number;
+    tilt: number;
+    still: number;
   } | null>(null);
+
+  const isNearHome = (p: ToolbarPos | null) =>
+    p !== null &&
+    Math.abs(p.left + barWidth / 2 - window.innerWidth / 2) < SNAP_PX &&
+    Math.abs(p.top - HOME_TOP) < SNAP_PX;
+
+  const setTilt = (deg: number) =>
+    barRef.current?.style.setProperty("--tilt", `${deg.toFixed(2)}deg`);
 
   useEffect(() => {
     void chrome.storage?.local
@@ -404,6 +419,9 @@ export function Overlay() {
       startX: e.clientX,
       startY: e.clientY,
       moved: false,
+      lastX: e.clientX,
+      tilt: 0,
+      still: 0,
     };
   };
 
@@ -430,19 +448,32 @@ export function Overlay() {
     );
     posRef.current = next;
     setPos(next);
+
+    /* The bar leans a few degrees into a fast sideways drag and rights itself
+       when the pointer rests, so it feels carried rather than teleported. */
+    d.tilt = Math.max(
+      -2.5,
+      Math.min(2.5, d.tilt * 0.6 + (e.clientX - d.lastX) * 0.2),
+    );
+    d.lastX = e.clientX;
+    setTilt(d.tilt);
+    window.clearTimeout(d.still);
+    d.still = window.setTimeout(() => {
+      d.tilt = 0;
+      setTilt(0);
+    }, 90);
   };
 
   const endDrag = () => {
     const d = dragRef.current;
     dragRef.current = null;
     if (!d?.moved) return;
+    window.clearTimeout(d.still);
+    setTilt(0);
     setDragging(false);
     const p = posRef.current;
     if (!p) return;
-    const nearHome =
-      Math.abs(p.left + barWidth / 2 - window.innerWidth / 2) < SNAP_PX &&
-      Math.abs(p.top - HOME_TOP) < SNAP_PX;
-    if (nearHome) resetPos();
+    if (isNearHome(p)) resetPos();
     else savePos(p);
   };
 
@@ -495,6 +526,22 @@ export function Overlay() {
             className="to-count-halo"
             aria-hidden="true"
           />
+          {/* Drains once per numeral, so the wait has a visible shape. */}
+          <svg
+            className="to-count-ring"
+            viewBox="0 0 240 240"
+            aria-hidden="true"
+          >
+            <circle className="to-count-track" cx="120" cy="120" r="112" />
+            <circle
+              key={`ring-${countValue}`}
+              className="to-count-progress"
+              cx="120"
+              cy="120"
+              r="112"
+              pathLength={100}
+            />
+          </svg>
           <span key={`n-${countValue}`} className="to-count">
             {countValue || 3}
           </span>
@@ -541,6 +588,26 @@ export function Overlay() {
           </span>
           {toast}
         </div>
+      )}
+
+      {flash > 0 && (
+        <div
+          key={flash}
+          className="to-flash"
+          aria-hidden="true"
+          onAnimationEnd={() => setFlash(0)}
+        />
+      )}
+
+      {/* While dragging, the home slot shows where the toolbar belongs and
+          firms up when a drop there would snap it back. */}
+      {dragging && (
+        <div
+          className="to-home"
+          data-near={isNearHome(pos) || undefined}
+          style={{ width: barWidth }}
+          aria-hidden="true"
+        />
       )}
 
       <span className="to-sr" aria-live="polite" aria-atomic="true">

@@ -125,7 +125,9 @@
 /* Lifted while dragging: a touch larger, a deeper shadow. */
 .to-root[data-dragging] .to-bar {
   cursor: grabbing;
-  transform: scale(1.02);
+  /* --tilt is set from the drag velocity; the 180ms transform transition on
+     .to-bar smooths it. */
+  transform: scale(1.02) rotate(var(--tilt, 0deg));
   box-shadow:
     0 8px 18px rgba(97, 122, 173, 0.18),
     0 32px 60px rgba(20, 26, 41, 0.3),
@@ -247,12 +249,28 @@
   height: 8px;
   border-radius: 50%;
   background: var(--rec);
-  animation: to-pulse 1.8s var(--ease-out) infinite;
+  position: relative;
 }
 
-@keyframes to-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
+/* The dot stays solid; a ring radiates from it, like an on-air light. */
+.to-rec-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--rec);
+  animation: to-radar 1.8s var(--ease-out) infinite;
+}
+
+@keyframes to-radar {
+  from {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(2.8);
+  }
 }
 
 /* ---------- timer ---------- */
@@ -294,6 +312,7 @@
   font-weight: 500;
   line-height: 17px;
   cursor: pointer;
+  position: relative;
   /* Only tint and elevation animate on hover (195:4). */
   transition:
     background var(--fast) var(--ease-out),
@@ -328,6 +347,26 @@
 /* The check pops in; the button itself stays exactly where it is. */
 .to-action[data-confirmed] > svg {
   animation: to-pop 280ms var(--spring);
+}
+
+/* …and a green ripple leaves its edge once, outside the button, so the
+   confirmation is seen from the corner of an eye without moving anything. */
+.to-action[data-confirmed]::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+  animation: to-ripple 640ms var(--ease-out) forwards;
+}
+
+@keyframes to-ripple {
+  from {
+    box-shadow: 0 0 0 0 rgba(20, 122, 75, 0.38);
+  }
+  to {
+    box-shadow: 0 0 0 12px rgba(20, 122, 75, 0);
+  }
 }
 
 @keyframes to-pop {
@@ -372,7 +411,12 @@
 .to-toggle > svg { color: var(--on-dark); }
 
 /* Start Hover 27:20 */
-.to-toggle:hover:not(:disabled) { background: var(--ink-hover); border-color: var(--ink-hover); }
+.to-toggle:hover:not(:disabled) {
+  background: var(--ink-hover);
+  border-color: var(--ink-hover);
+  /* Elevation, the other thing 195:4 lets hover animate. */
+  box-shadow: 0 6px 14px rgba(20, 26, 41, 0.24);
+}
 
 /* Start Pressed 27:38 */
 .to-toggle:active:not(:disabled) {
@@ -387,7 +431,9 @@
 .to-toggle[data-live]:hover:not(:disabled) {
   background: var(--ink-stop-hover);
   border-color: var(--ink-stop-hover);
-  box-shadow: 0 0 0 1.5px var(--rec);
+  box-shadow:
+    0 0 0 1.5px var(--rec),
+    0 6px 16px rgba(217, 45, 54, 0.22);
 }
 
 .to-toggle:disabled { cursor: default; }
@@ -439,6 +485,42 @@
 @keyframes to-fade {
   from {
     opacity: 0;
+  }
+}
+
+/* A thin ring around the numeral that drains over each 700ms tick. Same
+   centre as the halo. */
+.to-count-ring {
+  position: absolute;
+  width: 232px;
+  height: 232px;
+  transform: translateY(-54px) rotate(-90deg);
+  pointer-events: none;
+  overflow: visible;
+}
+
+.to-count-track,
+.to-count-progress {
+  fill: none;
+  stroke-width: 3;
+}
+
+.to-count-track {
+  stroke: rgba(255, 255, 255, 0.12);
+}
+
+.to-count-progress {
+  stroke: rgba(255, 255, 255, 0.86);
+  stroke-linecap: round;
+  stroke-dasharray: 100;
+  stroke-dashoffset: 0;
+  filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.45));
+  animation: to-drain 700ms linear forwards;
+}
+
+@keyframes to-drain {
+  to {
+    stroke-dashoffset: 100;
   }
 }
 
@@ -638,6 +720,54 @@
   }
 }
 
+/* ---------- capture shutter ---------- */
+
+/* A quick white flash over the page, the camera's answer to Capture. It runs
+   after the shot is taken, so it never lands in the image. Opacity rests at 0,
+   so without animation there is nothing to see. */
+.to-flash {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483646;
+  background: #ffffff;
+  opacity: 0;
+  pointer-events: none;
+  animation: to-shutter 380ms var(--ease-out);
+}
+
+@keyframes to-shutter {
+  from {
+    opacity: 0.5;
+  }
+}
+
+/* ---------- home slot while dragging ---------- */
+
+.to-home {
+  position: fixed;
+  left: 50%;
+  top: 14px;
+  height: 72px;
+  z-index: 2147483646;
+  transform: translateX(-50%);
+  border: 1.5px dashed rgba(32, 35, 40, 0.28);
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.16);
+  pointer-events: none;
+  animation: to-fade 160ms var(--ease-out) backwards;
+  transition:
+    border-color var(--fast) var(--ease-out),
+    background var(--fast) var(--ease-out),
+    transform var(--standard) var(--spring);
+}
+
+.to-home[data-near] {
+  border-style: solid;
+  border-color: rgba(32, 35, 40, 0.5);
+  background: rgba(255, 255, 255, 0.42);
+  transform: translateX(-50%) scale(1.03);
+}
+
 /* ---------- motion preferences for everything above ---------- */
 
 @media (prefers-reduced-motion: reduce) {
@@ -662,7 +792,21 @@
   .to-root[data-dragging] .to-bar {
     transform: none;
   }
-  .to-grip {
+  .to-grip,
+  .to-home {
     transition-duration: 1ms;
+  }
+  .to-flash,
+  .to-action[data-confirmed]::after,
+  .to-rec-dot::after {
+    display: none;
+  }
+  .to-home {
+    animation: none;
+  }
+  /* A static full ring: the numeral already says how long is left. */
+  .to-count-progress {
+    animation: none;
+    filter: none;
   }
 }

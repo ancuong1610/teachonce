@@ -467,6 +467,20 @@ Requested by the product owner after step 7, and a deliberate departure from `19
   springs. The single ambient effect is a slow red edge that breathes while
   recording. Every animation is removed under `prefers-reduced-motion`, and the live
   edge stays as a static ring.
+- **Second pass of effects** (product owner asked for more). Each answers an action:
+  while dragging, the bar leans up to 2.5° into fast sideways movement and a dashed
+  home slot appears at top centre, turning solid when a drop would snap back; each
+  countdown numeral has a ring that drains over its 700ms; the REC dot radiates a
+  ring instead of blinking; Start/Stop hover gains elevation (195:4 allows tint and
+  elevation), Stop's red ring keeps it from ever being a solid red fill; Phase Cut
+  and Capture confirmations send one green ripple outward; a successful Capture
+  flashes the page white for 380ms — started after the shot, so never in it. None
+  are drawn in Figma; all are removed under reduced motion (the ring stays static).
+- **Host isolation.** Shadow DOM does not protect the host element itself.
+  example.com styles every `div` at 80% opacity, which dimmed the whole toolbar
+  grey. The host is now a `<teachonce-overlay>` custom element with `!important`
+  inline guards (opacity, visibility, transform, filter); capture hides it with
+  `!important` too.
 - **Verified in the real extension** (Playwright, built `dist`): drag from the timer
   and from the disabled Phase Cut, per-site persistence across reload, double-click
   reset clearing storage, snap-back, and the live bar re-centring at 492.

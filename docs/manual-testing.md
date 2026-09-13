@@ -7,9 +7,25 @@ Cần có: Node 20+ và Google Chrome.
 
 ---
 
-## 0. Cài và bật server
+## 0. Lấy code, cài và bật server
 
-Mở terminal ở thư mục gốc `teachonce`:
+Lần đầu (máy chưa có repo):
+
+```bash
+git clone https://gitlab.com/Nauq2001/teachonce.git
+cd teachonce
+git checkout feature/frontend-ui
+```
+
+Đã có repo thì chỉ cần kéo bản mới:
+
+```bash
+git fetch origin
+git checkout feature/frontend-ui
+git pull origin feature/frontend-ui
+```
+
+Rồi ở thư mục gốc `teachonce`:
 
 ```bash
 npm install
@@ -61,6 +77,30 @@ Nên thấy: extension hiện trong danh sách, không có nút **Errors** màu 
 7. Trong panel, bấm **Re-record** trên một phase → đếm ngược hiện ra trên trang.
    Bấm **Esc** để huỷ.
 8. Bấm **Stop recording** trong panel (hoặc **Stop** trên toolbar).
+
+## 2b. Di chuyển toolbar và hiệu ứng
+
+| Thử | Nên thấy |
+|---|---|
+| Rê chuột lên toolbar | Một thanh nhỏ xám hiện ở mép trên toolbar (tay nắm) |
+| Kéo tay nắm, nền toolbar, đồng hồ hoặc nút đang mờ | Toolbar nhấc lên, bóng đậm hơn, **hơi nghiêng** theo hướng kéo nhanh, thẳng lại khi dừng tay |
+| Trong lúc kéo | Một **khung nét đứt** hiện ở giữa phía trên — chỗ nhà của toolbar |
+| Kéo lại gần khung đó | Khung chuyển **nét liền** và phồng nhẹ; thả tay → toolbar nảy về giữa |
+| Kéo ra mép màn hình | Không ra khỏi màn hình, luôn cách mép 8px |
+| Thả ở chỗ khác rồi tải lại trang | Toolbar vẫn ở chỗ đó (nhớ riêng cho từng trang web) |
+| Bấm đúp tay nắm, hoặc Tab tới tay nắm rồi nhấn **Home** | Toolbar nảy về giữa phía trên |
+| Tab tới tay nắm, nhấn mũi tên (giữ Shift) | Dịch 16px (64px) |
+| Bấm **Start** | Đếm ngược có **vòng trắng chạy hết** sau mỗi số |
+| Khi đang ghi | Chấm đỏ REC **toả sóng**; viền toolbar đỏ nhạt thở chậm |
+| Rê chuột lên **Stop** | Viền đỏ mảnh và bóng đỏ nhẹ, nút **không** đỏ đặc |
+| Bấm **Capture** | Trang **loé trắng** rất nhanh như chụp ảnh; nút "Captured" có gợn xanh toả ra |
+| Bấm **Phase Cut** | Nút "Phase cut" có gợn xanh toả ra, toolbar không xô lệch |
+
+Ảnh chụp **không** được có toolbar hay vệt trắng: xem ở thẻ phase trong side panel.
+
+Kiểm chế độ giảm chuyển động: macOS **System Settings → Accessibility → Display →
+Reduce motion** bật lên, tải lại tab. Nên thấy: không nghiêng, không loé, không gợn,
+chấm REC đứng yên, vòng đếm ngược đứng yên đầy đủ; toolbar vẫn kéo được.
 
 ## 3. Xem lại và gửi (side panel)
 
