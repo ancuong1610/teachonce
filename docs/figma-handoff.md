@@ -448,6 +448,33 @@ got wrong.
 **Countdown `86:240` / `86:287` / `86:334`** are the 3, 2 and 1 frames of Record
 Countdown `30:98`, built in step 3b.
 
+### Toolbar refinement — movable, with motion
+
+Requested by the product owner after step 7, and a deliberate departure from `195:5`
+(logged in handover). All Figma geometry is unchanged: 412/492 x 72, regions 76 /
+70 / 112 / 82.
+
+- **Moving.** A grip sits in the bar's top padding and shows on hover or keyboard
+  focus. The bar can be dragged from its background or any disabled control;
+  enabled buttons keep their click. It stays 8px inside the viewport, re-clamps when
+  the window shrinks or the bar widens for recording, snaps home when dropped within
+  28px of it, and remembers its place per site. Double-click the grip or press Home
+  to reset; arrow keys nudge 16px, Shift 64px. The Ready Hint hides once the toolbar
+  has moved, since it is anchored beside the home position.
+- **Motion.** One entrance when the page loads; the REC pill and confirmation checks
+  pop when they appear; each countdown numeral settles in over 260ms; the toast
+  slides up; dragging lifts the bar with a deeper shadow, and the return home
+  springs. The single ambient effect is a slow red edge that breathes while
+  recording. Every animation is removed under `prefers-reduced-motion`, and the live
+  edge stays as a static ring.
+- **Verified in the real extension** (Playwright, built `dist`): drag from the timer
+  and from the disabled Phase Cut, per-site persistence across reload, double-click
+  reset clearing storage, snap-back, and the live bar re-centring at 492.
+- **Two bugs caught doing it.** Pointer capture on pointerdown redirected dblclick to
+  the bar, so the grip's reset never fired — capture now starts only past the 4px
+  drag threshold. And a 520ms fade-in on each 700ms countdown numeral left it faint
+  for most of its life — now 260ms from 35% opacity.
+
 ### Phase Review screens
 
 **Chrome Tab `73:136`** is the live toolbar, the context hint and Phase Review

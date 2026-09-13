@@ -22,3 +22,6 @@ export const PENDING_WORKFLOW_KEY = "teachonce:pending-workflow";
 /** postMessage tags between the dashboard page and the bridge. Same-origin only. */
 export const PREPARE_MESSAGE = "teachonce:prepare";
 export const PREPARED_MESSAGE = "teachonce:prepared";
+
+/** Storage key for where the toolbar was moved to, one entry per site origin. */
+export const TOOLBAR_POSITION_KEY = "teachonce:toolbar-position";

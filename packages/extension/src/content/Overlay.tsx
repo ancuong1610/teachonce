@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 
 import {
   Icon,
@@ -7,7 +14,26 @@ import {
   type RecorderState,
 } from "@teachonce/shared";
 
-import { PENDING_WORKFLOW_KEY } from "../config";
+import { PENDING_WORKFLOW_KEY, TOOLBAR_POSITION_KEY } from "../config";
+
+type ToolbarPos = { left: number; top: number };
+
+/** Gap kept between a moved toolbar and the viewport edge. */
+const EDGE_PX = 8;
+const BAR_HEIGHT = 72;
+/** Where the toolbar lives by default — top 14, horizontally centred. */
+const HOME_TOP = 14;
+/** Dropped this close to home, it snaps back to the centre. */
+const SNAP_PX = 28;
+
+function clampPos(p: ToolbarPos, width: number): ToolbarPos {
+  const maxLeft = Math.max(EDGE_PX, window.innerWidth - width - EDGE_PX);
+  const maxTop = Math.max(EDGE_PX, window.innerHeight - BAR_HEIGHT - EDGE_PX);
+  return {
+    left: Math.round(Math.min(maxLeft, Math.max(EDGE_PX, p.left))),
+    top: Math.round(Math.min(maxTop, Math.max(EDGE_PX, p.top))),
+  };
+}
 
 const IDLE: RecorderState = {
   status: "idle",
@@ -152,8 +178,9 @@ export function Overlay() {
     // Hide the toolbar (and the countdown scrim) for the duration of the shot,
     // otherwise every capture carries TeachOnce's own chrome.
     const host = document.getElementById(OVERLAY_HOST_ID);
-    const prev = host?.style.visibility ?? "";
-    if (host) host.style.visibility = "hidden";
+    /* The host carries visibility:visible !important, so hiding must be
+       important too or it would be ignored and TeachOnce would be in the shot. */
+    if (host) host.style.setProperty("visibility", "hidden", "important");
     try {
       await nextFrames();
       const thumb = await grabShot();
@@ -165,7 +192,7 @@ export function Overlay() {
         window.setTimeout(() => setShotFailed(false), 2400);
       }
     } finally {
-      if (host) host.style.visibility = prev;
+      if (host) host.style.setProperty("visibility", "visible", "important");
     }
   }, []);
 
@@ -289,6 +316,163 @@ export function Overlay() {
   const captureConfirmed = state.status === "capture-confirmed";
   const phaseCutConfirmed = state.status === "phasecut-confirmed";
 
+  /* ---------- moving the toolbar ----------
+     195:5 says the toolbar "remains top-centered". It moves anyway, by the
+     product owner's call: at the top centre it covers the header, menu or
+     search box of many pages — the very controls a person is trying to teach.
+     It still starts there, snaps back when dropped near it, and remembers where
+     it was put on each site. Logged as a deviation in docs/handover.md. */
+  const barWidth = live ? 492 : 412;
+  const barRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<ToolbarPos | null>(null);
+  const posRef = useRef<ToolbarPos | null>(null);
+  posRef.current = pos;
+  const [dragging, setDragging] = useState(false);
+  const [settling, setSettling] = useState(false);
+  const dragRef = useRef<{
+    dx: number;
+    dy: number;
+    startX: number;
+    startY: number;
+    moved: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    void chrome.storage?.local
+      ?.get(TOOLBAR_POSITION_KEY)
+      .then((v) => {
+        const all = v?.[TOOLBAR_POSITION_KEY] as
+          Record<string, ToolbarPos> | undefined;
+        const saved = all?.[window.location.origin];
+        if (saved) setPos(saved);
+      })
+      .catch(() => undefined);
+  }, []);
+
+  const savePos = useCallback((p: ToolbarPos | null) => {
+    void chrome.storage?.local
+      ?.get(TOOLBAR_POSITION_KEY)
+      .then((v) => {
+        const all = {
+          ...((v?.[TOOLBAR_POSITION_KEY] as
+            Record<string, ToolbarPos> | undefined) ?? {}),
+        };
+        if (p) all[window.location.origin] = p;
+        else delete all[window.location.origin];
+        return chrome.storage.local.set({ [TOOLBAR_POSITION_KEY]: all });
+      })
+      .catch(() => undefined);
+  }, []);
+
+  /* A moved toolbar stays inside the viewport when the window shrinks or the
+     bar widens from 412 to 492 for recording. */
+  const moved = pos !== null;
+  useEffect(() => {
+    if (!moved) return;
+    const fit = () =>
+      setPos((p) => {
+        if (!p) return p;
+        const c = clampPos(p, barWidth);
+        return c.left === p.left && c.top === p.top ? p : c;
+      });
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [moved, barWidth]);
+
+  /* Returning home is the one move that animates, so it reads as a place the
+     toolbar belongs rather than a jump. */
+  const resetPos = useCallback(() => {
+    setSettling(true);
+    posRef.current = null;
+    setPos(null);
+    savePos(null);
+    window.setTimeout(() => setSettling(false), 360);
+  }, [savePos]);
+
+  const beginDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || counting) return;
+    const target = e.target as HTMLElement;
+    /* Enabled buttons keep their click. Disabled ones have nothing to do, and in
+       the idle toolbar they are most of the bar, so they are somewhere to hold. */
+    if (target.closest("button:not(:disabled)") && !target.closest(".to-grip"))
+      return;
+    const r = e.currentTarget.getBoundingClientRect();
+    dragRef.current = {
+      dx: e.clientX - r.left,
+      dy: e.clientY - r.top,
+      startX: e.clientX,
+      startY: e.clientY,
+      moved: false,
+    };
+  };
+
+  const moveDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current;
+    if (!d) return;
+    if (!d.moved) {
+      // A few pixels of wobble on a click is not a drag.
+      if (Math.hypot(e.clientX - d.startX, e.clientY - d.startY) < 4) return;
+      d.moved = true;
+      setDragging(true);
+      /* Capture only now. Capturing on pointerdown sent the following click
+         and dblclick to the bar instead of the grip, so double-click never
+         reached the reset — the first real-extension test caught it. */
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        /* without capture the drag still follows the pointer inside the bar */
+      }
+    }
+    const next = clampPos(
+      { left: e.clientX - d.dx, top: e.clientY - d.dy },
+      barWidth,
+    );
+    posRef.current = next;
+    setPos(next);
+  };
+
+  const endDrag = () => {
+    const d = dragRef.current;
+    dragRef.current = null;
+    if (!d?.moved) return;
+    setDragging(false);
+    const p = posRef.current;
+    if (!p) return;
+    const nearHome =
+      Math.abs(p.left + barWidth / 2 - window.innerWidth / 2) < SNAP_PX &&
+      Math.abs(p.top - HOME_TOP) < SNAP_PX;
+    if (nearHome) resetPos();
+    else savePos(p);
+  };
+
+  const nudge = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === "Home") {
+      e.preventDefault();
+      resetPos();
+      return;
+    }
+    const step = e.shiftKey ? 64 : 16;
+    const delta: Record<string, [number, number]> = {
+      ArrowLeft: [-step, 0],
+      ArrowRight: [step, 0],
+      ArrowUp: [0, -step],
+      ArrowDown: [0, step],
+    };
+    const m = delta[e.key];
+    if (!m || !barRef.current) return;
+    e.preventDefault();
+    const r = barRef.current.getBoundingClientRect();
+    const base = posRef.current ?? { left: r.left, top: r.top };
+    const next = clampPos(
+      { left: base.left + m[0], top: base.top + m[1] },
+      barWidth,
+    );
+    posRef.current = next;
+    setPos(next);
+    savePos(next);
+  };
+
   /* 195:5 "Keyboard & semantics": the timer must not announce every second, and
      state changes use polite live regions. The timer carries no live region;
      this one speaks only when the session itself changes state. */
@@ -306,8 +490,14 @@ export function Overlay() {
     <>
       {counting && (
         <div className="to-countdown" role="status">
-          <span className="to-count-halo" aria-hidden="true" />
-          <span className="to-count">{countValue || 3}</span>
+          <span
+            key={`halo-${countValue}`}
+            className="to-count-halo"
+            aria-hidden="true"
+          />
+          <span key={`n-${countValue}`} className="to-count">
+            {countValue || 3}
+          </span>
           <span className="to-count-title">
             {preRecording ? "Ready to record" : "Ready to re-record"}
           </span>
@@ -324,7 +514,7 @@ export function Overlay() {
 
       {/* Recorder Ready Hint 173:1987 — only before a session starts; Live
           Session 70:119 does not draw it. */}
-      {!live && !counting && (
+      {!live && !counting && pos === null && (
         <div className="to-ready-hint">
           <span className="to-ready-title">Ready to teach</span>
           <span className="to-ready-desc">
@@ -357,7 +547,13 @@ export function Overlay() {
         {announcement}
       </span>
 
-      <div className="to-root">
+      <div
+        className="to-root"
+        data-moved={pos ? true : undefined}
+        data-dragging={dragging || undefined}
+        data-settling={settling || undefined}
+        style={pos ? { left: pos.left, top: pos.top } : undefined}
+      >
         {/* Compact 412 (Idle/Inert) vs live 492: the REC pill is 76 + 4 gap = 80,
             exactly the delta, so width is the only thing that moves. */}
         <div
@@ -370,7 +566,22 @@ export function Overlay() {
           data-compact={live ? undefined : true}
           role="toolbar"
           aria-label="TeachOnce recorder"
+          ref={barRef}
+          onPointerDown={beginDrag}
+          onPointerMove={moveDrag}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
         >
+          {/* The grip sits in the bar's top padding, outside the flex row, so
+              every Figma region keeps its width. */}
+          <button
+            type="button"
+            className="to-grip"
+            aria-label="Move toolbar. Arrow keys move it; Home or double-click puts it back at the top centre."
+            title="Drag to move. Double-click to put it back."
+            onDoubleClick={resetPos}
+            onKeyDown={nudge}
+          />
           {live && (
             <span className="to-rec">
               <span className="to-rec-dot" />

@@ -16,12 +16,33 @@ let overlayRoot: Root | null = null;
 function mountOverlay(): void {
   if (overlayRoot || document.getElementById("teachonce-overlay-host")) return;
 
-  const host = document.createElement("div");
+  /* A custom tag, not a div. Shadow DOM isolates what is inside the host but not
+     the host element itself, so page rules such as `div { opacity: .8 }` —
+     which example.com has — reached it and dimmed the whole toolbar. No page
+     stylesheet targets this tag name. */
+  const host = document.createElement("teachonce-overlay");
   host.id = "teachonce-overlay-host";
   // rr-block / rr-ignore keep the overlay itself out of the rrweb recording.
   host.className = "rr-block rr-ignore";
-  host.style.cssText =
-    "position:fixed;inset:0 auto auto 0;width:0;height:0;z-index:2147483647;";
+  /* Inline !important beats any page stylesheet for the properties that could
+     hide or distort the overlay, should a site style unknown elements broadly. */
+  host.style.cssText = [
+    "all:initial",
+    "position:fixed",
+    "inset:0 auto auto 0",
+    "width:0",
+    "height:0",
+    "z-index:2147483647",
+    "display:block",
+    "opacity:1",
+    "visibility:visible",
+    "transform:none",
+    "filter:none",
+    "contain:none",
+    "pointer-events:auto",
+  ]
+    .map((d) => `${d} !important`)
+    .join(";");
   (document.body ?? document.documentElement).appendChild(host);
 
   const shadow = host.attachShadow({ mode: "open" });
