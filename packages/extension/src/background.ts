@@ -30,7 +30,32 @@ chrome.runtime.onInstalled.addListener(() => {
   void chrome.sidePanel
     ?.setPanelBehavior?.({ openPanelOnActionClick: true })
     .catch(() => undefined);
+  // Also fires when an unpacked extension is reloaded.
+  void injectIntoOpenTabs();
 });
+
+/**
+ * Chrome only runs content scripts on pages loaded after install. Tabs already
+ * open when the extension is installed, updated or reloaded get no toolbar —
+ * or keep a dead one from the old version — until they are reloaded, which is
+ * exactly where a person first tries it. Put a live one in every open page.
+ */
+async function injectIntoOpenTabs(): Promise<void> {
+  const files = chrome.runtime.getManifest().content_scripts?.[0]?.js ?? [];
+  if (!files.length) return;
+  const tabs = await chrome.tabs
+    .query({ url: ["http://*/*", "https://*/*"] })
+    .catch(() => [] as chrome.tabs.Tab[]);
+  await Promise.all(
+    tabs.map((t) =>
+      t.id == null
+        ? undefined
+        : chrome.scripting
+            .executeScript({ target: { tabId: t.id }, files })
+            .catch(() => undefined), // pages Chrome protects, e.g. the Web Store
+    ),
+  );
+}
 
 chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
   const msg = raw as ExtensionMessage;
@@ -177,7 +202,25 @@ async function ensureContentScript(tabId: number): Promise<void> {
   const files = chrome.runtime.getManifest().content_scripts?.[0]?.js ?? [];
   if (!files.length) throw new Error("No content script declared in the manifest.");
   await chrome.scripting.executeScript({ target: { tabId }, files });
-  await new Promise((r) => setTimeout(r, 350));
+}
+
+/**
+ * The injected script loads a module, reads storage and mounts React before it
+ * listens, so the first message can arrive too early. A fixed 350ms wait lost
+ * that race on heavier pages; retry for up to ~3s instead.
+ */
+async function sendWhenReady(tabId: number, msg: ExtensionMessage): Promise<void> {
+  let last: unknown;
+  for (let i = 0; i < 12; i++) {
+    try {
+      await chrome.tabs.sendMessage(tabId, msg);
+      return;
+    } catch (e) {
+      last = e;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
+  throw last;
 }
 
 async function startRecording(
@@ -204,7 +247,7 @@ async function startRecording(
 
   try {
     await ensureContentScript(tab.id);
-    await chrome.tabs.sendMessage(tab.id, msg);
+    await sendWhenReady(tab.id, msg);
     return { ok: true };
   } catch (e) {
     recordingTabId = null;

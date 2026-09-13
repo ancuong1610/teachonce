@@ -177,6 +177,22 @@ Script dùng một hồ sơ Chrome tạm, không đụng Chrome thật của b�
 
 ---
 
+## 6b. Không thấy toolbar?
+
+Toolbar chỉ hiện trên trang `http://` hoặc `https://`. Không hiện trên `chrome://…`,
+trang tab mới, Chrome Web Store, và PDF viewer.
+
+1. Nhìn công tắc góc phải trên side panel: phải **xanh (On)**.
+2. Bấm vào trang cần ghi một lần để tab đó là tab đang focus, rồi mới bấm
+   **Start recording**. Extension ghi tab đang hoạt động của cửa sổ đó.
+3. Nếu side panel hiện dòng đỏ "Could not attach…": tải lại (⌘R) tab đó rồi bấm lại.
+4. Vẫn không được: `chrome://extensions` → TeachOnce → **Errors** / **service worker**
+   và chụp màn hình.
+
+Từ bản này, tab đã mở **trước khi** cài hoặc tải lại extension (↻) cũng tự có toolbar
+mới — không cần tải lại tab nữa. Toolbar cũ còn sót từ bản trước được thay bằng bản
+mới khi bấm Start.
+
 ## 7. Kiểm nhanh trước khi báo lỗi
 
 ```bash

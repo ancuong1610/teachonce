@@ -14,7 +14,12 @@ import { runHandoffBridge } from "./handoff-bridge";
 let overlayRoot: Root | null = null;
 
 function mountOverlay(): void {
-  if (overlayRoot || document.getElementById("teachonce-overlay-host")) return;
+  if (overlayRoot) return;
+  /* A host this script did not mount is left over from before the extension
+     was reloaded. Its script is gone, so its buttons no longer reach the
+     extension — and keeping it meant the fresh script never mounted at all, so
+     Start from the side panel had nothing to talk to. Replace it. */
+  document.getElementById("teachonce-overlay-host")?.remove();
 
   /* A custom tag, not a div. Shadow DOM isolates what is inside the host but not
      the host element itself, so page rules such as `div { opacity: .8 }` —
