@@ -12,7 +12,9 @@ export const router = createBrowserRouter([
     children: [
       { index: true, element: <Navigate to="/library" replace /> },
       { path: "library", element: <WorkflowLibraryScreen /> },
-      { path: "test-lab", element: <TestLabScreen /> },
+      /* Test Lab predates Top Bar 56:3 and carries its own product header, so
+         the shell must not draw a second one above it. */
+      { path: "test-lab", element: <TestLabScreen />, handle: { ownChrome: true } },
       /* Scratch route for reviewing page-02 primitives; not a product screen. */
       { path: "ui", element: <UiPreviewScreen /> },
       { path: "*", element: <Navigate to="/library" replace /> },

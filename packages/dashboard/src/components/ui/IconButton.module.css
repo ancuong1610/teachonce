@@ -49,3 +49,20 @@
   opacity: 0.42;
   cursor: not-allowed;
 }
+
+/* 195:5: 44x44 minimum hit target. Page 02 draws Small at 32 and Medium at 36,
+   so the visible box keeps the drawn size and the hit area is widened instead. */
+.sm,
+.md {
+  position: relative;
+}
+.sm::before,
+.md::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 44px;
+  height: 44px;
+  transform: translate(-50%, -50%);
+}

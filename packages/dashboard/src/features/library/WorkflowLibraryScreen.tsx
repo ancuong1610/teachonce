@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { Icon, type Workflow } from "@teachonce/shared";
@@ -16,6 +16,7 @@ import {
   type RunRowState,
 } from "@/components/ui";
 import { workflows as allWorkflows } from "@/mocks";
+import { useFocusTrap } from "@/components/ui/useFocusTrap";
 import { EmptyDetailState } from "./EmptyDetailState";
 import { SchedulePopover } from "./SchedulePopover";
 import { WorkflowActionsMenu } from "./WorkflowActionsMenu";
@@ -79,6 +80,8 @@ export function WorkflowLibraryScreen() {
   const [creating, setCreating] = useState(false);
   const [draftName, setDraftName] = useState("");
   const [draftGoal, setDraftGoal] = useState("");
+  const modalRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(modalRef, creating);
 
   useEffect(() => {
     if (!creating) return;
@@ -240,6 +243,10 @@ export function WorkflowLibraryScreen() {
           trap. */}
       {creating && (
         <div
+          ref={modalRef}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Create a new workflow"
           className={styles.modalBackdrop}
           onPointerDown={(e) => {
             if (e.target === e.currentTarget) setCreating(false);

@@ -1,6 +1,7 @@
 import { useCallback, useId, useRef, useState } from "react";
 
 import { Button } from "./Button";
+import { useFocusTrap } from "./useFocusTrap";
 import styles from "./EvidenceInspector.module.css";
 
 /*
@@ -77,6 +78,16 @@ export function EvidenceInspector({
 }: EvidenceInspectorProps) {
   const titleId = useId();
   const canvasRef = useRef<HTMLDivElement>(null);
+  const modalRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(modalRef);
+  /* 195:5: "Unsaved censor mask is discarded on Cancel", and Escape "closes
+     modal/inspector without saving". Regions are owned by the caller, so the
+     inspector remembers what they were when it opened and hands that back. */
+  const openedWith = useRef(regions);
+  const discard = (then: () => void) => {
+    onRegionsChange(openedWith.current);
+    then();
+  };
   const [draft, setDraft] = useState<CensorRegion | null>(null);
   /* The pointer handlers read this instead of the drag state: React has not
      necessarily re-rendered by the time the first move arrives, so a guard on
@@ -165,12 +176,13 @@ export function EvidenceInspector({
   return (
     <div className={styles.backdrop} role="presentation">
       <div
+        ref={modalRef}
         className={styles.modal}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         onKeyDown={(e) => {
-          if (e.key === "Escape") onClose();
+          if (e.key === "Escape") discard(onClose);
         }}
       >
         {/* Header 131:378 */}
@@ -213,7 +225,7 @@ export function EvidenceInspector({
           <p className={styles.mode}>{editing ? "Censor mode" : "Preview censorship"}</p>
 
           {/* 132:378 is a "×" glyph in the design. Shipped as a button. */}
-          <button type="button" className={styles.close} onClick={onClose} aria-label="Close">
+          <button type="button" className={styles.close} onClick={() => discard(onClose)} aria-label="Close">
             ×
           </button>
         </header>
@@ -286,7 +298,7 @@ export function EvidenceInspector({
             >
               Reset
             </Button>
-            <Button type="button" variant="secondary" onClick={onCancel}>
+            <Button type="button" variant="secondary" onClick={() => discard(onCancel)}>
               Cancel
             </Button>
             <Button

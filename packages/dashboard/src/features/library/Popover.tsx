@@ -42,8 +42,11 @@ export function Popover({ label, onClose, align = "start", dense = false, childr
     };
   }, [onClose]);
 
+  /* 195:5: popovers return focus correctly — to the control that opened them. */
   useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
     ref.current?.querySelector<HTMLElement>("button, [tabindex]")?.focus();
+    return () => opener?.focus?.();
   }, []);
 
   return (

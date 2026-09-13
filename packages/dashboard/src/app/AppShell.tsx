@@ -1,4 +1,4 @@
-import { Outlet } from "react-router-dom";
+import { Outlet, useMatches } from "react-router-dom";
 
 import styles from "./AppShell.module.css";
 
@@ -13,16 +13,23 @@ import styles from "./AppShell.module.css";
  * position and tells the truth instead. Raised in docs/handover.md.
  */
 export function AppShell() {
+  /* A route that draws its own product header opts out of this one; two
+     stacked brand bars is what Test Lab looked like before this check. */
+  const ownChrome = useMatches().some(
+    (m) => (m.handle as { ownChrome?: boolean } | undefined)?.ownChrome,
+  );
   return (
     <div className={styles.shell}>
-      <header className={styles.topBar}>
-        <span className={styles.product}>TeachOnce</span>
-        <span className={styles.spacer} />
-        <span className={styles.scope}>
-          <span className={styles.scopeDot} aria-hidden="true" />
-          Dashboard
-        </span>
-      </header>
+      {!ownChrome && (
+        <header className={styles.topBar}>
+          <span className={styles.product}>TeachOnce</span>
+          <span className={styles.spacer} />
+          <span className={styles.scope}>
+            <span className={styles.scopeDot} aria-hidden="true" />
+            Dashboard
+          </span>
+        </header>
+      )}
       <main className={styles.stage}>
         <Outlet />
       </main>
