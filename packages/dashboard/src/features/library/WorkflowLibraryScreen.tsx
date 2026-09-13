@@ -440,7 +440,13 @@ function WorkflowDetail({
         <Button variant="primary" disabled={!live}>
           Run now
         </Button>
-        <Button variant="secondary" icon="flask">
+        <Button
+          variant="secondary"
+          icon="flask"
+          /* Navigation contract 195:2: "Test with sample data opens Test Lab in
+             a separate dev-environment tab", so the library stays where it was. */
+          onClick={() => window.open("/test-lab", "_blank", "noopener")}
+        >
           Test with sample data
         </Button>
         <span className={styles.anchor}>

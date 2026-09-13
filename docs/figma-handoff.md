@@ -528,6 +528,12 @@ and at 1024 a 260px rail clipped the rows' LIVE label.
 
 Navigation contract (`195:2`): "New workflow" opens setup **first**; "Start creating" opens Recorder **Ready**, not a live recording; "Test with sample data" opens Test Lab in a separate dev-environment tab; Back never silently locks changes. New routes go in `router.tsx` and `nav.ts`.
 
+Checked against the running app: New workflow opens setup first; Start creating
+reaches Recorder Ready without recording (via the content-script bridge); Test with
+sample data opens `/test-lab` in a new tab with `noopener` while the library stays
+put — this button was unwired until the check caught it; Back from Test Lab is a
+plain link and locks nothing.
+
 ## Step 6 · Page 06 Prototype Flows
 
 `106:2` … `123:260` — seven recorder states plus three countdown frames. Use them to verify the real chain: Start → hover → pressed → Countdown 3/2/1 → Recording, and both 1200 ms confirmations returning to Recording.
