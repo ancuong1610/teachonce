@@ -452,3 +452,14 @@
   font-size: 13px;
   line-height: 16px;
 }
+
+/* Polite live region for state changes — visually hidden, not display:none,
+   so assistive technology still reads it. */
+.to-sr {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

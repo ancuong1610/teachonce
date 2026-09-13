@@ -286,20 +286,51 @@
   list-style: none;
 }
 
-/* Below the 1600 the frame is drawn at, the two panes stack rather than
-   squeezing the 780 master pane, whose rows have fixed columns. */
-@media (max-width: 1360px) {
-  .screen {
-    grid-template-columns: minmax(0, 1fr);
-    overflow-y: auto;
-  }
+/* 195:5 "Viewport & layout". 1280–1439 keeps both panes and lets the detail
+   pane narrow; the timeline lane already scrolls rather than squeezing labels.
+   Below 1280 the detail pane leaves the grid and becomes a drawer over the
+   list, which keeps its full 780 — the rows have fixed columns and must not be
+   squeezed below legible size. */
+@media (max-width: 1439px) {
   .master,
   .detail {
-    overflow: visible;
+    padding: 24px;
+  }
+}
+
+@media (max-width: 1279px) {
+  .screen {
+    grid-template-columns: minmax(0, 1fr);
   }
   .master {
     border-right: 0;
-    border-bottom: 1px solid var(--color-border-default);
+  }
+  .detail {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 20;
+    width: min(820px, 100%);
+    background: var(--color-surface-default);
+    border-left: 1px solid var(--color-border-default);
+    box-shadow: -12px 0 32px rgba(13, 18, 26, 0.12);
+    transform: translateX(100%);
+    visibility: hidden;
+    transition:
+      transform var(--motion-standard) ease,
+      visibility 0s linear var(--motion-standard);
+  }
+  .detail[data-open] {
+    transform: none;
+    visibility: visible;
+    transition: transform var(--motion-standard) ease;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .detail {
+    transition-duration: 1ms;
   }
 }
 

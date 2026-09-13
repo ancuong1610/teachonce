@@ -73,11 +73,26 @@ export function WorkflowLibraryScreen() {
   const workflows = state === "empty" ? [] : allWorkflows;
   const failing = state === "failed";
 
-  const [selectedId, setSelectedId] = useState<string | null>(allWorkflows[0].id);
+  const [selectedId, setSelectedId] = useState<string | null>(
+    allWorkflows[0].id,
+  );
   const [query, setQuery] = useState("");
   /* Create Workflow Empty 173:1693 and Ready 173:1786 are one modal over this
      screen; Ready is simply the same form with both fields filled. */
   const [creating, setCreating] = useState(false);
+  /* 195:5 "Viewport & layout": from 1024 to 1279 the detail pane becomes an
+     overlay drawer. Selecting a row opens it; the Back control already drawn
+     in Title Row 63:49 closes it. At 1280 and up this state is simply unused. */
+  const [detailOpen, setDetailOpen] = useState(false);
+
+  useEffect(() => {
+    if (!detailOpen || creating) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDetailOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [detailOpen, creating]);
   const [draftName, setDraftName] = useState("");
   const [draftGoal, setDraftGoal] = useState("");
   const modalRef = useRef<HTMLDivElement>(null);
@@ -102,7 +117,8 @@ export function WorkflowLibraryScreen() {
     );
   }, [query, workflows]);
 
-  const found = filtered.find((w) => w.id === selectedId) ?? filtered[0] ?? null;
+  const found =
+    filtered.find((w) => w.id === selectedId) ?? filtered[0] ?? null;
   /* Run Failed 156:1620 is the same workflow after a bad run, not a different
      one, so the switch marks the selected workflow rather than swapping data. */
   const selected: Workflow | null =
@@ -130,7 +146,11 @@ export function WorkflowLibraryScreen() {
             onChange={(e) => setQuery(e.target.value)}
             className={styles.search}
           />
-          <Button variant="primary" icon="plus" onClick={() => setCreating(true)}>
+          <Button
+            variant="primary"
+            icon="plus"
+            onClick={() => setCreating(true)}
+          >
             New workflow
           </Button>
         </div>
@@ -157,24 +177,24 @@ export function WorkflowLibraryScreen() {
                 marks rather than characters in a string. Hidden in 161:1722 and
                 161:1778 — with no rows, it explains nothing. */}
             {filtered.length > 0 && (
-            <span className={styles.legend}>
-              <span className={styles.legendItem}>
-                <span
-                  className={styles.legendDot}
-                  data-state="running"
-                  aria-hidden="true"
-                />
-                Running
+              <span className={styles.legend}>
+                <span className={styles.legendItem}>
+                  <span
+                    className={styles.legendDot}
+                    data-state="running"
+                    aria-hidden="true"
+                  />
+                  Running
+                </span>
+                <span className={styles.legendItem}>
+                  <span
+                    className={styles.legendDot}
+                    data-state="stopped"
+                    aria-hidden="true"
+                  />
+                  Stopped
+                </span>
               </span>
-              <span className={styles.legendItem}>
-                <span
-                  className={styles.legendDot}
-                  data-state="stopped"
-                  aria-hidden="true"
-                />
-                Stopped
-              </span>
-            </span>
             )}
           </div>
 
@@ -190,7 +210,10 @@ export function WorkflowLibraryScreen() {
               successRate={w.successRate}
               selected={w.id === selectedId}
               disabled={w.status === "draft"}
-              onClick={() => setSelectedId(w.id)}
+              onClick={() => {
+                setSelectedId(w.id);
+                setDetailOpen(true);
+              }}
             />
           ))}
 
@@ -198,12 +221,13 @@ export function WorkflowLibraryScreen() {
               there is nothing to select and the detail pane already says so. */}
           {searching && filtered.length === 0 ? (
             <p className={styles.helper}>
-              No workflows match “{query}”. Try a different name or clear the search.
+              No workflows match “{query}”. Try a different name or clear the
+              search.
             </p>
           ) : filtered.length > 0 ? (
             <p className={styles.helper}>
-              Select a workflow to inspect phases, test with sample data, or manage its
-              schedule.
+              Select a workflow to inspect phases, test with sample data, or
+              manage its schedule.
             </p>
           ) : null}
         </div>
@@ -211,7 +235,11 @@ export function WorkflowLibraryScreen() {
 
       {/* Detail Pane 63:47 */}
       {selected ? (
-        <WorkflowDetail workflow={selected} />
+        <WorkflowDetail
+          workflow={selected}
+          open={detailOpen}
+          onBack={() => setDetailOpen(false)}
+        />
       ) : searching ? (
         /* Search Empty 163:1915 */
         <section className={styles.detailEmpty}>
@@ -276,8 +304,18 @@ export function WorkflowLibraryScreen() {
   );
 }
 
-function WorkflowDetail({ workflow }: { workflow: Workflow }) {
-  const [openLayer, setOpenLayer] = useState<"schedule" | "actions" | null>(null);
+function WorkflowDetail({
+  workflow,
+  open,
+  onBack,
+}: {
+  workflow: Workflow;
+  open: boolean;
+  onBack: () => void;
+}) {
+  const [openLayer, setOpenLayer] = useState<"schedule" | "actions" | null>(
+    null,
+  );
   const [scheduleRow, setScheduleRow] = useState("frequency");
   const done = workflow.steps.every((s) => s.state === "done");
   const failed = workflow.status === "failed";
@@ -285,13 +323,21 @@ function WorkflowDetail({ workflow }: { workflow: Workflow }) {
   /* 156:1669 ends the status line with why the run stopped, not with the step
      it was in the middle of. The reason is the failure's own title, so the two
      cannot drift apart. */
-  const detail = failed && workflow.failure ? workflow.failure.title : workflow.currentStepDetail;
+  const detail =
+    failed && workflow.failure
+      ? workflow.failure.title
+      : workflow.currentStepDetail;
 
   return (
-    <section className={styles.detail}>
+    <section className={styles.detail} data-open={open || undefined}>
       {/* Title Row 63:48 */}
       <header className={styles.titleRow}>
-        <IconButton icon="chevron-left" label="Back to list" size="md" />
+        <IconButton
+          icon="chevron-left"
+          label="Back to list"
+          size="md"
+          onClick={onBack}
+        />
         <span className={styles.detailIcon}>
           <Icon name={workflow.icon} size={22} />
         </span>
@@ -309,7 +355,9 @@ function WorkflowDetail({ workflow }: { workflow: Workflow }) {
             label="Workflow menu"
             size="md"
             aria-expanded={openLayer === "actions"}
-            onClick={() => setOpenLayer(openLayer === "actions" ? null : "actions")}
+            onClick={() =>
+              setOpenLayer(openLayer === "actions" ? null : "actions")
+            }
           />
           {openLayer === "actions" && (
             <WorkflowActionsMenu
@@ -338,13 +386,19 @@ function WorkflowDetail({ workflow }: { workflow: Workflow }) {
         <span className={styles.anchor}>
           <TriggerSchedule
             value={workflow.triggerLabel}
-            onClick={() => setOpenLayer(openLayer === "schedule" ? null : "schedule")}
+            onClick={() =>
+              setOpenLayer(openLayer === "schedule" ? null : "schedule")
+            }
           />
           {openLayer === "schedule" && (
             <SchedulePopover
               options={[
                 { id: "frequency", label: "Frequency", value: "Daily" },
-                { id: "time", label: "Time", value: workflow.triggerLabel.split("· ")[1] ?? "09:00" },
+                {
+                  id: "time",
+                  label: "Time",
+                  value: workflow.triggerLabel.split("· ")[1] ?? "09:00",
+                },
                 { id: "timezone", label: "Timezone", value: "Local time" },
               ]}
               activeId={scheduleRow}
@@ -375,8 +429,12 @@ function WorkflowDetail({ workflow }: { workflow: Workflow }) {
         <div className={styles.failure} role="alert">
           <span className={styles.failureDot} aria-hidden="true" />
           <span className={styles.failureCopy}>
-            <span className={styles.failureTitle}>{workflow.failure.title}</span>
-            <span className={styles.failureText}>{workflow.failure.description}</span>
+            <span className={styles.failureTitle}>
+              {workflow.failure.title}
+            </span>
+            <span className={styles.failureText}>
+              {workflow.failure.description}
+            </span>
           </span>
         </div>
       )}

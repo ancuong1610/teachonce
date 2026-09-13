@@ -527,6 +527,69 @@ confirmation was unreachable. It now returns a 1x1 stub.
 
 Run the three checklists in `195:5` — Recorder + Review, Workflow Manager, Test Lab + release gate — box by box before opening the MR.
 
+**Run, box by box, against the code and the running app.** Every box below was
+measured in the browser or read from the code; nothing is ticked from memory.
+Five boxes failed on the first pass and were fixed before this table was written
+— they are marked *fixed*.
+
+### Recorder + Review
+
+| Box | Result | Evidence |
+|---|---|---|
+| Idle toolbar contains no empty REC slot | Pass | 0 REC nodes idle, bar 412 |
+| Start/Stop is one far-right toggle | Pass | toggle is the bar's last child, 11px from its edge |
+| REC only live; timer uses tabular figures | Pass | REC appears at 492; `tabular-nums` |
+| Record Countdown is full-screen 3 → 2 → 1 | Pass | Step 6: 701 / 700 / 715 ms |
+| Capture / Phase Cut feedback causes no layout shift | Pass | all 5 bar regions unchanged to the pixel through both confirmations |
+| Evidence modal: draw, Undo, Reset, Cancel, Preview, Save without overlap | Pass at 1600 | measured in 3d; not re-measured at 1024 |
+| Unsaved censor mask is discarded on Cancel | Pass, *fixed* | 1 mask → draw → 2 → Cancel → reopen → 1 |
+
+### Workflow Manager
+
+| Box | Result | Evidence |
+|---|---|---|
+| New workflow opens name + goal setup first | Pass | modal opens on New workflow |
+| Start creating opens Recorder Ready, not live recording | **Not met** | the button closes the modal. The dashboard is a separate web app and has no way to open the extension's Recorder Ready — see handover |
+| Search, empty, loading, long workflow and failure states | Pass | each reached and screenshotted in step 5 |
+| Run/Stop toggle remains far right | Pass | last control in the actions row in all three states |
+| Selected row aligns all columns | Pass | fixed 220 / 76 / 76 / 42, row 720 |
+| Phase lane scrolls horizontally with readable labels | Pass | at 1280 the lane scrolls and Next appears; steps stay 132 wide |
+| Schedule and action popovers return focus | Pass, *fixed* | focus returns to the opener on Escape for both |
+
+### Test Lab + release gate
+
+Test Lab was not in the phase B frame list and has not been rebuilt against the
+current file. It is checked as it stands.
+
+| Box | Result | Evidence |
+|---|---|---|
+| Test data is sandbox-only and editable | Pass | inputs editable; "Isolated environment ready" |
+| Running, passed and failed distinct beyond colour | **Partial** | passed carries a check icon, current a dot; no failed state exists on the screen to check |
+| Failure supports note → re-generate → re-test | **Not verifiable** | Add notes and Re-generate exist but do nothing; there is no re-test |
+| Activity log preserves step order and timestamps | Pass | 14:02:01 → 14:02:03 in step order |
+| Lock unavailable until every step passes | Pass | Lock workflow disabled at 1/4 |
+| Locked state freezes the tested version | **Not built** | no locked state exists |
+| No production credential requested or displayed | Pass | masked, disabled, labelled as vault-managed |
+| All linked Figma components remain instances | **Fail** | the step rail is hand-rolled; Test Step Row `75:225` is not used |
+
+### Implementation rules
+
+| Rule | Result | Evidence |
+|---|---|---|
+| ≥1440 full layout; 1280–1439 reduced gaps | Pass | 1280: two panes, 780 + 500, no horizontal scroll |
+| 1024–1279 right panel becomes an overlay drawer | Pass, *fixed* | was a broken stack that overlapped rows at 1100; now a drawer. 1024 and 1100 measured: opens on row click, closes on Back and Escape |
+| Toolbar never wraps, top-centred | Pass | at 1024: one line, centre offset 0, top 14, idle and live |
+| Modal and inspector trap focus and restore it | Pass, *fixed* | Tab wraps last → first; focus returns to the opener |
+| Escape closes without saving | Pass | inspector, modal, popovers, drawer |
+| Timer does not announce; state changes use polite live regions | Pass, *fixed* | timer outside any live region; a polite region reads Recorder ready → Recording → Phase cut → Recording |
+| 44x44 minimum hit target | Pass, *fixed* | Icon Button 32 / 36, pager 24, close 32 now carry a 44 hit area |
+| Main content never scales below legible size | **Fail on Test Lab** | at 1024 Test Lab's panes collapse into clipped boxes that each scroll |
+
+**Not ready for the MR on the Test Lab gate.** Recorder + Review and Workflow
+Manager pass apart from one cross-app handoff. Test Lab fails four boxes because
+it predates this brief.
+
+
 ---
 
 ## Working rules

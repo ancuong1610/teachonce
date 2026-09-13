@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { Icon, SessionRecorder, type ExtensionMessage, type RecorderState } from "@teachonce/shared";
+import {
+  Icon,
+  SessionRecorder,
+  type ExtensionMessage,
+  type RecorderState,
+} from "@teachonce/shared";
 
 const IDLE: RecorderState = {
   status: "idle",
@@ -27,13 +32,17 @@ function fmtElapsed(startedAt: number | null): string {
 const OVERLAY_HOST_ID = "teachonce-overlay-host";
 
 function nextFrames(): Promise<void> {
-  return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+  return new Promise((r) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => r())),
+  );
 }
 
 /** Null means the shot was refused — never fabricate a placeholder as evidence. */
 async function grabShot(): Promise<string | null> {
   try {
-    const res = (await chrome.runtime?.sendMessage({ type: "TEACHONCE_CAPTURE_SHOT" })) as {
+    const res = (await chrome.runtime?.sendMessage({
+      type: "TEACHONCE_CAPTURE_SHOT",
+    })) as {
       dataUrl: string | null;
     };
     return res?.dataUrl ?? null;
@@ -60,7 +69,10 @@ export function Overlay() {
   const pushState = useCallback((s: RecorderState) => {
     setState(s);
     void chrome.runtime
-      ?.sendMessage({ type: "TEACHONCE_STATE", state: s } satisfies ExtensionMessage)
+      ?.sendMessage({
+        type: "TEACHONCE_STATE",
+        state: s,
+      } satisfies ExtensionMessage)
       .catch(() => undefined);
   }, []);
 
@@ -88,7 +100,10 @@ export function Overlay() {
     if (!rec) return;
     const session = rec.stop();
     void chrome.runtime
-      ?.sendMessage({ type: "TEACHONCE_SESSION", session } satisfies ExtensionMessage)
+      ?.sendMessage({
+        type: "TEACHONCE_SESSION",
+        session,
+      } satisfies ExtensionMessage)
       .catch(() => undefined);
     rec.dispose();
     recorderRef.current = null;
@@ -144,24 +159,30 @@ export function Overlay() {
     recorderRef.current?.renamePhase(id, title);
   }, []);
 
-  const reRecord = useCallback(async (phaseId?: string) => {
-    const rec = recorderRef.current;
-    if (!rec) return;
-    const phase = rec.getState().phases.find((p) => p.id === phaseId);
-    const label = phase ? `Phase ${phase.index} · ${phase.title}` : "";
-    const finished = await rec.runCountdown(3, label);
-    if (!finished) return;
-    rec.markPhaseCut();
-    /* 150:1080 — the only re-record outcome the overlay can report on its own. */
-    if (phase) {
-      const shots = phase.captureCount;
-      showToast(
-        `Phase ${phase.index} re-recorded · ${shots} ${shots === 1 ? "image" : "images"} updated`,
-      );
-    }
-  }, [showToast]);
+  const reRecord = useCallback(
+    async (phaseId?: string) => {
+      const rec = recorderRef.current;
+      if (!rec) return;
+      const phase = rec.getState().phases.find((p) => p.id === phaseId);
+      const label = phase ? `Phase ${phase.index} · ${phase.title}` : "";
+      const finished = await rec.runCountdown(3, label);
+      if (!finished) return;
+      rec.markPhaseCut();
+      /* 150:1080 — the only re-record outcome the overlay can report on its own. */
+      if (phase) {
+        const shots = phase.captureCount;
+        showToast(
+          `Phase ${phase.index} re-recorded · ${shots} ${shots === 1 ? "image" : "images"} updated`,
+        );
+      }
+    },
+    [showToast],
+  );
 
-  const cancelReRecord = useCallback(() => recorderRef.current?.cancelCountdown(), []);
+  const cancelReRecord = useCallback(
+    () => recorderRef.current?.cancelCountdown(),
+    [],
+  );
 
   // Control messages from the background / side panel (and a window event for the harness).
   useEffect(() => {
@@ -194,7 +215,8 @@ export function Overlay() {
       }
     };
     const runtimeListener = (raw: unknown) => handle(raw as ExtensionMessage);
-    const eventListener = (e: Event) => handle((e as CustomEvent<ExtensionMessage>).detail);
+    const eventListener = (e: Event) =>
+      handle((e as CustomEvent<ExtensionMessage>).detail);
 
     chrome.runtime?.onMessage?.addListener(runtimeListener);
     window.addEventListener("teachonce:control", eventListener);
@@ -202,7 +224,16 @@ export function Overlay() {
       chrome.runtime?.onMessage?.removeListener(runtimeListener);
       window.removeEventListener("teachonce:control", eventListener);
     };
-  }, [start, stop, phaseCut, capture, rename, reRecord, cancelReRecord, showToast]);
+  }, [
+    start,
+    stop,
+    phaseCut,
+    capture,
+    rename,
+    reRecord,
+    cancelReRecord,
+    showToast,
+  ]);
 
   // Esc cancels a re-record countdown.
   useEffect(() => {
@@ -244,6 +275,19 @@ export function Overlay() {
   const captureConfirmed = state.status === "capture-confirmed";
   const phaseCutConfirmed = state.status === "phasecut-confirmed";
 
+  /* 195:5 "Keyboard & semantics": the timer must not announce every second, and
+     state changes use polite live regions. The timer carries no live region;
+     this one speaks only when the session itself changes state. */
+  const announcement = counting
+    ? ""
+    : phaseCutConfirmed
+      ? "Phase cut"
+      : captureConfirmed
+        ? "Evidence captured"
+        : live
+          ? "Recording"
+          : "Recorder ready";
+
   return (
     <>
       {counting && (
@@ -269,7 +313,9 @@ export function Overlay() {
       {!live && !counting && (
         <div className="to-ready-hint">
           <span className="to-ready-title">Ready to teach</span>
-          <span className="to-ready-desc">Open the target page, then press Start.</span>
+          <span className="to-ready-desc">
+            Open the target page, then press Start.
+          </span>
         </div>
       )}
 
@@ -293,6 +339,10 @@ export function Overlay() {
         </div>
       )}
 
+      <span className="to-sr" aria-live="polite" aria-atomic="true">
+        {announcement}
+      </span>
+
       <div className="to-root">
         {/* Compact 412 (Idle/Inert) vs live 492: the REC pill is 76 + 4 gap = 80,
             exactly the delta, so width is the only thing that moves. */}
@@ -314,7 +364,9 @@ export function Overlay() {
             </span>
           )}
 
-          <span className="to-time">{live ? fmtElapsed(state.startedAt) : "00:00"}</span>
+          <span className="to-time">
+            {live ? fmtElapsed(state.startedAt) : "00:00"}
+          </span>
 
           <button
             type="button"
@@ -334,11 +386,22 @@ export function Overlay() {
             data-failed={shotFailed || undefined}
             onClick={() => void capture()}
             disabled={!live}
-            title={shotFailed ? "Bring this tab to the front, then capture again." : undefined}
+            title={
+              shotFailed
+                ? "Bring this tab to the front, then capture again."
+                : undefined
+            }
           >
-            <Icon name={shotFailed ? "info" : captureConfirmed ? "check" : "camera"} size={16} />
+            <Icon
+              name={shotFailed ? "info" : captureConfirmed ? "check" : "camera"}
+              size={16}
+            />
             <span>
-              {shotFailed ? "Tab not in front" : captureConfirmed ? "Captured" : "Capture"}
+              {shotFailed
+                ? "Tab not in front"
+                : captureConfirmed
+                  ? "Captured"
+                  : "Capture"}
             </span>
           </button>
 
