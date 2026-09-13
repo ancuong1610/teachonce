@@ -453,3 +453,39 @@
   -webkit-backdrop-filter: blur(2px);
   backdrop-filter: blur(2px);
 }
+
+/* After Start creating — copy from Recorder Ready Hint 173:1987. The shell is
+   the setup card's own: same width, radius and ground. */
+.prepared {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 520px;
+  max-width: 100%;
+  padding: 24px;
+  border: 1px solid #d7dde6;
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 18px 20px rgba(13, 18, 26, 0.16);
+}
+
+.preparedTitle {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 26px;
+  color: #1d2433;
+}
+
+.preparedText {
+  margin: 0;
+  font-size: 13px;
+  line-height: 19px;
+  color: #667085;
+}
+
+.preparedActions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+}

@@ -15,3 +15,10 @@ export const ENABLED_STORAGE_KEY = "teachonce:enabled";
 
 /** postMessage tag the dashboard listens for. */
 export const HANDOFF_MESSAGE = "teachonce:handoff";
+
+/** Storage key for the workflow the dashboard set up but has not recorded yet. */
+export const PENDING_WORKFLOW_KEY = "teachonce:pending-workflow";
+
+/** postMessage tags between the dashboard page and the bridge. Same-origin only. */
+export const PREPARE_MESSAGE = "teachonce:prepare";
+export const PREPARED_MESSAGE = "teachonce:prepared";

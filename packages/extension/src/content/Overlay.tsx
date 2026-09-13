@@ -7,6 +7,8 @@ import {
   type RecorderState,
 } from "@teachonce/shared";
 
+import { PENDING_WORKFLOW_KEY } from "../config";
+
 const IDLE: RecorderState = {
   status: "idle",
   eventCount: 0,
@@ -122,7 +124,19 @@ export function Overlay() {
       }
       if (token !== preToken.current) return;
       setPreCount(null);
-      start(workflowName);
+      /* Name the session after the workflow set up in the dashboard, then
+         clear it so the next recording does not inherit it. */
+      let name = workflowName;
+      try {
+        const v = await chrome.storage?.local?.get(PENDING_WORKFLOW_KEY);
+        const pending = v?.[PENDING_WORKFLOW_KEY] as
+          { name?: string } | undefined;
+        if (!name && pending?.name) name = pending.name;
+        if (pending) await chrome.storage.local.remove(PENDING_WORKFLOW_KEY);
+      } catch {
+        /* no storage in the harness; record unnamed */
+      }
+      start(name);
     },
     [start],
   );

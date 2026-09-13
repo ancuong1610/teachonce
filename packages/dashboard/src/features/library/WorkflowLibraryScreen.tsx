@@ -80,6 +80,12 @@ export function WorkflowLibraryScreen() {
   /* Create Workflow Empty 173:1693 and Ready 173:1786 are one modal over this
      screen; Ready is simply the same form with both fields filled. */
   const [creating, setCreating] = useState(false);
+  /* 195:5 and navigation contract 195:2: "Start creating opens Recorder Ready,
+     not a live recording". The extension's content script runs on this page
+     and answers a same-origin message; no answer means no extension. */
+  const [prepare, setPrepare] = useState<
+    "idle" | "waiting" | "ready" | "missing"
+  >("idle");
   /* 195:5 "Viewport & layout": from 1024 to 1279 the detail pane becomes an
      overlay drawer. Selecting a row opens it; the Back control already drawn
      in Title Row 63:49 closes it. At 1280 and up this state is simply unused. */
@@ -96,6 +102,33 @@ export function WorkflowLibraryScreen() {
   const [draftName, setDraftName] = useState("");
   const [draftGoal, setDraftGoal] = useState("");
   const modalRef = useRef<HTMLDivElement>(null);
+
+  function startCreating() {
+    setPrepare("waiting");
+    let answered = false;
+    const onMessage = (e: MessageEvent) => {
+      if (e.source !== window || e.origin !== window.location.origin) return;
+      if ((e.data as { type?: string } | null)?.type !== "teachonce:prepared")
+        return;
+      answered = true;
+      window.removeEventListener("message", onMessage);
+      setPrepare("ready");
+    };
+    window.addEventListener("message", onMessage);
+    window.postMessage(
+      {
+        type: "teachonce:prepare",
+        name: draftName.trim(),
+        goal: draftGoal.trim(),
+      },
+      window.location.origin,
+    );
+    window.setTimeout(() => {
+      if (answered) return;
+      window.removeEventListener("message", onMessage);
+      setPrepare("missing");
+    }, 1200);
+  }
   useFocusTrap(modalRef, creating);
 
   useEffect(() => {
@@ -280,14 +313,41 @@ export function WorkflowLibraryScreen() {
             if (e.target === e.currentTarget) setCreating(false);
           }}
         >
-          <CreateWorkflowSetup
-            name={draftName}
-            goal={draftGoal}
-            onNameChange={setDraftName}
-            onGoalChange={setDraftGoal}
-            onCancel={() => setCreating(false)}
-            onStart={() => setCreating(false)}
-          />
+          {prepare === "ready" || prepare === "missing" ? (
+            <div className={styles.prepared} role="status">
+              <p className={styles.preparedTitle}>
+                {prepare === "ready"
+                  ? "Ready to teach"
+                  : "TeachOnce Recorder isn't on"}
+              </p>
+              <p className={styles.preparedText}>
+                {prepare === "ready"
+                  ? `“${draftName.trim()}” is set up. Open the target page, then press Start on the toolbar.`
+                  : "Install or switch on the TeachOnce Recorder extension, then press Start creating again."}
+              </p>
+              <div className={styles.preparedActions}>
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    setCreating(false);
+                    setPrepare("idle");
+                  }}
+                >
+                  {prepare === "ready" ? "Done" : "Close"}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <CreateWorkflowSetup
+              name={draftName}
+              goal={draftGoal}
+              onNameChange={setDraftName}
+              onGoalChange={setDraftGoal}
+              onCancel={() => setCreating(false)}
+              onStart={startCreating}
+              busy={prepare === "waiting"}
+            />
+          )}
         </div>
       )}
 
