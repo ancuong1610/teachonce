@@ -19,11 +19,19 @@ const w = window as unknown as {
   __teachonceSession?: RecordedSession;
 };
 
+/** 1x1 grey PNG. */
+const SHOT_STUB =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
 w.chrome = {
   runtime: {
     sendMessage: async (msg: unknown) => {
       const m = msg as { type?: string; session?: RecordedSession };
-      if (m?.type === "TEACHONCE_CAPTURE_SHOT") return { dataUrl: null };
+      /* The real background script returns a tab screenshot. Returning null
+         here made every capture in the harness take the "Tab not in front"
+         path, which hid the confirmation the recorder is supposed to show. A
+         1x1 grey PNG is enough to exercise the success path. */
+      if (m?.type === "TEACHONCE_CAPTURE_SHOT") return { dataUrl: SHOT_STUB };
       if (m?.type === "TEACHONCE_SESSION" && m.session) {
         w.__teachonceSession = m.session;
         const out = document.getElementById("session-json");

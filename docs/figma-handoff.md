@@ -500,6 +500,29 @@ Navigation contract (`195:2`): "New workflow" opens setup **first**; "Start crea
 
 `106:2` … `123:260` — seven recorder states plus three countdown frames. Use them to verify the real chain: Start → hover → pressed → Countdown 3/2/1 → Recording, and both 1200 ms confirmations returning to Recording.
 
+**Verified by measurement, not by screenshot.** The countdown window is 2.1 s and a
+tool round trip is longer than that, so the chain was driven in the harness and
+sampled every 25 ms. Every frame on page 06 is an instance of the toolbar already
+built; there was nothing new to draw.
+
+| Transition | Design | Measured |
+|---|---|---|
+| Countdown 3 → 2 | 700 ms | 701 ms |
+| Countdown 2 → 1 | 700 ms | 700 ms |
+| Countdown 1 → Recording | 700 ms | 715 ms |
+| Phase Cut confirmation | 1200 ms | 1199 ms |
+| Capture confirmation | 1200 ms | 1203 ms |
+
+Also confirmed: the scrim is up with "3" on screen while the bar is `inert` and
+compact; the bar is `live` and full width the moment recording starts; both
+confirmations return the bar to `live` rather than leaving it in the confirmed
+state; and Escape during the countdown drops the scrim and returns the bar to
+`idle` without starting a recording.
+
+One harness bug came out of this: its `chrome` mock returned `dataUrl: null` for
+every capture, so Capture always took the "Tab not in front" path and its
+confirmation was unreachable. It now returns a 1x1 stub.
+
 ## Step 7 · Acceptance
 
 Run the three checklists in `195:5` — Recorder + Review, Workflow Manager, Test Lab + release gate — box by box before opening the MR.
