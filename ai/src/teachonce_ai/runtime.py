@@ -20,7 +20,9 @@ class RuntimeImportResult:
 
 
 class N8nImportRuntimePort(Protocol):
-    def import_inactive(self, workflow: N8nWorkflowCandidate) -> RuntimeImportResult: ...
+    def import_inactive(
+        self, workflow: N8nWorkflowCandidate, profile: TargetRuntimeProfile
+    ) -> RuntimeImportResult: ...
 
 
 CommandRunner = Callable[[list[str]], Any]
@@ -60,10 +62,12 @@ class LocalN8nCliRuntime:
     def __init__(self, runner: CommandRunner | None = None) -> None:
         self._runner = runner or _run_command
 
-    def import_inactive(self, workflow: N8nWorkflowCandidate) -> RuntimeImportResult:
+    def import_inactive(
+        self, workflow: N8nWorkflowCandidate, profile: TargetRuntimeProfile = _IMPORT_PROFILE
+    ) -> RuntimeImportResult:
         reject_secret_payload(workflow)
         workflow_data = workflow.model_dump(mode="json", by_alias=True, exclude_none=False)
-        diagnostics = check_workflow(workflow_data, _IMPORT_PROFILE)
+        diagnostics = check_workflow(workflow_data, profile)
         if any(diagnostic.severity == "error" for diagnostic in diagnostics):
             return RuntimeImportResult(False, diagnostics)
 
@@ -74,7 +78,7 @@ class LocalN8nCliRuntime:
             )
         if version[0] != 0:
             return RuntimeImportResult(False, [_error("RUNTIME_VERSION_CHECK_FAILED", version[2])])
-        if version[1].strip() != _IMPORT_PROFILE.runtime_version:
+        if version[1].strip() != profile.runtime_version:
             return RuntimeImportResult(
                 False,
                 [_error("RUNTIME_VERSION_MISMATCH", version[1].strip())],

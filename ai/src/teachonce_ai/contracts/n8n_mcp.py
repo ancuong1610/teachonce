@@ -11,12 +11,12 @@ class NodeDefinition(ContractModel):
     display_name: str
     group: list[str]
     properties: list[dict[str, JsonValue]]
+    version_properties: dict[str, list[dict[str, JsonValue]]] = Field(default_factory=dict)
 
     @model_validator(mode="before")
     @classmethod
     def reject_secret_fields(cls, value):
         return reject_secret_payload(value)
-
 
 class NodeCatalog(ContractModel):
     runtime_version: Literal["2.38.7"]

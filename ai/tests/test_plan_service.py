@@ -364,21 +364,32 @@ def test_plan_sends_only_bounded_context_and_injects_authoritative_fields(
     assert (result.draft_id, result.revision, result.parent_revision) == ("draft_001", 1, None)
     assert (result.source_packet_id, result.source_packet_hash) == (packet.packet_id, expected_hash)
     assert (result.catalog_version, result.policy_version) == ("catalog-1", "policy-1")
-    assert set(model.requests[0]["payload"]) == {
+    request = model.requests[0]["payload"]
+    assert set(request) == {
         "packet",
         "approvedActionIds",
         "approvedEvidenceRefs",
         "catalog",
         "policy",
         "retrievedSources",
+        "outputInstructions",
+        "outputSchema",
     }
+    assert "Return only a JSON object matching outputSchema." in request["outputInstructions"]
+    assert "observed provenance" in request["outputInstructions"]
+    assert "only when the input packet or policy explicitly requires it" in request[
+        "outputInstructions"
+    ]
+    assert request["outputSchema"]["additionalProperties"] is False
     assert model.requests[0]["maxOutputTokens"] == 8_000
     assert retrieval.requests == [
         {"query": "Read report rows", "corpusVersion": "corpus-1", "limit": 20}
     ]
 
 
-def test_revise_sends_current_state_not_conversation_history(draft, catalog, policy):
+def test_revise_sends_current_state_not_conversation_history(
+    draft, packet, catalog, policy
+):
     revised = deepcopy(CONTENT)
     revised["summary"] = "Read rows from the archived report."
     revised["steps"][0]["provenance"] = [
@@ -390,6 +401,7 @@ def test_revise_sends_current_state_not_conversation_history(draft, catalog, pol
     result = PlanService(model=model, retrieval=retrieval).revise(
         draft,
         edit_for(draft),
+        packet=packet,
         approved_action_ids=["act_001"],
         approved_evidence_refs=["evt_001"],
         catalog=catalog,
@@ -410,6 +422,7 @@ def test_revise_sends_current_state_not_conversation_history(draft, catalog, pol
         "selectedFieldPath": "config.report",
     }
     assert "packet" not in request
+    assert request["outputSchema"]["title"] == "WorkflowDraftContent"
 
 
 @pytest.mark.parametrize(
@@ -417,7 +430,7 @@ def test_revise_sends_current_state_not_conversation_history(draft, catalog, pol
     [{"draftId": "draft_other"}, {"baseRevision": 2}],
 )
 def test_revise_rejects_mismatched_edit_target_before_calls(
-    updates, draft, catalog, policy
+    updates, draft, packet, catalog, policy
 ):
     model = RecordingModel(deepcopy(CONTENT))
     retrieval = FakeRetrieval()
@@ -426,6 +439,7 @@ def test_revise_rejects_mismatched_edit_target_before_calls(
         PlanService(model=model, retrieval=retrieval).revise(
             draft,
             edit_for(draft, **updates),
+            packet=packet,
             approved_action_ids=["act_001"],
             approved_evidence_refs=["evt_001"],
             catalog=catalog,
@@ -438,7 +452,9 @@ def test_revise_rejects_mismatched_edit_target_before_calls(
 
 
 @pytest.mark.parametrize("drift", ["catalog", "policy"])
-def test_revise_rejects_snapshot_drift_before_calls(drift, draft, catalog, policy):
+def test_revise_rejects_snapshot_drift_before_calls(
+    drift, draft, packet, catalog, policy
+):
     if drift == "catalog":
         catalog = catalog.model_copy(update={"catalog_version": "catalog-2"})
     else:
@@ -450,6 +466,7 @@ def test_revise_rejects_snapshot_drift_before_calls(drift, draft, catalog, polic
         PlanService(model=model, retrieval=retrieval).revise(
             draft,
             edit_for(draft),
+            packet=packet,
             approved_action_ids=["act_001"],
             approved_evidence_refs=["evt_001"],
             catalog=catalog,
@@ -557,6 +574,61 @@ def test_repair_diagnostics_are_bounded_and_never_echo_model_input(
     assert secret not in str(error.value)
 
 
+def test_repair_diagnostics_expose_allowlisted_semantic_rule_only(packet, catalog, policy):
+    invalid = deepcopy(CONTENT)
+    invalid["businessPhases"][0]["provenance"] = [{
+        "kind": "observed", "policyRefs": ["policy_read"],
+    }]
+    model = RecordingModel(invalid)
+
+    with pytest.raises(PlanModelError):
+        call_plan(model, FakeRetrieval(), packet, catalog, policy)
+
+    diagnostic = model.requests[1]["payload"]["validationDiagnostics"][0]
+    assert diagnostic["message"] == "observed provenance has invalid reference family"
+    assert set(diagnostic) == {"location", "type", "message"}
+
+
+def test_blocking_readiness_downgrades_confirmable_draft_to_draft_valid(packet, catalog, policy):
+    blocked = deepcopy(CONTENT)
+    blocked["readiness"] = {
+        "status": "confirmable",
+        "issues": [{
+            "issueId": "issue_filter", "severity": "blocking", "message": "Filter unresolved",
+        }],
+    }
+
+    result = call_plan(RecordingModel(blocked), FakeRetrieval(), packet, catalog, policy)
+
+    assert result.readiness.status == "draft_valid"
+    assert result.readiness.issues[0].severity == "blocking"
+
+
+def test_confirmable_draft_without_blocking_issues_is_unchanged(packet, catalog, policy):
+    result = call_plan(RecordingModel(deepcopy(CONTENT)), FakeRetrieval(), packet, catalog, policy)
+
+    assert result.readiness.status == "confirmable"
+
+
+def test_unblocked_draft_valid_is_promoted_to_confirmable(packet, catalog, policy):
+    unblocked = deepcopy(CONTENT)
+    unblocked["readiness"] = {"status": "draft_valid", "issues": []}
+
+    result = call_plan(RecordingModel(unblocked), FakeRetrieval(), packet, catalog, policy)
+
+    assert result.readiness.status == "confirmable"
+
+
+def test_unsupported_operation_prevents_readiness_promotion(packet, catalog, policy):
+    unsupported = deepcopy(CONTENT)
+    unsupported["readiness"] = {"status": "draft_valid", "issues": []}
+    unsupported["unsupportedOperations"] = ["Unsupported application action"]
+
+    result = call_plan(RecordingModel(unsupported), FakeRetrieval(), packet, catalog, policy)
+
+    assert result.readiness.status == "draft_valid"
+
+
 def test_policy_secret_is_rejected_before_retrieval_or_model(packet, catalog, policy):
     policy.rules[0].instruction = "Bearer abcdefghijklmnop"
     model = RecordingModel(deepcopy(CONTENT))
@@ -640,7 +712,9 @@ def test_retrieval_source_cannot_become_behavior_provenance(packet, catalog, pol
         )
 
 
-def test_revise_allows_prior_and_current_edit_command_refs(draft, catalog, policy):
+def test_revise_allows_prior_and_current_edit_command_refs(
+    draft, packet, catalog, policy
+):
     prior = draft.model_copy(deep=True)
     prior.steps[0].provenance = [
         prior.steps[0].provenance[0].__class__.model_validate({
@@ -660,6 +734,7 @@ def test_revise_allows_prior_and_current_edit_command_refs(draft, catalog, polic
     ).revise(
         prior,
         edit_for(prior),
+        packet=packet,
         approved_action_ids=["act_001"],
         approved_evidence_refs=["evt_001"],
         catalog=catalog,
@@ -668,6 +743,40 @@ def test_revise_allows_prior_and_current_edit_command_refs(draft, catalog, polic
     )
 
     assert result.steps[0].provenance[0].edit_command_ids == ["cmd_000", "cmd_001"]
+
+
+def test_revise_uses_source_packet_for_application_matching(
+    draft, packet, catalog, policy
+):
+    catalog.capabilities[0].applications = ["example.test", "other.test"]
+    catalog.capabilities.append(CapabilityDefinition.model_validate({
+        "capabilityId": "generic.noop",
+        "version": "1",
+        "risk": "transform",
+        "applications": ["other.test"],
+    }))
+    revised = deepcopy(CONTENT)
+    revised["steps"][0].update({
+        "capability": "generic.noop",
+        "capabilityVersion": "1",
+    })
+    model = RecordingModel(revised)
+
+    with pytest.raises(PlanModelError):
+        PlanService(model=model, retrieval=FakeRetrieval()).revise(
+            draft,
+            edit_for(draft),
+            packet=packet,
+            approved_action_ids=["act_001"],
+            approved_evidence_refs=["evt_001"],
+            catalog=catalog,
+            policy=policy,
+            corpus_version="corpus-1",
+        )
+
+    assert model.requests[1]["payload"]["validationDiagnostics"][0]["message"] == (
+        "capability does not match observed application"
+    )
 
 
 def test_retrieval_over_return_is_sliced_to_twenty(packet, catalog, policy):
@@ -776,7 +885,9 @@ def test_snapshot_count_overflow_does_not_make_calls(kind, packet, catalog, poli
     assert not model.requests
 
 
-def test_current_draft_step_overflow_does_not_make_calls(draft, catalog, policy):
+def test_current_draft_step_overflow_does_not_make_calls(
+    draft, packet, catalog, policy
+):
     payload = draft.model_dump(mode="json", by_alias=True)
     payload["steps"] = []
     payload["businessPhases"][0]["stepIds"] = []
@@ -794,6 +905,7 @@ def test_current_draft_step_overflow_does_not_make_calls(draft, catalog, policy)
         PlanService(model=model, retrieval=retrieval).revise(
             oversized,
             edit_for(oversized),
+            packet=packet,
             approved_action_ids=["act_001"],
             approved_evidence_refs=["evt_001"],
             catalog=catalog,

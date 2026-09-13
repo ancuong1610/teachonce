@@ -4,6 +4,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from .adapters.openrouter import OpenRouterAdapterError
 from .contracts.common import reject_secret_payload
 from .contracts.interaction_packet import InteractionPacket
 from .contracts.workflow_draft import (
@@ -42,6 +43,40 @@ MAX_REQUEST_CHARACTERS = 120_000
 MAX_OUTPUT_TOKENS = 8_000
 MAX_MODEL_CALLS = 2
 MAX_VALIDATION_DIAGNOSTICS = 20
+_OUTPUT_INSTRUCTIONS = "\n".join([
+    "Return only a JSON object matching outputSchema.",
+    "Use only capability/version pairs from catalog. Do not return draft metadata.",
+    "Do not replace application-specific observed actions with generic capabilities.",
+    "Each observed provenance requires non-empty evidenceActionIds or evidenceRefIds,",
+    "and no policyRefs or editCommandIds.",
+    "Each policy provenance requires only non-empty policyRefs.",
+    "Each user_edit provenance requires only non-empty editCommandIds.",
+    "An inferred provenance has no reference IDs.",
+    "Every control step must have a non-empty outcomes array.",
+    "Use an approval control step only when the input packet or policy explicitly requires it.",
+    "A confirmable draft has no unresolved required config or blocking readiness issues.",
+])
+_SAFE_SEMANTIC_ERRORS = {
+    "observed provenance has invalid reference family",
+    "user_edit provenance has invalid reference family",
+    "policy provenance has invalid reference family",
+    "inferred provenance has invalid reference family",
+    "business phases require contiguous sequence",
+    "steps require contiguous sequence",
+    "duplicate businessPhaseId",
+    "duplicate stepId",
+    "business phase references unknown stepId",
+    "control step requires outcomes",
+    "duplicate configured fieldPath",
+    "step references unknown dependency",
+    "requiredOutcome is not an upstream outcome",
+    "workflow graph contains cycle",
+    "unresolved required field needs a matching blocking readiness issue",
+    "confirmable draft cannot have a blocking issue",
+    "confirmable draft has an unresolved required field",
+    "confirmable step requires authoritative provenance",
+    "capability does not match observed application",
+}
 
 
 class PlanContextLimitError(ValueError):
@@ -93,6 +128,7 @@ class PlanService:
             approved_evidence_refs=approved_evidence_refs,
             allowed_edit_command_ids=set(),
             retrieved_source_ids={source.source_id for source in sources},
+            observed_applications=_packet_observed_applications(packet),
         )
         return WorkflowDraft.model_validate({
             **content.model_dump(mode="json", by_alias=True, exclude_none=False),
@@ -111,6 +147,7 @@ class PlanService:
         draft: WorkflowDraft,
         edit: WorkflowEditRequest,
         *,
+        packet: InteractionPacket,
         approved_action_ids: list[str],
         approved_evidence_refs: list[str],
         catalog: CapabilityCatalogSnapshot,
@@ -128,6 +165,11 @@ class PlanService:
             raise ValueError("catalog version drift")
         if draft.policy_version != policy.policy_version:
             raise ValueError("policy version drift")
+        if (
+            draft.source_packet_id != packet.packet_id
+            or draft.source_packet_hash != interaction_packet_hash(packet)
+        ):
+            raise ValueError("source packet drift")
 
         sources = self._retrieve([edit.command], corpus_version)
         request = {
@@ -160,6 +202,7 @@ class PlanService:
             approved_evidence_refs=approved_evidence_refs,
             allowed_edit_command_ids=prior_command_ids | {edit.command_id},
             retrieved_source_ids={source.source_id for source in sources},
+            observed_applications=_packet_observed_applications(packet),
         )
         return WorkflowDraft.model_validate({
             **content.model_dump(mode="json", by_alias=True, exclude_none=False),
@@ -219,7 +262,13 @@ class PlanService:
         approved_evidence_refs: list[str],
         allowed_edit_command_ids: set[str],
         retrieved_source_ids: set[str],
+        observed_applications: Mapping[str, set[str]],
     ) -> WorkflowDraftContent:
+        request = {
+            **request,
+            "outputInstructions": _OUTPUT_INSTRUCTIONS,
+            "outputSchema": WorkflowDraftContent.model_json_schema(),
+        }
         current_request = request
         for call_index in range(MAX_MODEL_CALLS):
             self._check_request_size(current_request)
@@ -228,9 +277,14 @@ class PlanService:
                     current_request, max_output_tokens=MAX_OUTPUT_TOKENS
                 )
             except Exception as error:
-                raise PlanModelError("model generation failed") from error
+                message = (
+                    str(error)
+                    if isinstance(error, OpenRouterAdapterError)
+                    else "model generation failed"
+                )
+                raise PlanModelError(message) from error
             try:
-                content = WorkflowDraftContent.model_validate(response)
+                content = WorkflowDraftContent.model_validate(_normalize_readiness(response))
                 self._validate_content(
                     content,
                     catalog=catalog,
@@ -239,6 +293,7 @@ class PlanService:
                     approved_evidence_refs=set(approved_evidence_refs),
                     allowed_edit_command_ids=allowed_edit_command_ids,
                     retrieved_source_ids=retrieved_source_ids,
+                    observed_applications=observed_applications,
                 )
                 return content
             except PlanContextLimitError:
@@ -271,6 +326,7 @@ class PlanService:
         approved_evidence_refs: set[str],
         allowed_edit_command_ids: set[str],
         retrieved_source_ids: set[str],
+        observed_applications: Mapping[str, set[str]],
     ) -> None:
         if len(content.steps) > MAX_DRAFT_STEPS:
             raise _ModelOutputError("model output exceeds 50 draft steps")
@@ -283,6 +339,32 @@ class PlanService:
             for step in content.steps
         ):
             raise _ModelOutputError("model used an untrusted capability/version pair")
+        capabilities = {
+            (capability.capability_id, capability.version): capability
+            for capability in catalog.capabilities
+        }
+        for step in content.steps:
+            applications = set(
+                capabilities[(step.capability, step.capability_version)].applications
+            )
+            evidence_ids = {
+                evidence_id
+                for provenance in step.provenance
+                if provenance.kind is ProvenanceKind.OBSERVED
+                for evidence_id in (
+                    *provenance.evidence_action_ids,
+                    *provenance.evidence_ref_ids,
+                )
+            }
+            referenced_hosts = [
+                observed_applications[evidence_id]
+                for evidence_id in evidence_ids
+                if evidence_id in observed_applications
+            ]
+            if applications and any(
+                not applications & hosts for hosts in referenced_hosts
+            ):
+                raise _ModelOutputError("capability does not match observed application")
 
         policy_ids = {rule.policy_id for rule in policy.rules}
         for provenance in _provenance(content):
@@ -315,6 +397,17 @@ def _provenance(content: WorkflowDraftContent) -> Iterable[StepProvenance]:
             yield from mapping.provenance
 
 
+def _packet_observed_applications(packet: InteractionPacket) -> dict[str, set[str]]:
+    result: dict[str, set[str]] = {}
+    for action in packet.actions:
+        if not action.application.url.host:
+            continue
+        host = action.application.url.host.lower()
+        for evidence_id in (action.action_id, *action.evidence_refs):
+            result.setdefault(evidence_id, set()).add(host)
+    return result
+
+
 def _safe_diagnostics(error: ValidationError | _ModelOutputError) -> list[dict[str, Any]]:
     if isinstance(error, _ModelOutputError):
         return [{
@@ -329,12 +422,38 @@ def _safe_diagnostics(error: ValidationError | _ModelOutputError) -> list[dict[s
                 for part in item["loc"][:8]
             ],
             "type": str(item["type"])[:64],
-            "message": "Model output failed contract validation",
+            "message": _safe_validation_message(item),
         }
         for item in error.errors(
-            include_url=False, include_context=False, include_input=False
+            include_url=False, include_context=True, include_input=False
         )[:MAX_VALIDATION_DIAGNOSTICS]
     ]
+
+
+def _safe_validation_message(item: dict[str, Any]) -> str:
+    context = _safe_validation_context(item)
+    return context or "Model output failed contract validation"
+
+
+def _safe_validation_context(item: dict[str, Any]) -> str | None:
+    error = item.get("ctx", {}).get("error")
+    message = str(error) if isinstance(error, ValueError) else None
+    return message if message in _SAFE_SEMANTIC_ERRORS else None
+
+
+def _normalize_readiness(response: Mapping[str, Any]) -> Mapping[str, Any]:
+    readiness = response.get("readiness")
+    if not isinstance(readiness, dict):
+        return response
+    issues = readiness.get("issues")
+    has_blocker = isinstance(issues, list) and any(
+        isinstance(issue, dict) and issue.get("severity") == "blocking" for issue in issues
+    )
+    if has_blocker or response.get("unsupportedOperations"):
+        return {**response, "readiness": {**readiness, "status": "draft_valid"}}
+    if readiness.get("status") != "draft_valid":
+        return response
+    return {**response, "readiness": {**readiness, "status": "confirmable"}}
 
 
 def finalize_workflow(

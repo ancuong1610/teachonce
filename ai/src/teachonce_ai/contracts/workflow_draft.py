@@ -219,23 +219,6 @@ class WorkflowDraftContent(ContractModel):
                         for dependency in step_by_id[current].depends_on
                     )
 
-        for step in self.steps:
-            if step.kind != "write":
-                continue
-            pending = list(step.depends_on)
-            visited: set[str] = set()
-            while pending:
-                dependency = pending.pop()
-                if dependency.step_id in visited:
-                    continue
-                visited.add(dependency.step_id)
-                upstream = step_by_id[dependency.step_id]
-                if upstream.kind == "control" and dependency.required_outcome == "approved":
-                    break
-                pending.extend(upstream.depends_on)
-            else:
-                raise ValueError("write step requires an approved control outcome")
-
         unresolved_fields = {
             (step.step_id, field.field_path)
             for step in self.steps

@@ -26,11 +26,35 @@ class OpenRouterStructuredModel:
     def generate(
         self, request: Mapping[str, Any], *, max_output_tokens: int
     ) -> Mapping[str, Any]:
+        schema = request.get("outputSchema")
+        response_format = (
+            {
+                "type": "json_schema",
+                "json_schema": {"name": "teachonce_output", "strict": True, "schema": schema},
+            }
+            if isinstance(schema, dict)
+            else {"type": "json_object"}
+        )
+        try:
+            return self._generate(request, response_format, max_output_tokens)
+        except HTTPError as error:
+            if response_format["type"] == "json_schema" and error.code in {400, 404, 422}:
+                return self._generate(request, {"type": "json_object"}, max_output_tokens)
+            raise OpenRouterAdapterError(
+                f"OpenRouter request failed (HTTP {error.code})"
+            ) from error
+
+    def _generate(
+        self,
+        request: Mapping[str, Any],
+        response_format: dict[str, Any],
+        max_output_tokens: int,
+    ) -> Mapping[str, Any]:
         message = json.dumps(request, separators=(",", ":"), ensure_ascii=False)
         payload = json.dumps({
             "model": self.model_id,
             "messages": [{"role": "user", "content": message}],
-            "response_format": {"type": "json_object"},
+            "response_format": response_format,
             "max_tokens": max_output_tokens,
         }).encode()
         http_request = Request(
@@ -45,10 +69,8 @@ class OpenRouterStructuredModel:
         try:
             response = self._request_sender(http_request, timeout=REQUEST_TIMEOUT_SECONDS)
             response_payload = json.loads(response.read())
-        except HTTPError as error:
-            raise OpenRouterAdapterError(
-                f"OpenRouter request failed (HTTP {error.code})"
-            ) from error
+        except HTTPError:
+            raise
         except TimeoutError as error:
             raise OpenRouterAdapterError("OpenRouter request timed out") from error
         except (URLError, OSError) as error:

@@ -110,6 +110,17 @@ def test_rejects_active_workflow(profile, workflow):
     assert ("WORKFLOW_ACTIVE", "/active") in [(item.code, item.path) for item in diagnostics]
 
 
+@pytest.mark.parametrize("parameter", ["documentId", "messageId", "workspace_id"])
+def test_rejects_static_runtime_resource_id(profile, workflow, parameter):
+    workflow["nodes"][1]["parameters"] = {parameter: "resource_123"}
+
+    diagnostics = check_workflow(workflow, profile)
+
+    assert ("RUNTIME_RESOURCE_ID_PROHIBITED", f"/nodes/1/parameters/{parameter}") in [
+        (item.code, item.path) for item in diagnostics
+    ]
+
+
 @pytest.mark.parametrize(
     ("field", "value", "code", "path"),
     [

@@ -33,11 +33,58 @@ from teachonce_ai.contracts.workflow_ir_v2 import (
     confirmed_ir_hash,
 )
 from teachonce_ai.ports import (
+    CapabilityDefinition,
     ExpressionCheckResult,
     NodeValidationResult,
     ReadOnlyN8nMcpPort,
     WorkflowValidationResult,
 )
+
+
+def test_capability_accepts_n8n_runtime_binding():
+    capability = CapabilityDefinition.model_validate({
+        "capabilityId": "chat.message_received",
+        "version": "1",
+        "risk": "read",
+        "applications": ["CHAT.EXAMPLE.COM."],
+        "runtimeBindings": [{
+            "runtime": "n8n",
+            "nodeType": "n8n-nodes-base.exampleTrigger",
+            "allowedVersions": [1, 1.1],
+        }],
+    })
+
+    assert capability.applications == ["chat.example.com"]
+    assert capability.runtime_bindings[0].allowed_versions == [1, 1.1]
+
+
+def test_runtime_binding_rejects_duplicate_versions():
+    with pytest.raises(ValidationError, match="duplicate allowed version"):
+        CapabilityDefinition.model_validate({
+            "capabilityId": "chat.message_received",
+            "version": "1",
+            "risk": "read",
+            "runtimeBindings": [{
+                "runtime": "n8n",
+                "nodeType": "n8n-nodes-base.exampleTrigger",
+                "allowedVersions": [1, 1],
+            }],
+        })
+
+
+def test_capability_catalog_rejects_duplicate_capability_ids():
+    from teachonce_ai.ports import CapabilityCatalogSnapshot
+
+    capability = {
+        "capabilityId": "chat.message_received",
+        "version": "1",
+        "risk": "read",
+    }
+    with pytest.raises(ValidationError, match="duplicate capabilityId"):
+        CapabilityCatalogSnapshot.model_validate({
+            "catalogVersion": "duplicate",
+            "capabilities": [capability, {**capability, "version": "2"}],
+        })
 
 VALID_DRAFT_PAYLOAD = {
     "schemaVersion": "2.0.0",
@@ -216,10 +263,12 @@ def test_rejects_dependency_outcome_not_defined_upstream(valid_draft_payload):
         WorkflowDraft.model_validate(valid_draft_payload)
 
 
-def test_rejects_write_not_gated_by_approved_control_outcome(valid_draft_payload):
-    valid_draft_payload["steps"][1]["dependsOn"][0]["requiredOutcome"] = "rejected"
-    with pytest.raises(ValidationError, match="approved control outcome"):
-        WorkflowDraft.model_validate(valid_draft_payload)
+def test_allows_write_without_an_approval_control(valid_draft_payload):
+    valid_draft_payload["steps"][1]["dependsOn"] = []
+
+    draft = WorkflowDraft.model_validate(valid_draft_payload)
+
+    assert draft.steps[1].kind == "write"
 
 
 def test_rejects_dependency_cycle(valid_draft_payload):
@@ -468,12 +517,6 @@ def test_interaction_packet_hash_uses_exact_canonical_model_json():
                 dependsOn=[{"stepId": "step_write"}]
             ),
             "cycle",
-        ),
-        (
-            lambda value: value["steps"][1]["dependsOn"][0].update(
-                requiredOutcome="rejected"
-            ),
-            "approved control outcome",
         ),
         (lambda value: value["steps"][1]["config"][0].update(value=None), "unresolved"),
         (
@@ -751,6 +794,59 @@ def test_runtime_profile_allows_additional_prohibited_node_types(valid_profile_p
     profile = TargetRuntimeProfile.model_validate(valid_profile_payload)
 
     assert "n8n-nodes-base.manualTrigger" in profile.prohibited_node_types
+
+
+def test_review_runtime_profile_only_allows_the_gmail_and_sheets_bindings(
+    valid_profile_payload,
+):
+    valid_profile_payload.update({
+        "artifactMode": "review",
+        "supportedCredentialTypes": [],
+        "knownNodeVersions": {
+            "n8n-nodes-base.gmailTrigger": [1.4],
+            "n8n-nodes-base.gmail": [2.2],
+            "n8n-nodes-base.googleSheets": [4.7],
+        },
+        "prohibitedNodeTypes": [
+            node_type
+            for node_type in BASELINE_PROHIBITED_NODE_TYPES
+            if node_type not in {"n8n-nodes-base.gmail", "n8n-nodes-base.googleSheets"}
+        ],
+        "reviewNodeBindings": [
+            {"capabilityId": "gmail.email_received", "nodeType": "n8n-nodes-base.gmailTrigger"},
+            {"capabilityId": "gmail.get_attachment", "nodeType": "n8n-nodes-base.gmail"},
+            {
+                "capabilityId": "google_sheets.append_rows",
+                "nodeType": "n8n-nodes-base.googleSheets",
+            },
+        ],
+    })
+
+    profile = TargetRuntimeProfile.model_validate(valid_profile_payload)
+
+    assert profile.artifact_mode == "review"
+    assert {binding.node_type for binding in profile.review_node_bindings} == {
+        "n8n-nodes-base.gmailTrigger",
+        "n8n-nodes-base.gmail",
+        "n8n-nodes-base.googleSheets",
+    }
+
+
+def test_review_runtime_profile_rejects_credentials(valid_profile_payload):
+    valid_profile_payload.update({
+        "artifactMode": "review",
+        "prohibitedNodeTypes": [
+            node_type
+            for node_type in BASELINE_PROHIBITED_NODE_TYPES
+            if node_type not in {"n8n-nodes-base.gmail", "n8n-nodes-base.googleSheets"}
+        ],
+        "reviewNodeBindings": [
+            {"capabilityId": "gmail.email_received", "nodeType": "n8n-nodes-base.gmailTrigger"},
+        ],
+    })
+
+    with pytest.raises(ValidationError, match="review profile must not support credentials"):
+        TargetRuntimeProfile.model_validate(valid_profile_payload)
 
 
 @pytest.mark.parametrize(

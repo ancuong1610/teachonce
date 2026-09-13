@@ -1,0 +1,71 @@
+{
+  "catalogVersion": "gmail-to-sheets-review-catalog-1",
+  "capabilities": [
+    {
+      "capabilityId": "gmail.email_received",
+      "version": "1",
+      "risk": "read",
+      "applications": ["gmail.google.com"],
+      "runtimeBindings": [{
+        "runtime": "n8n",
+        "nodeType": "n8n-nodes-base.gmailTrigger",
+        "allowedVersions": [1.4]
+      }]
+    },
+    {
+      "capabilityId": "gmail.get_attachment",
+      "version": "1",
+      "risk": "read",
+      "applications": ["gmail.google.com"],
+      "runtimeBindings": [{
+        "runtime": "n8n",
+        "nodeType": "n8n-nodes-base.gmail",
+        "allowedVersions": [2.2]
+      }]
+    },
+    {
+      "capabilityId": "google_sheets.read_rows",
+      "version": "1",
+      "risk": "read",
+      "applications": ["sheets.google.com"],
+      "runtimeBindings": [{
+        "runtime": "n8n",
+        "nodeType": "n8n-nodes-base.googleSheets",
+        "allowedVersions": [4.7]
+      }]
+    },
+    {
+      "capabilityId": "google_sheets.append_rows",
+      "version": "1",
+      "risk": "write",
+      "applications": ["sheets.google.com"],
+      "runtimeBindings": [{
+        "runtime": "n8n",
+        "nodeType": "n8n-nodes-base.googleSheets",
+        "allowedVersions": [4.7]
+      }]
+    },
+    {
+      "capabilityId": "n8n.manualTrigger",
+      "version": "1",
+      "risk": "control",
+      "applications": ["n8n.local"],
+      "runtimeBindings": [{
+        "runtime": "n8n",
+        "nodeType": "n8n-nodes-base.manualTrigger",
+        "allowedVersions": [1]
+      }]
+    },
+    {
+      "capabilityId": "n8n.noOp",
+      "version": "1",
+      "risk": "transform",
+      "applications": ["n8n.local"],
+      "runtimeBindings": [{
+        "runtime": "n8n",
+        "nodeType": "n8n-nodes-base.noOp",
+        "allowedVersions": [1]
+      }]
+    }
+  ]
+}

@@ -40,6 +40,43 @@ def test_sends_json_object_request_to_pinned_chat_completions_model():
     assert request.get_header("Authorization") == "Bearer secret-api-key"
 
 
+def test_sends_strict_json_schema_when_agent_supplies_output_schema():
+    requests = []
+    schema = {
+        "type": "object", "additionalProperties": False,
+        "properties": {"goal": {"type": "string"}},
+    }
+
+    def sender(request, *, timeout):
+        requests.append(json.loads(request.data))
+        return FakeResponse({"choices": [{"message": {"content": '{"goal":"Build"}'}}]})
+
+    model = OpenRouterStructuredModel("model", "key", request_sender=sender)
+    model.generate({"outputSchema": schema}, max_output_tokens=1)
+    assert requests[0]["response_format"] == {
+        "type": "json_schema",
+        "json_schema": {"name": "teachonce_output", "strict": True, "schema": schema},
+    }
+
+
+def test_falls_back_to_json_object_when_provider_rejects_json_schema():
+    requests = []
+
+    def sender(request, *, timeout):
+        requests.append(json.loads(request.data))
+        if len(requests) == 1:
+            raise HTTPError(request.full_url, 400, "Bad Request", {}, None)
+        return FakeResponse({"choices": [{"message": {"content": '{"goal":"Build"}'}}]})
+
+    model = OpenRouterStructuredModel("model", "key", request_sender=sender)
+    assert model.generate(
+        {"outputSchema": {"type": "object"}}, max_output_tokens=1
+    ) == {"goal": "Build"}
+    assert [request["response_format"]["type"] for request in requests] == [
+        "json_schema", "json_object"
+    ]
+
+
 def test_rejects_malformed_json_content():
     model = OpenRouterStructuredModel(
         "google/gemma-4-31b-it:free",

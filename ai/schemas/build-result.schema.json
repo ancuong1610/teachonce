@@ -70,9 +70,21 @@
           "title": "Corpusversions",
           "type": "array"
         },
+        "mcpCatalogHash": {
+          "default": "",
+          "title": "Mcpcataloghash",
+          "type": "string"
+        },
         "mcpMetadataVersion": {
           "title": "Mcpmetadataversion",
           "type": "string"
+        },
+        "mcpNodeTypeIds": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Mcpnodetypeids",
+          "type": "array"
         },
         "mcpToolContractVersion": {
           "title": "Mcptoolcontractversion",

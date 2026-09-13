@@ -1,7 +1,7 @@
 from collections.abc import Mapping
 from typing import Any, Literal, Protocol
 
-from pydantic import Field, JsonValue
+from pydantic import Field, JsonValue, field_validator, model_validator
 
 from .contracts.common import ContractModel
 from .contracts.n8n_mcp import NodeCatalog, NodeDefinition
@@ -25,16 +25,55 @@ class RetrievedSource(ContractModel):
     content: str
 
 
+class CapabilityRuntimeBinding(ContractModel):
+    runtime: Literal["n8n"]
+    node_type: str
+    allowed_versions: list[int | float] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def validate_binding(self):
+        if not self.node_type.strip():
+            raise ValueError("runtime binding nodeType must not be blank")
+        if len(set(self.allowed_versions)) != len(self.allowed_versions):
+            raise ValueError("duplicate allowed version")
+        return self
+
+
 class CapabilityDefinition(ContractModel):
     capability_id: str
     version: str
     risk: Literal["read", "transform", "control", "write"]
     credential_type: str | None = None
+    applications: list[str] = Field(default_factory=list)
+    runtime_bindings: list[CapabilityRuntimeBinding] = Field(default_factory=list)
+
+    @field_validator("applications", mode="before")
+    @classmethod
+    def normalize_applications(cls, value):
+        return [application.strip().lower().rstrip(".") for application in (value or [])]
+
+    @model_validator(mode="after")
+    def validate_capability(self):
+        if any(not application.strip() for application in self.applications):
+            raise ValueError("application must not be blank")
+        if len(set(self.applications)) != len(self.applications):
+            raise ValueError("duplicate application")
+        keys = [(binding.runtime, binding.node_type) for binding in self.runtime_bindings]
+        if len(set(keys)) != len(keys):
+            raise ValueError("duplicate runtime binding")
+        return self
 
 
 class CapabilityCatalogSnapshot(ContractModel):
     catalog_version: str
     capabilities: list[CapabilityDefinition] = Field(max_length=1_000)
+
+    @model_validator(mode="after")
+    def validate_catalog(self):
+        ids = [capability.capability_id for capability in self.capabilities]
+        if len(set(ids)) != len(ids):
+            raise ValueError("duplicate capabilityId")
+        return self
 
 
 class PlanningPolicyRule(ContractModel):

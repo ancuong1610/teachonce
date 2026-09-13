@@ -1,15 +1,17 @@
 import argparse
 import json
 import os
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
+from .adapters.local_n8n_mcp import LocalN8nMcpClient
 from .adapters.openrouter import OpenRouterStructuredModel
 from .backend_packet import adapt_backend_packet
 from .build import BuildService
-from .contracts.build_result import BuildContext, BuildResult
+from .contracts.build_result import BuildContext, BuildDiagnostic, BuildResult
 from .contracts.runtime_profile import TargetRuntimeProfile
 from .contracts.workflow_draft import (
     WorkflowConfirmation,
@@ -18,14 +20,16 @@ from .contracts.workflow_draft import (
     workflow_draft_hash,
 )
 from .contracts.workflow_ir_v2 import FinalizationResult
-from .plan import PlanService, finalize_workflow
+from .plan import PlanContextLimitError, PlanModelError, PlanService, finalize_workflow
 from .ports import (
     CapabilityCatalogSnapshot,
     PlanningPolicySnapshot,
+    ReadOnlyN8nMcpPort,
     RetrievalPort,
     RetrievedSource,
     StructuredModelPort,
 )
+from .review_profile import create_review_profile
 from .runtime import (
     _IMPORT_PROFILE,
     LocalN8nCliRuntime,
@@ -165,6 +169,7 @@ class LocalPipelineDependencies:
     profile: TargetRuntimeProfile
     runtime: N8nImportRuntimePort
     corpus_version: str
+    mcp: ReadOnlyN8nMcpPort | None = None
 
 
 @dataclass(frozen=True)
@@ -176,9 +181,13 @@ class LocalPipelineResult:
     runtime_import: RuntimeImportResult | None
 
 
-def load_local_dependencies(*, model_fixture: bool = False) -> LocalPipelineDependencies:
-    catalog = CapabilityCatalogSnapshot.model_validate(_load_json("local-catalog.json"))
-    policy = PlanningPolicySnapshot.model_validate(_load_json("local-policy.json"))
+def load_local_dependencies(
+    *, model_fixture: bool = False, review_only: bool = False
+) -> LocalPipelineDependencies:
+    catalog_name = "gmail-to-sheets-review-catalog.json" if review_only else "local-catalog.json"
+    policy_name = "gmail-to-sheets-review-policy.json" if review_only else "local-policy.json"
+    catalog = CapabilityCatalogSnapshot.model_validate(_load_json(catalog_name))
+    policy = PlanningPolicySnapshot.model_validate(_load_json(policy_name))
     retrieval_payload = _load_json("local-retrieval.json")
     corpus_version = retrieval_payload["corpusVersion"]
     retrieval = FixtureRetrieval([
@@ -223,6 +232,8 @@ def run_plan(
         return draft
     if mode != "auto-confirm":
         raise ValueError("mode must be manual or auto-confirm")
+    if draft.readiness.status != "confirmable":
+        return draft
     confirmation = WorkflowConfirmation(
         schemaVersion="2.0.0",
         confirmationId="confirm_local",
@@ -244,6 +255,7 @@ def run_local_pipeline(
     output_dir: Path,
     dependencies: LocalPipelineDependencies,
     import_inactive: bool = False,
+    review_only: bool = False,
 ) -> LocalPipelineResult:
     with packet_path.open(encoding="utf-8") as source:
         packet = adapt_backend_packet(json.load(source))
@@ -256,7 +268,7 @@ def run_local_pipeline(
         return LocalPipelineResult("draft", draft_path, None, None, None)
 
     return _build_finalization(
-        result, dependencies=dependencies, import_inactive=import_inactive
+        result, dependencies=dependencies, import_inactive=import_inactive, review_only=review_only
     )
 
 
@@ -265,18 +277,34 @@ def _build_finalization(
     *,
     dependencies: LocalPipelineDependencies,
     import_inactive: bool,
+    review_only: bool = False,
 ) -> LocalPipelineResult:
-    build = BuildService(dependencies.model, _BUILD_SKILL).build(
-        finalization.ir,
-        dependencies.profile,
-        BuildContext(corpusVersion=dependencies.corpus_version),
-        build_id="build_local",
-    )
+    with (nullcontext(dependencies.mcp) if dependencies.mcp is not None
+          else LocalN8nMcpClient()) as mcp:
+        profile = (
+            create_review_profile(dependencies.catalog, mcp)
+            if review_only
+            else dependencies.profile
+        )
+        build = BuildService(dependencies.model, _BUILD_SKILL, mcp).build(
+            finalization.ir,
+            profile,
+            BuildContext(corpusVersion=dependencies.corpus_version),
+            build_id="build_local",
+            capability_catalog=dependencies.catalog,
+        )
     if not build.importable:
         return LocalPipelineResult("build_failed", None, finalization, build, None)
     if not import_inactive:
         return LocalPipelineResult("built", None, finalization, build, None)
-    runtime_import = dependencies.runtime.import_inactive(build.workflow)
+    runtime_import = dependencies.runtime.import_inactive(build.workflow, profile)
+    if runtime_import.imported and review_only:
+        runtime_import.diagnostics.append(
+            BuildDiagnostic(
+                severity="warning", code="REVIEW_ONLY_ARTIFACT",
+                message="Imported inactive review-only artifact",
+            )
+        )
     stage = "imported" if runtime_import.imported else "runtime_failed"
     return LocalPipelineResult(stage, None, finalization, build, runtime_import)
 
@@ -318,6 +346,54 @@ def _write_result(output_dir: Path, result: LocalPipelineResult) -> dict[str, ob
     return payload
 
 
+def _write_failure(
+    output_dir: Path,
+    code: str,
+    message: str,
+    plan_diagnostics: list[dict[str, object]] | None = None,
+) -> dict[str, object]:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "stage": "failed",
+        "draftPath": None,
+        "diagnostics": [{
+            "severity": "error", "code": code, "message": message,
+            **({"planDiagnostics": plan_diagnostics} if plan_diagnostics is not None else {}),
+        }],
+    }
+    with (output_dir / "result.json").open("w", encoding="utf-8") as destination:
+        json.dump(payload, destination, indent=2)
+    return payload
+
+
+def _plan_diagnostics(error: PlanModelError) -> list[dict[str, object]]:
+    try:
+        diagnostics = json.loads(str(error))
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(diagnostics, list):
+        return []
+    safe = []
+    for diagnostic in diagnostics[:20]:
+        if not isinstance(diagnostic, dict):
+            continue
+        location = diagnostic.get("location", [])
+        kind = diagnostic.get("type")
+        message = diagnostic.get("message")
+        if (
+            not isinstance(location, list)
+            or not isinstance(kind, str)
+            or not isinstance(message, str)
+        ):
+            continue
+        safe.append({
+            "location": [part if isinstance(part, int) else "<field>" for part in location[:8]],
+            "type": kind[:64],
+            "message": message[:200],
+        })
+    return safe
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Create an inactive local n8n workflow draft.")
     parser.add_argument("--packet", type=Path, required=True)
@@ -326,6 +402,7 @@ def _parser() -> argparse.ArgumentParser:
     mode.add_argument("--auto-confirm", action="store_true")
     parser.add_argument("--confirmation", type=Path)
     parser.add_argument("--import-inactive", action="store_true")
+    parser.add_argument("--review-only", action="store_true")
     parser.add_argument("--model-fixture", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--output-dir", type=Path, default=Path("local-pipeline-output"))
     return parser
@@ -338,15 +415,20 @@ def main(arguments: list[str] | None = None) -> int:
         parser.error("--confirmation requires --manual-review")
     if args.import_inactive and args.manual_review and not args.confirmation:
         parser.error("--import-inactive requires confirmation or --auto-confirm")
+    if args.review_only and not args.import_inactive:
+        parser.error("--review-only requires --import-inactive")
 
     try:
-        dependencies = load_local_dependencies(model_fixture=args.model_fixture)
+        dependencies = load_local_dependencies(
+            model_fixture=args.model_fixture, review_only=args.review_only
+        )
         if args.confirmation:
             draft = _load_draft(args.output_dir / "workflow-draft.json")
             result = _build_finalization(
                 finalize_workflow(draft, _load_confirmation(args.confirmation)),
                 dependencies=dependencies,
                 import_inactive=args.import_inactive,
+                review_only=args.review_only,
             )
         else:
             result = run_local_pipeline(
@@ -355,10 +437,39 @@ def main(arguments: list[str] | None = None) -> int:
                 output_dir=args.output_dir,
                 dependencies=dependencies,
                 import_inactive=args.import_inactive,
+                review_only=args.review_only,
             )
         payload = _write_result(args.output_dir, result)
-    except (OSError, ValueError):
-        print(json.dumps({"stage": "failed", "diagnostics": ["local pipeline failed"]}))
+    except PlanModelError as error:
+        message = str(error)
+        safe_message = (
+            message
+            if message.startswith("OpenRouter ")
+            else "Plan model generation or validation failed"
+        )
+        print(json.dumps(_write_failure(
+            args.output_dir,
+            "PLAN_MODEL_FAILED",
+            safe_message,
+            _plan_diagnostics(error),
+        )))
+        return 1
+    except PlanContextLimitError:
+        print(json.dumps(_write_failure(
+            args.output_dir, "PLAN_CONTEXT_LIMIT", "Plan request exceeded the local safety limit"
+        )))
+        return 1
+    except RuntimeError:
+        print(json.dumps(_write_failure(
+            args.output_dir, "LOCAL_MCP_FAILED", "Local MCP discovery or validation failed"
+        )))
+        return 1
+    except (OSError, ValueError, ExceptionGroup):
+        print(json.dumps(_write_failure(
+            args.output_dir,
+            "PIPELINE_INPUT_FAILED",
+            "Local pipeline input or configuration is invalid",
+        )))
         return 1
 
     print(json.dumps(payload))

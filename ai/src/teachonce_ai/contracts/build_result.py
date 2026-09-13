@@ -103,6 +103,8 @@ class BuildProvenance(ContractModel):
     retrieved_template_ids: list[str]
     mcp_tool_contract_version: str
     mcp_metadata_version: str
+    mcp_catalog_hash: str = ""
+    mcp_node_type_ids: list[str] = Field(default_factory=list)
     target_profile_version: str
     checker_version: str
     prohibited_policy_version: str

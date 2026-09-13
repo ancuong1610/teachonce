@@ -97,9 +97,13 @@ def check_workflow(
             )
 
         _check_secret_material(node, node_path, add)
+        _check_runtime_resource_ids(node.get("parameters"), f"{node_path}/parameters", add)
 
         node_type = node.get("type")
         if not isinstance(node_type, str):
+            continue
+        if profile.artifact_mode == "review" and node_type not in profile.known_node_versions:
+            add("error", "NODE_TYPE_PROHIBITED", "Node type is prohibited", f"{node_path}/type")
             continue
         if node_type in profile.prohibited_node_types:
             add("error", "NODE_TYPE_PROHIBITED", "Node type is prohibited", f"{node_path}/type")
@@ -174,6 +178,24 @@ def check_workflow(
                         )
 
     return diagnostics
+
+
+def _check_runtime_resource_ids(value, path: str, add) -> None:
+    if isinstance(value, Mapping):
+        for key, nested in value.items():
+            nested_path = f"{path}/{_pointer_part(key)}"
+            normalized = "".join(character for character in str(key).lower() if character.isalnum())
+            if normalized.endswith("id") and nested not in (None, "", [], {}):
+                add(
+                    "error",
+                    "RUNTIME_RESOURCE_ID_PROHIBITED",
+                    "Runtime resource IDs are prohibited",
+                    nested_path,
+                )
+            _check_runtime_resource_ids(nested, nested_path, add)
+    elif isinstance(value, list):
+        for index, nested in enumerate(value):
+            _check_runtime_resource_ids(nested, f"{path}/{index}", add)
 
 
 def _check_secret_material(value: Any, path: str, add: Any) -> None:

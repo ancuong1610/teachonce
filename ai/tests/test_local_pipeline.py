@@ -4,7 +4,9 @@ import sys
 from pathlib import Path
 
 import pytest
+from test_local_n8n_catalog import ExportingRunner
 
+from teachonce_ai.adapters.local_n8n_catalog import LocalN8nCatalog
 from teachonce_ai.contracts.build_result import BuildDiagnostic
 from teachonce_ai.contracts.runtime_profile import TargetRuntimeProfile
 from teachonce_ai.contracts.workflow_draft import (
@@ -183,7 +185,7 @@ class FixtureRuntime:
         self.calls = []
         self.result = result or RuntimeImportResult(imported=True, diagnostics=[])
 
-    def import_inactive(self, workflow):
+    def import_inactive(self, workflow, profile):
         self.calls.append(workflow)
         return self.result
 
@@ -199,6 +201,12 @@ def dependencies(*, model=None, runtime=None):
         profile=PROFILE,
         runtime=runtime or FixtureRuntime(),
         corpus_version="local-1",
+        mcp=LocalN8nCatalog(ExportingRunner([
+            {"name": "n8n-nodes-base.manualTrigger", "version": 1,
+             "displayName": "Manual Trigger", "group": ["trigger"], "properties": []},
+            {"name": "n8n-nodes-base.noOp", "version": 1,
+             "displayName": "No Operation", "group": ["transform"], "properties": []},
+        ])),
     )
 
 
@@ -217,6 +225,16 @@ def test_manual_mode_stops_after_draft(tmp_path):
     assert result.finalization is None
     assert result.build is None
     assert fixtures.runtime.calls == []
+
+
+def test_review_only_dependencies_load_gmail_and_sheets_capabilities():
+    from teachonce_ai.local_pipeline import load_local_dependencies
+
+    dependencies = load_local_dependencies(model_fixture=True, review_only=True)
+
+    assert {
+        capability.capability_id for capability in dependencies.catalog.capabilities
+    } >= {"gmail.email_received", "gmail.get_attachment", "google_sheets.append_rows"}
 
 
 def test_auto_confirm_builds_and_imports_only_when_requested(tmp_path):
@@ -248,6 +266,36 @@ def test_auto_confirm_builds_and_imports_only_when_requested(tmp_path):
     assert imported.stage == "imported"
     assert len(imported.runtime_import.diagnostics) == 0
     assert import_fixtures.runtime.calls == [imported.build.workflow]
+
+
+def test_auto_confirm_saves_blocked_draft_without_building_or_importing(tmp_path):
+    blocked = json.loads(json.dumps(DRAFT_CONTENT))
+    blocked["readiness"] = {
+        "status": "confirmable",
+        "issues": [{
+            "issueId": "issue_filter", "severity": "blocking", "message": "Filter unresolved",
+        }],
+    }
+    model = FixtureModel()
+
+    def generate(request, *, max_output_tokens):
+        return blocked if "packet" in request else BUILD_CANDIDATE
+
+    model.generate = generate
+    runtime = FixtureRuntime()
+    from teachonce_ai.local_pipeline import run_local_pipeline
+
+    result = run_local_pipeline(
+        PACKET_PATH,
+        mode="auto-confirm",
+        import_inactive=True,
+        output_dir=tmp_path,
+        dependencies=dependencies(model=model, runtime=runtime),
+    )
+
+    assert result.stage == "draft"
+    assert result.draft_path.exists()
+    assert runtime.calls == []
 
 
 def test_auto_confirm_uses_local_actor_and_utc_confirmation(tmp_path, monkeypatch):
@@ -407,8 +455,10 @@ def test_cli_manual_review_uses_fixture_dependencies_and_writes_result(tmp_path)
     }
 
 
-def test_cli_manual_confirmation_finalizes_persisted_draft(tmp_path):
+def test_cli_manual_confirmation_finalizes_persisted_draft(tmp_path, monkeypatch):
     from teachonce_ai.local_pipeline import main
+    monkeypatch.setattr("teachonce_ai.local_pipeline.load_local_dependencies",
+                        lambda **_: dependencies())
 
     assert main([
         "--packet", str(PACKET_PATH),
@@ -456,3 +506,88 @@ def test_cli_rejects_invalid_mode_combinations(arguments):
         main(arguments)
 
     assert error.value.code == 2
+
+
+@pytest.mark.parametrize(
+    ("error", "code"), [
+        (ValueError("bad input"), "PIPELINE_INPUT_FAILED"),
+        (RuntimeError("private MCP detail"), "LOCAL_MCP_FAILED"),
+    ],
+)
+def test_cli_returns_safe_phase_diagnostic_for_uncaught_errors(tmp_path, monkeypatch, error, code):
+    import teachonce_ai.local_pipeline as pipeline
+
+    def fail_dependencies(**_):
+        raise error
+
+    monkeypatch.setattr(pipeline, "load_local_dependencies", fail_dependencies)
+    assert pipeline.main([
+        "--packet", str(PACKET_PATH), "--auto-confirm", "--model-fixture",
+        "--output-dir", str(tmp_path),
+    ]) == 1
+    assert json.loads((tmp_path / "result.json").read_text())["diagnostics"][0]["code"] == code
+
+
+def test_cli_returns_plan_failure_code_without_model_detail(tmp_path, monkeypatch):
+    import teachonce_ai.local_pipeline as pipeline
+    from teachonce_ai.plan import PlanModelError
+
+    monkeypatch.setattr(pipeline, "load_local_dependencies", lambda **_: dependencies())
+    def fail_plan(*args, **kwargs):
+        raise PlanModelError(json.dumps([
+            {"location": ["steps", 0], "type": "model_output_error",
+             "message": "model used an untrusted capability/version pair"}
+        ]))
+
+    monkeypatch.setattr(pipeline, "run_local_pipeline", fail_plan)
+    assert pipeline.main([
+        "--packet", str(PACKET_PATH), "--auto-confirm", "--model-fixture",
+        "--output-dir", str(tmp_path),
+    ]) == 1
+    diagnostic = json.loads((tmp_path / "result.json").read_text())["diagnostics"][0]
+    assert diagnostic["code"] == "PLAN_MODEL_FAILED"
+    assert diagnostic["planDiagnostics"] == [{
+        "location": ["<field>", 0], "type": "model_output_error",
+        "message": "model used an untrusted capability/version pair",
+    }]
+
+
+def test_cli_does_not_expose_non_json_plan_error_message(tmp_path, monkeypatch):
+    import teachonce_ai.local_pipeline as pipeline
+    from teachonce_ai.plan import PlanModelError
+
+    monkeypatch.setattr(pipeline, "load_local_dependencies", lambda **_: dependencies())
+    monkeypatch.setattr(
+        pipeline,
+        "run_local_pipeline",
+        lambda *args, **kwargs: (_ for _ in ()).throw(PlanModelError("private model response")),
+    )
+    pipeline.main([
+        "--packet", str(PACKET_PATH), "--auto-confirm", "--model-fixture",
+        "--output-dir", str(tmp_path),
+    ])
+    diagnostic = json.loads((tmp_path / "result.json").read_text())["diagnostics"][0]
+    assert diagnostic["planDiagnostics"] == []
+    assert "private" not in str(diagnostic)
+
+
+def test_cli_exposes_known_semantic_validation_rule_without_input(tmp_path, monkeypatch):
+    import teachonce_ai.local_pipeline as pipeline
+    from teachonce_ai.plan import PlanModelError
+
+    monkeypatch.setattr(pipeline, "load_local_dependencies", lambda **_: dependencies())
+    error = PlanModelError(json.dumps([{
+        "location": ["steps", 0, "provenance", 0], "type": "value_error",
+        "message": "observed provenance has invalid reference family",
+    }]))
+    monkeypatch.setattr(
+        pipeline, "run_local_pipeline", lambda *args, **kwargs: (_ for _ in ()).throw(error)
+    )
+    pipeline.main([
+        "--packet", str(PACKET_PATH), "--auto-confirm", "--model-fixture",
+        "--output-dir", str(tmp_path),
+    ])
+    diagnostic = json.loads((tmp_path / "result.json").read_text())["diagnostics"][0]
+    assert diagnostic["planDiagnostics"][0]["message"] == (
+        "observed provenance has invalid reference family"
+    )
