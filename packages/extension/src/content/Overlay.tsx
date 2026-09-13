@@ -241,6 +241,25 @@ export function Overlay() {
         </div>
       )}
 
+      {/* Recorder Ready Hint 173:1987 — only before a session starts; Live
+          Session 70:119 does not draw it. */}
+      {!live && !counting && (
+        <div className="to-ready-hint">
+          <span className="to-ready-title">Ready to teach</span>
+          <span className="to-ready-desc">Open the target page, then press Start.</span>
+        </div>
+      )}
+
+      {/* TeachOnce / Context Hint 173:1944. Drawn inside the page in both
+          frames, but the overlay cannot place anything inside someone else's
+          layout, so it anchors to the viewport corner it sits in. It says what
+          is and is not being captured, so it stays up for the whole session. */}
+      {!counting && (
+        <div className="to-context-hint">
+          Recording only this Chrome tab · Sensitive fields are redacted
+        </div>
+      )}
+
       <div className="to-root">
         {/* Compact 412 (Idle/Inert) vs live 492: the REC pill is 76 + 4 gap = 80,
             exactly the delta, so width is the only thing that moves. */}

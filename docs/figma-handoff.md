@@ -421,6 +421,34 @@ modal with no exit is a trap.
 **Workflow Manager is complete**: `56:2`, `156:1452`, `156:1508`, `156:1564`,
 `156:1620`, `161:1701`, `161:1757`, `161:1813`, `161:1869`, `173:1693`, `173:1786`.
 
+### Recorder screens
+
+**Ready to Teach `173:1879`.** Only three things in this frame belong to
+TeachOnce: the toolbar instance `173:1946` (already built, and already the right
+412 compact width), Recorder Ready Hint `173:1987`, and Context Hint `173:1944`.
+Everything else — the Chrome tab bar, the address bar, the Orbit sidebar and
+member table — is the page being recorded and the browser's own chrome. None of
+it is ours to draw. That distinction is the same one the removed `WindowFrame`
+got wrong.
+
+- Ready Hint shows only before a session; Live Session `70:119` does not draw it.
+- Context Hint stays up through the whole session — `70:119` still shows it — and
+  it is what tells the user the capture is one tab and that fields are redacted.
+- The frame places Context Hint inside the recorded page's layout. An overlay
+  cannot put anything inside someone else's layout, so it anchors to the viewport
+  corner it occupies.
+- Ready Hint hides below 1131px. The toolbar is centred at 412, so it needs
+  412 + 2x(330 + 30) to sit beside it; the hint is a sentence of guidance and the
+  toolbar is what has to survive a narrow page.
+- `:host { all: initial }` resets to the browser's serif default, so every root
+  the overlay mounts has to be named in the font rule. The two new hints were not,
+  and rendered in serif until they were added.
+
+**Live Session `70:119`** is the live toolbar plus the Context Hint, both built.
+**Countdown `86:240` / `86:287` / `86:334`** are the 3, 2 and 1 frames of Record
+Countdown `30:98`, built in step 3b.
+
+
 
 
 

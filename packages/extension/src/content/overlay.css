@@ -38,10 +38,16 @@
   all: initial;
 }
 
+/* :host resets everything with `all: initial`, which lands on the browser's
+   serif default. Every root the overlay mounts has to be listed here or it
+   inherits that instead of the product font. */
 .to-root,
 .to-root *,
 .to-countdown,
-.to-countdown * {
+.to-countdown *,
+.to-ready-hint,
+.to-ready-hint *,
+.to-context-hint {
   box-sizing: border-box;
   font-family: var(--font);
 }
@@ -339,4 +345,78 @@
   .to-action:active:not(:disabled),
   .to-toggle:active:not(:disabled) { transform: none; }
   .to-count-halo { display: none; }
+}
+
+/* ---------- Recorder Ready Hint 173:1987 ---------- */
+
+/* 330x72 at the top right, level with the toolbar. */
+.to-ready-hint {
+  position: fixed;
+  top: 14px;
+  right: 30px;
+  z-index: 2147483647;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  width: 330px;
+  height: 72px;
+  padding: 12px 16px;
+  border: 1px solid #d7dde6;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.88);
+  /* Figma blur 12; its background-blur radius runs about twice the CSS one. */
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 12px 28px rgba(13, 18, 26, 0.12);
+  box-sizing: border-box;
+}
+
+.to-ready-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 16px;
+  color: #1d2433;
+}
+
+.to-ready-desc {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 15px;
+  color: #667085;
+}
+
+/* The toolbar is centred and 412 wide, so the hint needs 412 + 2x(330 + 30)
+   to sit beside it without touching. Below that it goes: it is a sentence of
+   guidance, and the toolbar is the thing that has to survive a narrow page. */
+@media (max-width: 1131px) {
+  .to-ready-hint {
+    display: none;
+  }
+}
+
+/* ---------- Context Hint 173:1944 ---------- */
+
+.to-context-hint {
+  position: fixed;
+  left: 24px;
+  bottom: 24px;
+  z-index: 2147483647;
+  padding: 12px 14px;
+  border: 1px solid #dde2ea;
+  border-radius: 11px;
+  background: #f7f8fa;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 16px;
+  color: #667085;
+  box-sizing: border-box;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .to-ready-hint {
+    background: #ffffff;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
