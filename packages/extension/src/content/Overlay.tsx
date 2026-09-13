@@ -65,6 +65,52 @@ function nextFrames(): Promise<void> {
   );
 }
 
+/* ---------- countdown numeral placement ----------
+   The numeral, its ring and its halo share one 240-unit SVG stage, so they
+   scale together at every viewport size. The numeral is centred on its ink,
+   not its line box: where a digit sits inside its line box depends on the
+   font, which differs by OS and page, and a fixed offset left it visibly low
+   on some pages. Must match --font in overlay.css. */
+const COUNT_FONT =
+  '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
+const STAGE = 240;
+const COUNT_SIZE = 196; // 190px at the 232px Figma stage
+const inkCache = new Map<
+  string,
+  { x: number; y: number; anchor: "start" | "middle" }
+>();
+
+function inkCentre(text: string) {
+  const hit = inkCache.get(text);
+  if (hit) return hit;
+  const c = STAGE / 2;
+  // Fallback if canvas is unavailable: middle anchor, digit height ~0.72em.
+  let pos: { x: number; y: number; anchor: "start" | "middle" } = {
+    x: c,
+    y: c + COUNT_SIZE * 0.36,
+    anchor: "middle",
+  };
+  try {
+    const ctx = document.createElement("canvas").getContext("2d");
+    if (ctx) {
+      ctx.font = `400 ${COUNT_SIZE}px ${COUNT_FONT}`;
+      const m = ctx.measureText(text);
+      if (m.actualBoundingBoxAscent > 0) {
+        // Ink spans [x - left, x + right] and [y - ascent, y + descent].
+        pos = {
+          x: c - (m.actualBoundingBoxRight - m.actualBoundingBoxLeft) / 2,
+          y: c + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2,
+          anchor: "start",
+        };
+      }
+    }
+  } catch {
+    /* keep the fallback */
+  }
+  inkCache.set(text, pos);
+  return pos;
+}
+
 /** Null means the shot was refused — never fabricate a placeholder as evidence. */
 async function grabShot(): Promise<string | null> {
   try {
@@ -521,30 +567,43 @@ export function Overlay() {
     <>
       {counting && (
         <div className="to-countdown" role="status">
-          <span
-            key={`halo-${countValue}`}
-            className="to-count-halo"
-            aria-hidden="true"
-          />
-          {/* Drains once per numeral, so the wait has a visible shape. */}
-          <svg
-            className="to-count-ring"
-            viewBox="0 0 240 240"
-            aria-hidden="true"
-          >
-            <circle className="to-count-track" cx="120" cy="120" r="112" />
-            <circle
-              key={`ring-${countValue}`}
-              className="to-count-progress"
-              cx="120"
-              cy="120"
-              r="112"
-              pathLength={100}
+          <div className="to-count-stage">
+            <span
+              key={`halo-${countValue}`}
+              className="to-count-halo"
+              aria-hidden="true"
             />
-          </svg>
-          <span key={`n-${countValue}`} className="to-count">
-            {countValue || 3}
-          </span>
+            <svg className="to-count-svg" viewBox={`0 0 ${STAGE} ${STAGE}`}>
+              {/* Drains once per numeral, so the wait has a visible shape. */}
+              <circle className="to-count-track" cx="120" cy="120" r="112" />
+              <circle
+                key={`ring-${countValue}`}
+                className="to-count-progress"
+                cx="120"
+                cy="120"
+                r="112"
+                pathLength={100}
+                transform="rotate(-90 120 120)"
+              />
+              {(() => {
+                const text = String(countValue || 3);
+                const p = inkCentre(text);
+                return (
+                  <text
+                    key={`n-${countValue}`}
+                    className="to-count"
+                    x={p.x}
+                    y={p.y}
+                    textAnchor={p.anchor}
+                    fontFamily={COUNT_FONT}
+                    fontSize={COUNT_SIZE}
+                  >
+                    {text}
+                  </text>
+                );
+              })()}
+            </svg>
+          </div>
           <span className="to-count-title">
             {preRecording ? "Ready to record" : "Ready to re-record"}
           </span>

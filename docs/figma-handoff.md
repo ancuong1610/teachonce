@@ -476,6 +476,14 @@ Requested by the product owner after step 7, and a deliberate departure from `19
   and Capture confirmations send one green ripple outward; a successful Capture
   flashes the page white for 380ms — started after the shot, so never in it. None
   are drawn in Figma; all are removed under reduced motion (the ring stays static).
+- **Countdown numeral centring.** The numeral was placed by a fixed line box and
+  the halo/ring by a fixed `translateY(-54px)`; where a digit sits in its line box
+  depends on the font, so on some pages it sat visibly below the ring's centre.
+  Numeral, ring and halo now share one 240-unit SVG stage (232px, shrinking with
+  `clamp(150px, 32vmin, 232px)` on short screens), and each digit is placed by its
+  ink bounds from `canvas.measureText`. Measured by pixels on example.com, github.com
+  and vi.wikipedia.org at 1280x800, 1920x1080, 1024x600 and 800x480: every numeral's
+  ink centre is within 1px of the ring's centre.
 - **Host isolation.** Shadow DOM does not protect the host element itself.
   example.com styles every `div` at 80% opacity, which dimmed the whole toolbar
   grey. The host is now a `<teachonce-overlay>` custom element with `!important`

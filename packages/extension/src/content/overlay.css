@@ -458,11 +458,28 @@
   pointer-events: auto;
 }
 
-/* Glass Halo 30:12 — a 250px soft bloom behind the numeral. */
+/* Numeral, ring and halo share this square, so they stay concentric and scale
+   together: 232px on ordinary screens, smaller on short or narrow ones. */
+.to-count-stage {
+  position: relative;
+  flex: none;
+  width: clamp(150px, 32vmin, 232px);
+  aspect-ratio: 1;
+}
+
+.to-count-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+/* Glass Halo 30:12 — a 250px soft bloom behind the numeral (250/232). */
 .to-count-halo {
   position: absolute;
-  width: 250px;
-  height: 250px;
+  inset: -3.9%;
   border-radius: 50%;
   background: radial-gradient(
     circle,
@@ -470,7 +487,6 @@
     rgba(255, 255, 255, 0.07) 45%,
     rgba(255, 255, 255, 0) 70%
   );
-  transform: translateY(-54px);
   pointer-events: none;
   animation: to-halo 700ms var(--ease-out) backwards;
 }
@@ -478,7 +494,7 @@
 @keyframes to-halo {
   from {
     opacity: 0;
-    transform: translateY(-54px) scale(0.7);
+    transform: scale(0.7);
   }
 }
 
@@ -488,17 +504,7 @@
   }
 }
 
-/* A thin ring around the numeral that drains over each 700ms tick. Same
-   centre as the halo. */
-.to-count-ring {
-  position: absolute;
-  width: 232px;
-  height: 232px;
-  transform: translateY(-54px) rotate(-90deg);
-  pointer-events: none;
-  overflow: visible;
-}
-
+/* A thin ring around the numeral that drains over each 700ms tick. */
 .to-count-track,
 .to-count-progress {
   fill: none;
@@ -525,14 +531,14 @@
 }
 
 /* 30:13 — Inter Regular, not semibold. */
+/* An SVG <text>: position and size come from Overlay.tsx (ink-centred), so
+   nothing here may move it. The tick scales about the stage centre. */
 .to-count {
-  position: relative;
-  font-size: 190px;
   font-weight: 400;
-  line-height: 210px;
-  color: #ffffff;
-  text-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);
-  font-variant-numeric: tabular-nums;
+  fill: #ffffff;
+  filter: drop-shadow(0 12px 28px rgba(0, 0, 0, 0.28));
+  transform-box: view-box;
+  transform-origin: 50% 50%;
   /* Each numeral settles in from slightly larger — keyed per number. Each one
      is on screen for 700ms, so the entrance must be short and never start
      invisible: at 520ms from opacity 0 the "2" spent most of its life faint. */
@@ -548,7 +554,7 @@
 
 /* 30:14 */
 .to-count-title {
-  margin-top: 9px;
+  margin-top: 16px;
   font-size: 20px;
   font-weight: 500;
   line-height: 28px;
@@ -563,6 +569,7 @@
   line-height: 18px;
   color: rgba(255, 255, 255, 0.8);
   text-align: center;
+  max-width: calc(100vw - 32px);
 }
 
 .to-count-label {
