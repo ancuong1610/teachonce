@@ -544,6 +544,9 @@ function PhaseCard({
           ) : (
             <span className="sp__thumbWindow" aria-hidden="true" />
           )}
+          {/* Saved redaction mask 150:1411 — opaque, because it stands for what
+              was burned into the file rather than for a preview. */}
+          {phase.redacted && <span className="sp__thumbMask" aria-hidden="true" />}
         </span>
 
         <span className="sp__copy">
@@ -574,6 +577,9 @@ function PhaseCard({
             {fmt(phase.durationMs)} · {plural(phase.captureCount, "image")}
           </span>
         </span>
+        {/* Redacted evidence label 150:1412 — the mask is a black rectangle and
+            nothing else; the word is what says it was deliberate. */}
+        {phase.redacted && <span className="sp__redacted">Redacted</span>}
       </button>
 
       {/* Actions 33:71 — only the Selected variant exposes them, and 149:1009

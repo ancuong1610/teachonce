@@ -448,6 +448,38 @@ got wrong.
 **Countdown `86:240` / `86:287` / `86:334`** are the 3, 2 and 1 frames of Record
 Countdown `30:98`, built in step 3b.
 
+### Phase Review screens
+
+**Chrome Tab `73:136`** is the live toolbar, the context hint and Phase Review
+Sidebar Reviewing `36:53` — all three already built.
+
+**Redaction Saved `136:651` and Re-record Complete `150:1080`** add three things:
+
+- **Success toast `136:723`**, one component with two sentences. It lives on the
+  recorded page, not in the panel, so it belongs to the overlay and arrives as a
+  `TEACHONCE_TOAST` message. The overlay raises it itself when a re-record
+  finishes, which is the only one of the two outcomes it can observe.
+- **Saved redaction mask `150:1411`** on the phase card's thumbnail, opaque
+  because it stands for what was burned into the file rather than a preview.
+- **Redacted evidence label `150:1412`**. The mask is a black rectangle and
+  nothing else; the word is what says it was deliberate rather than a rendering
+  fault. `LivePhase.redacted` is new in the shared contract.
+
+Not built, and why:
+
+- **Review focus tint `136:719`** dims the recorded page while the panel is open.
+  The overlay would be dimming someone else's page during their own work. Raised
+  rather than shipped.
+- **Sidebar resize edge `136:720`** is Chrome's own side-panel divider. The
+  browser owns it, the same as the panel's width and its close control.
+
+**Evidence Editing `136:423` and Preview `136:537`** are Evidence Inspector
+`133:436`, built in step 3d — but the two sets disagree about where it lives.
+`133:436` draws it at 1280x720 as a dashboard screen; these frames put it inside
+the tab being recorded. It is currently in the dashboard kit. Raised in
+docs/handover.md.
+
+
 
 
 

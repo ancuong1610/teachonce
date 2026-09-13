@@ -125,6 +125,8 @@ export interface LivePhase {
   durationMs: number;
   /** data-URI thumbnails, newest last. */
   thumbs: string[];
+  /** Evidence for this phase has had a redaction burned into it. */
+  redacted?: boolean;
 }
 
 export interface RecorderState {
@@ -201,7 +203,9 @@ export type ExtensionMessage =
   | { type: "TEACHONCE_CANCEL_RERECORD" }
   | { type: "TEACHONCE_STATE"; state: RecorderState }
   | { type: "TEACHONCE_SESSION"; session: RecordedSession }
-  | { type: "TEACHONCE_QUERY_STATE" };
+  | { type: "TEACHONCE_QUERY_STATE" }
+  /** Success toast 136:723 — a sentence the overlay shows and then drops. */
+  | { type: "TEACHONCE_TOAST"; text: string };
 
 /* --- Phase review --- */
 

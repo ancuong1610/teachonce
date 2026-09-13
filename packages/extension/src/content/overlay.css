@@ -47,7 +47,9 @@
 .to-countdown *,
 .to-ready-hint,
 .to-ready-hint *,
-.to-context-hint {
+.to-context-hint,
+.to-toast,
+.to-toast * {
   box-sizing: border-box;
   font-family: var(--font);
 }
@@ -419,4 +421,34 @@
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
+}
+
+/* ---------- Success toast 136:723 ---------- */
+
+/* 310x48 centred near the bottom of the viewport. Width follows the sentence:
+   150:1080 says something longer than 136:651 in the same component. */
+.to-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 40px;
+  transform: translateX(-50%);
+  z-index: 2147483647;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 15px 26px;
+  border-radius: 14px;
+  background: rgba(19, 27, 24, 0.94);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 16px;
+  color: #ffffff;
+  box-sizing: border-box;
+}
+
+.to-toast-check {
+  font-size: 13px;
+  line-height: 16px;
 }

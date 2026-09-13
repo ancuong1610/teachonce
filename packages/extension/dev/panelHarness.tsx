@@ -94,7 +94,7 @@ const AUTO: LivePhase[] = [
 ];
 
 const NAMED: LivePhase[] = [
-  phase(1, "Open member list", 1, 18_000),
+  { ...phase(1, "Open member list", 1, 18_000), redacted: true },
   phase(2, "Fill the invite form", 2, 42_000),
   phase(3, "Send the invitation", 1, 11_000),
 ];

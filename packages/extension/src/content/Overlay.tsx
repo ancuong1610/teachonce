@@ -52,12 +52,24 @@ export function Overlay() {
   const [preCount, setPreCount] = useState<number | null>(null);
   const preToken = useRef(0);
   const [, setNow] = useState(0);
+  /* Success toast 136:723. One line, then it goes; the panel and the timeline
+     are where a durable record of what happened lives. */
+  const [toast, setToast] = useState<string | null>(null);
+  const toastToken = useRef(0);
 
   const pushState = useCallback((s: RecorderState) => {
     setState(s);
     void chrome.runtime
       ?.sendMessage({ type: "TEACHONCE_STATE", state: s } satisfies ExtensionMessage)
       .catch(() => undefined);
+  }, []);
+
+  const showToast = useCallback((text: string) => {
+    const token = ++toastToken.current;
+    setToast(text);
+    window.setTimeout(() => {
+      if (token === toastToken.current) setToast(null);
+    }, 3200);
   }, []);
 
   const start = useCallback(
@@ -138,8 +150,16 @@ export function Overlay() {
     const phase = rec.getState().phases.find((p) => p.id === phaseId);
     const label = phase ? `Phase ${phase.index} · ${phase.title}` : "";
     const finished = await rec.runCountdown(3, label);
-    if (finished) rec.markPhaseCut();
-  }, []);
+    if (!finished) return;
+    rec.markPhaseCut();
+    /* 150:1080 — the only re-record outcome the overlay can report on its own. */
+    if (phase) {
+      const shots = phase.captureCount;
+      showToast(
+        `Phase ${phase.index} re-recorded · ${shots} ${shots === 1 ? "image" : "images"} updated`,
+      );
+    }
+  }, [showToast]);
 
   const cancelReRecord = useCallback(() => recorderRef.current?.cancelCountdown(), []);
 
@@ -168,6 +188,9 @@ export function Overlay() {
         case "TEACHONCE_CANCEL_RERECORD":
           cancelReRecord();
           break;
+        case "TEACHONCE_TOAST":
+          showToast(msg.text);
+          break;
       }
     };
     const runtimeListener = (raw: unknown) => handle(raw as ExtensionMessage);
@@ -179,7 +202,7 @@ export function Overlay() {
       chrome.runtime?.onMessage?.removeListener(runtimeListener);
       window.removeEventListener("teachonce:control", eventListener);
     };
-  }, [start, stop, phaseCut, capture, rename, reRecord, cancelReRecord]);
+  }, [start, stop, phaseCut, capture, rename, reRecord, cancelReRecord, showToast]);
 
   // Esc cancels a re-record countdown.
   useEffect(() => {
@@ -257,6 +280,16 @@ export function Overlay() {
       {!counting && (
         <div className="to-context-hint">
           Recording only this Chrome tab · Sensitive fields are redacted
+        </div>
+      )}
+
+      {/* Success toast 136:723 / 150:1080 */}
+      {toast && (
+        <div className="to-toast" role="status">
+          <span className="to-toast-check" aria-hidden="true">
+            ✓
+          </span>
+          {toast}
         </div>
       )}
 
