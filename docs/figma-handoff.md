@@ -492,6 +492,38 @@ docs/handover.md.
 
 **Test Lab** — Dev Environment `76:210` (EXTEND) · Running Step `190:1669` · Step Passed `190:1832` · Step Failed `190:2006` · Ready to Lock `190:2177` · Sample Data Edited `191:1787` · Step Re-generated `191:1954` · Workflow Locked `191:2122`.
 
+**Test Lab built — and missed the first time.** Step 5 was reported complete at 22
+screens; these eight make the brief's 30. The eight frames are one lifecycle, so
+Test Lab is a state machine driven by the buttons they draw, and every frame is
+reached by clicking rather than by a switch:
+
+Run step → Running `190:1669` → Failed `190:2006` → Re-generate → Re-generated
+`191:1954` → Re-test → Passed `190:1832` → edit the context → Sample Data Edited
+`191:1787` → Run with changes → Run next step → Ready to Lock `190:2177` → Lock →
+Workflow Locked `191:2122`.
+
+Measured at 1600: top bar 72, rail 300, browser 860, panel 440, upper 560, lower
+268 — the `76:210` numbers. The rail uses four `TestStepRow` instances at 260x72.
+Each state's pill, preview status, primary action, correction copy and lock row
+were read back from the DOM and match their frame.
+
+- **Lock stays unavailable until every step passes.** `76:210` draws it lit at 1/4,
+  while the failure and re-generate frames draw it unavailable and `195:5` requires
+  it. The checklist wins; logged in handover.
+- **Detected variables show only the email domain**, as `79:241` does:
+  `member_email · example.test`, never the full address.
+- **The locked state freezes the version**: both text areas become read-only, every
+  action disables and the elapsed clock stops.
+- Below 1280 the sample-data and correction panels become a drawer behind a
+  "Test data" button, and the rail keeps 300 so the fixed rows fit.
+- The sandbox is simulated: step 2 fails on its first run, which is the repair
+  story `190:2006` and `191:1954` tell. No network and no production data.
+
+Three bugs were caught while driving it and fixed: Run step was disabled in the
+failed state though `190:2006` draws it lit; log entries written from the run timer
+stamped the time the run was requested, so two entries 1.2 s apart shared 02:13;
+and at 1024 a 260px rail clipped the rows' LIVE label.
+
 **Journey overview** `259:1876` — the six-step spine: Workflow Library → Create Workflow → Teach in Chrome → Phase Review → Test Lab → Approve & Run. Build in that order.
 
 Navigation contract (`195:2`): "New workflow" opens setup **first**; "Start creating" opens Recorder **Ready**, not a live recording; "Test with sample data" opens Test Lab in a separate dev-environment tab; Back never silently locks changes. New routes go in `router.tsx` and `nav.ts`.
@@ -558,19 +590,18 @@ Five boxes failed on the first pass and were fixed before this table was written
 
 ### Test Lab + release gate
 
-Test Lab was not in the phase B frame list and has not been rebuilt against the
-current file. It is checked as it stands.
+Re-run after Test Lab was rebuilt against `76:210` and its seven states.
 
 | Box | Result | Evidence |
 |---|---|---|
-| Test data is sandbox-only and editable | Pass | inputs editable; "Isolated environment ready" |
-| Running, passed and failed distinct beyond colour | **Partial** | passed carries a check icon, current a dot; no failed state exists on the screen to check |
-| Failure supports note → re-generate → re-test | **Not verifiable** | Add notes and Re-generate exist but do nothing; there is no re-test |
-| Activity log preserves step order and timestamps | Pass | 14:02:01 → 14:02:03 in step order |
-| Lock unavailable until every step passes | Pass | Lock workflow disabled at 1/4 |
-| Locked state freezes the tested version | **Not built** | no locked state exists |
-| No production credential requested or displayed | Pass | masked, disabled, labelled as vault-managed |
-| All linked Figma components remain instances | **Fail** | the step rail is hand-rolled; Test Step Row `75:225` is not used |
+| Test data is sandbox-only and editable | Pass | context editable; helper reads "Sandbox-only values"; email reduced to its domain |
+| Running, passed and failed distinct beyond colour | Pass | Test Step Row carries border, indicator and LIVE label; every log row names its state in words |
+| Failure supports note → re-generate → re-test | Pass | driven end to end: Failed → Re-generate → Re-test step → Passed |
+| Activity log preserves step order and timestamps | Pass, *fixed* | order non-decreasing; re-generate 00:43, re-test pass 00:46 |
+| Lock remains unavailable until every step passes | Pass | disabled at 1/4, 2/4, 3/4 and in failed and re-generated states; enabled at 4/4 |
+| Locked state freezes the tested version | Pass | text areas read-only, all actions disabled, clock stopped |
+| No production credential requested or displayed | Pass | rail shows the account name "Sandbox team account", no secret field |
+| All linked Figma components remain instances | Pass | rail is four `TestStepRow` instances |
 
 ### Implementation rules
 
@@ -583,11 +614,11 @@ current file. It is checked as it stands.
 | Escape closes without saving | Pass | inspector, modal, popovers, drawer |
 | Timer does not announce; state changes use polite live regions | Pass, *fixed* | timer outside any live region; a polite region reads Recorder ready → Recording → Phase cut → Recording |
 | 44x44 minimum hit target | Pass, *fixed* | Icon Button 32 / 36, pager 24, close 32 now carry a 44 hit area |
-| Main content never scales below legible size | **Fail on Test Lab** | at 1024 Test Lab's panes collapse into clipped boxes that each scroll |
+| Main content never scales below legible size | Pass, *fixed* | Test Lab at 1024: rail 300, browser 724, panels in a drawer, no horizontal scroll |
 
-**Not ready for the MR on the Test Lab gate.** Recorder + Review and Workflow
-Manager pass apart from one cross-app handoff. Test Lab fails four boxes because
-it predates this brief.
+**All three checklists pass.** Every box above was measured in the browser or
+read from the code. What remains open is design debt recorded in
+`docs/handover.md`, not a failing acceptance box.
 
 
 ---
