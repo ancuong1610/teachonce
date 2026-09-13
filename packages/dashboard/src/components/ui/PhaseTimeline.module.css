@@ -33,7 +33,9 @@
   display: flex;
   align-items: center;
   flex: 1 1 auto;
-  min-width: 0;
+  /* No min-width: 0. With it a slot could shrink below its 132px step, and at
+     1280 the labels of neighbouring steps drew on top of each other. The
+     connector gives up its space first; after that the lane scrolls. */
 }
 
 .slot:first-child {

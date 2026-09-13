@@ -616,3 +616,12 @@ body {
   line-height: 11px;
   color: #292e36;
 }
+
+/* Reviewing 36:53 — says what unlocks the disabled action, so the state is not
+   a dead end. */
+.sp__footHint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--color-text-meta);
+}

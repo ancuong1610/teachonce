@@ -117,6 +117,16 @@ await sleep(1600);
 await panel.screenshot({ path: join(OUT, "6-sidepanel-review.png") });
 log("7. side panel — review / ready to send");
 
+// --- real clicks: open each phase card so it counts as checked ---
+const cards = panel.locator(".sp__cardSummary");
+const cardCount = await cards.count();
+for (let i = 0; i < cardCount; i++) {
+  await cards.nth(i).click();
+  await sleep(250);
+}
+await panel.screenshot({ path: join(OUT, "6b-sidepanel-ready.png") });
+log(`7b. opened ${cardCount} phase cards — review complete`);
+
 // --- real click: Done — Send ---
 const dashPromise = ctx.waitForEvent("page", { timeout: 15000 }).catch(() => null);
 await panel.getByRole("button", { name: /Done — Send/i }).click();

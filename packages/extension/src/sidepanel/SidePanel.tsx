@@ -80,7 +80,8 @@ const SPECS: Record<PanelState, StateSpec> = {
   },
   failed: {
     title: "Couldn't send workflow",
-    description: "Your reviewed phases are safe. Check the connection and try again.",
+    description:
+      "Your reviewed phases are safe. Check the connection and try again.",
     status: "Send failed",
     tone: "bad",
     cta: "Retry sending",
@@ -98,7 +99,8 @@ const SPECS: Record<PanelState, StateSpec> = {
   },
   "re-recording": {
     title: "Re-recording Phase %p",
-    description: "Repeat only this phase. Earlier and later phases stay unchanged.",
+    description:
+      "Repeat only this phase. Earlier and later phases stay unchanged.",
     status: "Recording",
     tone: "neutral",
     cta: "Finish re-recording",
@@ -107,7 +109,8 @@ const SPECS: Record<PanelState, StateSpec> = {
   /* Not drawn by 36:237. Copy written to match the register of the six. */
   recording: {
     title: "Recording your task",
-    description: "Phases appear here as you work. Stop when the task is finished.",
+    description:
+      "Phases appear here as you work. Stop when the task is finished.",
     status: "Recording",
     tone: "neutral",
     cta: "Stop recording",
@@ -153,8 +156,14 @@ export function SidePanel() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  /* A phase counts as checked once the user has opened its card or renamed it.
+     The first real run (npm run demo:e2e) got stuck here: Send was disabled
+     until every phase was renamed, and nothing said so. */
+  const [checked, setChecked] = useState<Set<string>>(() => new Set());
   const [enabled, setEnabled] = useState(true);
-  const [sendPhase, setSendPhase] = useState<"idle" | "sending" | "failed" | "sent">("idle");
+  const [sendPhase, setSendPhase] = useState<
+    "idle" | "sending" | "failed" | "sent"
+  >("idle");
   const [handoffUrl, setHandoffUrl] = useState<string | null>(null);
   const [, setTick] = useState(0);
 
@@ -166,10 +175,15 @@ export function SidePanel() {
         setHasSession(Boolean(v[SESSION_STORAGE_KEY]));
         setEnabled(v[ENABLED_STORAGE_KEY] !== false);
       });
-    const onChange = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
+    const onChange = (
+      changes: Record<string, chrome.storage.StorageChange>,
+      area: string,
+    ) => {
       if (area !== "local") return;
       if (changes[STATE_STORAGE_KEY])
-        setState((changes[STATE_STORAGE_KEY].newValue as RecorderState) ?? IDLE);
+        setState(
+          (changes[STATE_STORAGE_KEY].newValue as RecorderState) ?? IDLE,
+        );
       if (changes[SESSION_STORAGE_KEY])
         setHasSession(Boolean(changes[SESSION_STORAGE_KEY].newValue));
       if (changes[ENABLED_STORAGE_KEY])
@@ -201,7 +215,20 @@ export function SidePanel() {
     });
   }, [state.phases, state.activePhaseId, state.status]);
 
-  const mode: "start" | "review" = recording || state.phases.length ? "review" : "start";
+  useEffect(() => {
+    if (recording || !selectedId) return;
+    setChecked((prev) =>
+      prev.has(selectedId) ? prev : new Set(prev).add(selectedId),
+    );
+  }, [recording, selectedId]);
+
+  /* A new recording starts the review over. */
+  useEffect(() => {
+    if (recording) setChecked(new Set());
+  }, [recording]);
+
+  const mode: "start" | "review" =
+    recording || state.phases.length ? "review" : "start";
 
   const totalMs = useMemo(() => {
     if (recording && state.startedAt) return Date.now() - state.startedAt;
@@ -209,7 +236,10 @@ export function SidePanel() {
   }, [recording, state.startedAt, state.phases]);
 
   const totalCaptures = state.phases.reduce((a, p) => a + p.captureCount, 0);
-  const needsReview = state.phases.some((p) => AUTO_TITLE.test(p.title));
+  const isChecked = (p: LivePhase) =>
+    checked.has(p.id) || !AUTO_TITLE.test(p.title);
+  const checkedCount = state.phases.filter(isChecked).length;
+  const needsReview = checkedCount < state.phases.length;
 
   /* Order matters: a re-record countdown outranks the send lifecycle, and a
      live recording outranks "reviewing" — you cannot review what is still being
@@ -227,7 +257,9 @@ export function SidePanel() {
   const rePhase = state.phases.find((p) => p.id === state.activePhaseId);
   const spec = SPECS[panel];
   const fill = (t: string) =>
-    t.replace("%n", String(state.phases.length)).replace("%p", String(rePhase?.index ?? 1));
+    t
+      .replace("%n", String(state.phases.length))
+      .replace("%p", String(rePhase?.index ?? 1));
   const ctaLabel = fill(spec.cta);
   /* Only 36:53 (Reviewing) draws a selected card. Everywhere else the list is
      flat, so selection is suppressed rather than carried over. */
@@ -251,7 +283,10 @@ export function SidePanel() {
       return;
     }
     setBusy(true);
-    const res = await send({ type: "TEACHONCE_START", workflowName: name || undefined });
+    const res = await send({
+      type: "TEACHONCE_START",
+      workflowName: name || undefined,
+    });
     setBusy(false);
     if (!res.ok) setError(res.error ?? "Could not start recording.");
   }
@@ -333,7 +368,8 @@ export function SidePanel() {
             </p>
           )}
           <p className="sp__note">
-            Inputs are masked and blocked regions are skipped before anything is stored.
+            Inputs are masked and blocked regions are skipped before anything is
+            stored.
           </p>
         </div>
 
@@ -344,8 +380,13 @@ export function SidePanel() {
               Ready
             </span>
           </div>
-          <button className="sp__send" disabled={busy} onClick={() => void start()}>
-            <Icon name="record" size={15} /> {busy ? "Starting…" : "Start recording"}
+          <button
+            className="sp__send"
+            disabled={busy}
+            onClick={() => void start()}
+          >
+            <Icon name="record" size={15} />{" "}
+            {busy ? "Starting…" : "Start recording"}
           </button>
         </footer>
       </div>
@@ -380,7 +421,7 @@ export function SidePanel() {
                 /* Completed 33:76 means reviewed, not merely finished: every
                    chip is grey in 36:53 and green in 36:107, and the only thing
                    that changed between those two frames is the review. */
-                completed={!AUTO_TITLE.test(p.title)}
+                completed={isChecked(p)}
                 reRecording={isReRecording}
                 /* 149:1009 — untouched rows drop to 60 % during a re-record. */
                 dimmed={counting && !isReRecording}
@@ -388,7 +429,9 @@ export function SidePanel() {
                 onRename={(title) =>
                   void send({ type: "TEACHONCE_RENAME_PHASE", id: p.id, title })
                 }
-                onReRecord={() => void send({ type: "TEACHONCE_RERECORD", phaseId: p.id })}
+                onReRecord={() =>
+                  void send({ type: "TEACHONCE_RERECORD", phaseId: p.id })
+                }
               />
             );
           })}
@@ -396,8 +439,15 @@ export function SidePanel() {
           {/* 147:383 / 148:407 pin the outcome notice under the last card, inside
               the list, not under the button. 195:5: each carries its own icon. */}
           {spec.banner && (
-            <li className="sp__banner" data-tone={spec.banner.tone} role="status">
-              <Icon name={spec.banner.tone === "error" ? "info" : "check"} size={13} />
+            <li
+              className="sp__banner"
+              data-tone={spec.banner.tone}
+              role="status"
+            >
+              <Icon
+                name={spec.banner.tone === "error" ? "info" : "check"}
+                size={13}
+              />
               <span>
                 {spec.banner.tone === "error" && error ? `${error} · ` : ""}
                 {fill(spec.banner.text)}
@@ -410,12 +460,14 @@ export function SidePanel() {
       <footer className="sp__foot">
         <div className="sp__summary">
           <span className="sp__summaryLeft">
-            {plural(state.phases.length, "phase")} · {plural(totalCaptures, "image")} ·{" "}
-            {fmt(totalMs)}
+            {plural(state.phases.length, "phase")} ·{" "}
+            {plural(totalCaptures, "image")} · {fmt(totalMs)}
           </span>
           <span className="sp__status" data-tone={spec.tone}>
             {spec.tone === "bad" && <Icon name="info" size={12} />}
-            {spec.status}
+            {panel === "reviewing" && state.phases.length > 0
+              ? `${spec.status} · ${checkedCount} of ${state.phases.length}`
+              : spec.status}
           </span>
         </div>
 
@@ -438,6 +490,12 @@ export function SidePanel() {
               Ready, not an external-link on Sent. The label carries it. */}
           {ctaLabel}
         </button>
+
+        {panel === "reviewing" && state.phases.length > 0 && (
+          <p className="sp__footHint">
+            Open each phase to check it — Send unlocks when all are checked.
+          </p>
+        )}
       </footer>
     </div>
   );
@@ -462,7 +520,9 @@ function Header({
       <div className="sp__brandRow">
         <span className="sp__brand">TeachOnce</span>
         <span className="sp__brandRight">
-          {phaseCount > 0 && <span className="sp__count">{plural(phaseCount, "phase")}</span>}
+          {phaseCount > 0 && (
+            <span className="sp__count">{plural(phaseCount, "phase")}</span>
+          )}
           {/* Not in 36:237. Turning the overlay off has to be reachable from
               somewhere, and the panel is the only surface that outlives it. */}
           <button
@@ -524,7 +584,11 @@ function PhaseCard({
   useEffect(() => setDraft(phase.title), [phase.title]);
 
   const thumb = phase.thumbs[phase.thumbs.length - 1];
-  const tone = reRecording ? "re-recording" : completed ? "completed" : "default";
+  const tone = reRecording
+    ? "re-recording"
+    : completed
+      ? "completed"
+      : "default";
 
   return (
     <li
@@ -533,7 +597,12 @@ function PhaseCard({
       data-tone={tone}
       data-dim={dimmed || undefined}
     >
-      <button type="button" className="sp__cardSummary" onClick={onSelect} aria-pressed={selected}>
+      <button
+        type="button"
+        className="sp__cardSummary"
+        onClick={onSelect}
+        aria-pressed={selected}
+      >
         <span className="sp__index">{phase.index}</span>
 
         {/* Evidence Thumbnail 33:57 — 64x44 with a 48x28 window at (7,7). The
@@ -546,7 +615,9 @@ function PhaseCard({
           )}
           {/* Saved redaction mask 150:1411 — opaque, because it stands for what
               was burned into the file rather than for a preview. */}
-          {phase.redacted && <span className="sp__thumbMask" aria-hidden="true" />}
+          {phase.redacted && (
+            <span className="sp__thumbMask" aria-hidden="true" />
+          )}
         </span>
 
         <span className="sp__copy">
@@ -559,7 +630,8 @@ function PhaseCard({
               onChange={(e) => setDraft(e.target.value)}
               onBlur={() => {
                 setEditing(false);
-                if (draft.trim() && draft !== phase.title) onRename(draft.trim());
+                if (draft.trim() && draft !== phase.title)
+                  onRename(draft.trim());
               }}
               onKeyDown={(e) => {
                 e.stopPropagation();
@@ -587,15 +659,22 @@ function PhaseCard({
           overlay scrim, and the footer is what ends the re-record. */}
       {selected && (
         <div className="sp__actions">
-          <button type="button" className="sp__act" onClick={() => setEditing(true)}>
+          <button
+            type="button"
+            className="sp__act"
+            onClick={() => setEditing(true)}
+          >
             Edit
           </button>
-          <button type="button" className="sp__act sp__act--alt" onClick={onReRecord}>
+          <button
+            type="button"
+            className="sp__act sp__act--alt"
+            onClick={onReRecord}
+          >
             Re-record
           </button>
         </div>
       )}
-
     </li>
   );
 }
