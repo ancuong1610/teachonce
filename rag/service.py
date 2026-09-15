@@ -1,5 +1,11 @@
 import re
 
+from qdrant_client import QdrantClient, models
+from sentence_transformers import SentenceTransformer
+
+
+_model = None
+
 
 def _node_name(node_type):
     name = node_type.rsplit(".", 1)[-1]
@@ -31,3 +37,28 @@ def retrieval_text(payload):
             *payload["integrations"],
         ]
     )
+
+
+def search(query, integrations, limit):
+    global _model
+    if _model is None:
+        _model = SentenceTransformer("intfloat/multilingual-e5-small")
+
+    query_filter = None
+    if integrations:
+        query_filter = models.Filter(
+            must=[
+                models.FieldCondition(
+                    key="integrations", match=models.MatchAny(any=integrations)
+                )
+            ]
+        )
+
+    response = QdrantClient(url="http://localhost:6333").query_points(
+        collection_name="workflows",
+        query=_model.encode("query: " + query, normalize_embeddings=True).tolist(),
+        query_filter=query_filter,
+        limit=limit,
+        with_payload=True,
+    )
+    return [{"score": point.score, **point.payload} for point in response.points]
