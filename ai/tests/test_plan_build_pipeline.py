@@ -28,6 +28,16 @@ class RecordingModel:
         return self.response
 
 
+class SequenceModel(RecordingModel):
+    def __init__(self, *responses):
+        super().__init__(None)
+        self.responses = list(responses)
+
+    def generate(self, request, *, max_output_tokens):
+        self.requests.append({"request": request, "max_output_tokens": max_output_tokens})
+        return self.responses.pop(0)
+
+
 class FakeMcpPort:
     metadata_version = "test-mcp"
     catalog = NodeCatalog(runtimeVersion="2.38.7", catalogHash="a" * 64, nodeCount=1)
@@ -213,6 +223,7 @@ def test_builds_importable_draft_from_exact_ir_with_full_report_coverage():
     assert len(model.requests) == 1
     assert request["confirmedWorkflowIr"]["goal"] == ir.goal
     assert request["outputSchema"] == BuildCandidate.model_json_schema()
+    assert "Never round, truncate, or replace a typeVersion" in request["prompt"]
     assert result.status == "IMPORTABLE_DRAFT"
     assert result.importable is True
     assert result.workflow.name == "Safe draft"
@@ -224,6 +235,50 @@ def test_builds_importable_draft_from_exact_ir_with_full_report_coverage():
     assert result.provenance.mcp_catalog_hash == "a" * 64
 
 
+def test_repairs_candidate_once_after_static_validation_failure():
+    from teachonce_ai.build import BuildService
+
+    invalid = candidate()
+    invalid["workflow"]["nodes"][0]["typeVersion"] = 3
+    model = SequenceModel(invalid, candidate())
+
+    result = BuildService(model, "safe", FakeMcpPort()).build(
+        ConfirmedWorkflowIR.model_validate(IR_PAYLOAD),
+        TargetRuntimeProfile.model_validate(PROFILE_PAYLOAD),
+        BuildContext(corpusVersion="local-1"),
+        build_id="build_repaired",
+    )
+
+    assert result.importable
+    assert len(model.requests) == 2
+    assert model.requests[1]["request"]["validationDiagnostics"] == [{
+        "severity": "error",
+        "code": "NODE_VERSION_INCOMPATIBLE",
+        "message": "Node type version is incompatible with the runtime profile",
+        "path": "/nodes/0/typeVersion",
+        "irStepId": None,
+    }]
+
+
+def test_stops_after_one_failed_candidate_repair():
+    from teachonce_ai.build import BuildService
+
+    invalid = candidate()
+    invalid["workflow"]["nodes"][0]["typeVersion"] = 3
+    model = SequenceModel(invalid, invalid)
+
+    result = BuildService(model, "safe", FakeMcpPort()).build(
+        ConfirmedWorkflowIR.model_validate(IR_PAYLOAD),
+        TargetRuntimeProfile.model_validate(PROFILE_PAYLOAD),
+        BuildContext(corpusVersion="local-1"),
+        build_id="build_unrepaired",
+    )
+
+    assert not result.importable
+    assert len(model.requests) == 2
+    assert result.diagnostics[0].code == "NODE_VERSION_INCOMPATIBLE"
+
+
 def test_returns_failed_build_when_mcp_rejects_workflow():
     result, _ = build(candidate(), FakeMcpPort(workflow_valid=False))
 
@@ -232,6 +287,19 @@ def test_returns_failed_build_when_mcp_rejects_workflow():
     assert {diagnostic.code for diagnostic in result.diagnostics} == {
         "MCP_WORKFLOW_VALIDATION_FAILED"
     }
+
+
+def test_mcp_schema_errors_are_available_to_the_repair_attempt():
+    from teachonce_ai.build import _mcp_message
+
+    assert _mcp_message([
+        "Unknown parameter: sheetId",
+        "Invalid value: parameters.pollTimes (fixedCollection)",
+        "authorization: secret-value",
+    ], "MCP rejected a workflow node") == (
+        "Unknown parameter: sheetId; "
+        "Invalid value: parameters.pollTimes (fixedCollection)"
+    )
 
 
 def test_returns_failed_build_when_mcp_validation_raises():
@@ -278,7 +346,7 @@ def test_mcp_errors_prevent_import_even_when_valid_flag_is_inconsistent():
 
     result, _ = build(candidate(), InconsistentMcp())
     assert result.status == "BUILD_FAILED" and result.workflow is None
-    assert result.diagnostics[0].message == "invalid graph"
+    assert result.diagnostics[0].message == "MCP rejected the workflow"
 
 
 class ReviewMcpPort(FakeMcpPort):

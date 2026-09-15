@@ -121,6 +121,26 @@ def test_rejects_static_runtime_resource_id(profile, workflow, parameter):
     ]
 
 
+def test_allows_field_mapping_identifiers(profile, workflow):
+    workflow["nodes"][1]["parameters"] = {
+        "fieldsUi": {"fieldValues": [{"fieldId": "Vendor", "fieldValue": "name"}]}
+    }
+
+    diagnostics = check_workflow(workflow, profile)
+
+    assert "RUNTIME_RESOURCE_ID_PROHIBITED" not in codes(diagnostics)
+
+
+def test_allows_empty_resource_locator(profile, workflow):
+    workflow["nodes"][1]["parameters"] = {
+        "documentId": {"__rl": True, "mode": "list", "value": ""}
+    }
+
+    diagnostics = check_workflow(workflow, profile)
+
+    assert "RUNTIME_RESOURCE_ID_PROHIBITED" not in codes(diagnostics)
+
+
 @pytest.mark.parametrize(
     ("field", "value", "code", "path"),
     [

@@ -1,0 +1,145 @@
+{
+  "schemaVersion": "1.0.0",
+  "packetId": "pkt_gmail_sheets_backend_001",
+  "session": {
+    "sessionId": "ses_gmail_sheets_backend_001",
+    "workspaceId": "workspace-001",
+    "userId": "user-001",
+    "taskName": "Append unique rows from daily-orders.csv to the Orders sheet after approval.",
+    "locale": "en-US",
+    "timezone": "UTC",
+    "startedAt": "2026-09-12T02:00:00Z",
+    "endedAt": "2026-09-12T02:05:00Z",
+    "rrwebEventCount": 12
+  },
+  "privacy": {
+    "reviewedByUser": false,
+    "credentialsIncluded": false,
+    "allowedForAI": false
+  },
+  "goalHint": {
+    "summary": "Append unique rows from daily-orders.csv to the Orders sheet after approval.",
+    "userAnnotations": [
+      "Skip duplicate order_id values.",
+      "Require approval after preview and before appending rows.",
+      "The future Gmail trigger filter is unresolved and requires manual review."
+    ]
+  },
+  "availableConnections": [
+    {
+      "connectionId": "connection-001",
+      "provider": "gmail",
+      "capability": "read_email_attachments"
+    },
+    {
+      "connectionId": "connection-002",
+      "provider": "google_sheets",
+      "capability": "append_rows"
+    }
+  ],
+  "phases": [
+    {
+      "phaseId": "phase-001",
+      "label": "Find email",
+      "sequence": 1,
+      "actionIds": ["action-001"]
+    },
+    {
+      "phaseId": "phase-002",
+      "label": "Download attachment",
+      "sequence": 2,
+      "actionIds": ["action-002"]
+    },
+    {
+      "phaseId": "phase-003",
+      "label": "Inspect CSV",
+      "sequence": 3,
+      "actionIds": ["action-003"]
+    },
+    {
+      "phaseId": "phase-004",
+      "label": "Open target Sheet",
+      "sequence": 4,
+      "actionIds": ["action-004"]
+    },
+    {
+      "phaseId": "phase-005",
+      "label": "Append rows",
+      "sequence": 5,
+      "actionIds": ["action-005"]
+    }
+  ],
+  "actions": [
+    {
+      "actionId": "action-001",
+      "phaseId": "phase-001",
+      "sequence": 1,
+      "kind": "open_page",
+      "application": "mail.google.com",
+      "target": "Daily orders email",
+      "timestampMs": 1789178400000,
+      "sourceEventIndex": 1,
+      "input": null,
+      "result": {"downloadRef": null},
+      "evidenceRefs": [],
+      "confidence": 0.99
+    },
+    {
+      "actionId": "action-002",
+      "phaseId": "phase-002",
+      "sequence": 1,
+      "kind": "click",
+      "application": "mail.google.com",
+      "target": "daily-orders.csv attachment",
+      "timestampMs": 1789178460000,
+      "sourceEventIndex": 3,
+      "input": null,
+      "result": {"downloadRef": "attachment_daily_orders"},
+      "evidenceRefs": [],
+      "confidence": 0.99
+    },
+    {
+      "actionId": "action-003",
+      "phaseId": "phase-003",
+      "sequence": 1,
+      "kind": "open_page",
+      "application": "local-preview",
+      "target": "CSV preview",
+      "timestampMs": 1789178520000,
+      "sourceEventIndex": 5,
+      "input": null,
+      "result": {"downloadRef": null},
+      "evidenceRefs": [],
+      "confidence": 0.97
+    },
+    {
+      "actionId": "action-004",
+      "phaseId": "phase-004",
+      "sequence": 1,
+      "kind": "open_page",
+      "application": "sheets.google.com",
+      "target": "Orders sheet",
+      "timestampMs": 1789178580000,
+      "sourceEventIndex": 7,
+      "input": null,
+      "result": {"downloadRef": null},
+      "evidenceRefs": [],
+      "confidence": 0.99
+    },
+    {
+      "actionId": "action-005",
+      "phaseId": "phase-005",
+      "sequence": 1,
+      "kind": "click",
+      "application": "sheets.google.com",
+      "target": "Append rows",
+      "timestampMs": 1789178640000,
+      "sourceEventIndex": 9,
+      "input": null,
+      "result": {"downloadRef": null},
+      "evidenceRefs": [],
+      "confidence": 0.96
+    }
+  ],
+  "captures": []
+}

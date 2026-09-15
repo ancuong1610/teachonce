@@ -258,8 +258,6 @@ def test_multiple_exported_versions_are_not_overwritten():
 
 
 def test_assignment_collection_checks_declared_value_types():
-    from teachonce_ai.adapters.n8n_parameter_validation import validate_parameters
-
     schema = [{"name": "assignments", "type": "assignmentCollection"}]
     def params(value):
         return {"assignments": {"assignments": [
@@ -267,6 +265,40 @@ def test_assignment_collection_checks_declared_value_types():
         ]}}
     assert not validate_parameters(schema, params(5), 3.5)
     assert validate_parameters(schema, params("wrong"), 3.5)
+
+
+@pytest.mark.parametrize(("condition", "version", "visible"), [
+    ({"gte": 4}, 4.7, True), ({"lt": 4.3}, 4.7, False),
+    ({"between": {"from": 4, "to": 4.6}}, 4.7, False),
+])
+def test_accepts_exported_version_display_conditions(condition, version, visible):
+    schema = [{
+        "name": "columns",
+        "type": "resourceMapper",
+        "displayOptions": {"show": {"@version": [{"_cnd": condition}]}},
+    }]
+    parameters = {"columns": {"mappingMode": "defineBelow", "value": {}}}
+
+    errors = validate_parameters(schema, parameters, version)
+
+    assert errors == ([] if visible else ["Unknown parameter: columns"])
+
+
+def test_resource_mapper_accepts_a_mapping_object():
+    schema = [{"name": "columns", "type": "resourceMapper"}]
+
+    assert validate_parameters(schema, {
+        "columns": {"mappingMode": "defineBelow", "value": {"Vendor": "vendor_name"}}
+    }, 4.7) == []
+
+
+def test_resource_mapper_requires_mapping_mode_and_object_value():
+    schema = [{"name": "columns", "type": "resourceMapper"}]
+
+    assert validate_parameters(schema, {"columns": {"value": {}}}, 4.7)
+    assert validate_parameters(schema, {
+        "columns": {"mappingMode": "defineBelow", "value": "Vendor"}
+    }, 4.7)
 
 
 def test_runtime_version_mismatch_is_rejected():

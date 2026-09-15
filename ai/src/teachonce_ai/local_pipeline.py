@@ -40,6 +40,10 @@ from .runtime import (
 _FIXTURES_DIR = Path(__file__).parents[2] / "fixtures/backend"
 _BUILD_SKILL = "Use only local, credential-free, inactive n8n nodes."
 
+
+class LocalPipelineConfigurationError(ValueError):
+    pass
+
 _FIXTURE_DRAFT_CONTENT = {
     "goal": "Represent the recorded YouTube visit.",
     "summary": "Start a manual workflow and complete without external effects.",
@@ -198,8 +202,15 @@ def load_local_dependencies(
     else:
         api_key = os.environ.get("OPENROUTER_API_KEY")
         if not api_key:
-            raise ValueError("OPENROUTER_API_KEY is required without --model-fixture")
-        model = OpenRouterStructuredModel(os.environ["TEACHONCE_PLAN_MODEL"], api_key)
+            raise LocalPipelineConfigurationError(
+                "OPENROUTER_API_KEY is required without --model-fixture"
+            )
+        model_id = os.environ.get("TEACHONCE_PLAN_MODEL")
+        if not model_id:
+            raise LocalPipelineConfigurationError(
+                "TEACHONCE_PLAN_MODEL is required without --model-fixture"
+            )
+        model = OpenRouterStructuredModel(model_id, api_key)
     return LocalPipelineDependencies(
         model=model,
         retrieval=retrieval,

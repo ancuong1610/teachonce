@@ -4,6 +4,8 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from ..contracts.common import reject_secret_payload
+
 OPENROUTER_CHAT_COMPLETIONS_URL = "https://openrouter.ai/api/v1/chat/completions"
 REQUEST_TIMEOUT_SECONDS = 30
 
@@ -39,9 +41,13 @@ class OpenRouterStructuredModel:
             return self._generate(request, response_format, max_output_tokens)
         except HTTPError as error:
             if response_format["type"] == "json_schema" and error.code in {400, 404, 422}:
-                return self._generate(request, {"type": "json_object"}, max_output_tokens)
+                try:
+                    return self._generate(request, {"type": "json_object"}, max_output_tokens)
+                except HTTPError as fallback_error:
+                    error = fallback_error
+            detail = _error_detail(error)
             raise OpenRouterAdapterError(
-                f"OpenRouter request failed (HTTP {error.code})"
+                f"OpenRouter request failed (HTTP {error.code}){detail}"
             ) from error
 
     def _generate(
@@ -91,3 +97,12 @@ class OpenRouterStructuredModel:
         if not isinstance(output, dict):
             raise OpenRouterAdapterError("OpenRouter response must be a JSON object")
         return output
+
+
+def _error_detail(error: HTTPError) -> str:
+    try:
+        message = json.loads(error.read())["error"]["message"]
+        reject_secret_payload(message)
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+        return ""
+    return f": {message[:200]}" if isinstance(message, str) else ""

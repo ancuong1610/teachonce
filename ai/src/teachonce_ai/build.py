@@ -34,6 +34,7 @@ BUILD_AGENT_VERSION = "1.1.0"
 BUILD_PROMPT_VERSION = "1.1.0"
 BUILD_SKILL_VERSION = "1.0.0"
 MAX_OUTPUT_TOKENS = 8_000
+MAX_MODEL_CALLS = 2
 _PROMPT = (
     "Build an inactive, credential-free n8n workflow from confirmedWorkflowIr using only "
     "nodeDefinitions. Return the full BuildCandidate JSON. Add allowlisted technical nodes "
@@ -43,7 +44,12 @@ _PROMPT = (
     "edge node values must be exact node names, never node IDs. Do not emit resource IDs, "
     "sheet IDs, column IDs, or logical resource references in parameters; represent unavailable "
     "as connectionSlots. Use exact parameter names from nodeDefinitions and omit parameters that "
-    "cannot be configured without a resource lookup."
+    "cannot be configured without a resource lookup. Never round, truncate, or replace a "
+    "typeVersion; copy an exact numeric value from the matching nodeDefinitions versions list. "
+    "Every workflow node must include a unique id, unique name, type, typeVersion, position, "
+    "and parameters. Every workflow must also include active=false, pinData={}, settings={}, "
+    "nodeGroups=[], and connections. Preserve these fields on every repair. Use static "
+    "configuration only; runtime expressions and dynamic resource values cannot be verified."
 )
 
 
@@ -123,10 +129,11 @@ class BuildService:
         )
         request = {
             "prompt": _PROMPT,
+            "outputInstructions": "Return only a JSON object matching outputSchema.",
+            "outputSchema": BuildCandidate.model_json_schema(),
             "skill": self.skill_text,
             "confirmedWorkflowIr": ir.model_dump(mode="json", by_alias=True),
             "nodeDefinitions": node_definitions,
-            "outputSchema": BuildCandidate.model_json_schema(),
         }
         try:
             reject_secret_payload(request)
@@ -527,6 +534,54 @@ def _apply_presentation(
     )
 
 
+def _validate_candidate(
+    candidate: BuildCandidate,
+    profile: TargetRuntimeProfile,
+    mcp: ReadOnlyN8nMcpPort,
+) -> list[BuildDiagnostic]:
+    diagnostics = [*candidate.diagnostics]
+    for node in candidate.workflow.nodes:
+        try:
+            result = mcp.validate_node(json.dumps(node, sort_keys=True))
+        except Exception:
+            diagnostics.append(BuildDiagnostic(
+                severity="error",
+                code="MCP_NODE_VALIDATION_FAILED",
+                message="MCP node validation failed",
+            ))
+            continue
+        if not result.valid or result.errors:
+            diagnostics.append(BuildDiagnostic(
+                severity="error",
+                code="MCP_NODE_VALIDATION_FAILED",
+                message=_mcp_message(result.errors, "MCP rejected a workflow node"),
+            ))
+    try:
+        workflow_validation = mcp.validate_workflow(
+            candidate.workflow.model_dump_json(by_alias=True, exclude_none=False)
+        )
+    except Exception:
+        diagnostics.append(BuildDiagnostic(
+            severity="error",
+            code="MCP_WORKFLOW_VALIDATION_FAILED",
+            message="MCP workflow validation failed",
+        ))
+    else:
+        if not workflow_validation.valid or workflow_validation.errors:
+            diagnostics.append(BuildDiagnostic(
+                severity="error",
+                code="MCP_WORKFLOW_VALIDATION_FAILED",
+                message=_mcp_message(
+                    workflow_validation.errors, "MCP rejected the workflow"
+                ),
+            ))
+    diagnostics.extend(check_workflow(
+        candidate.workflow.model_dump(mode="json", by_alias=True, exclude_none=False),
+        profile,
+    ))
+    return diagnostics
+
+
 def _incomplete_report(ir: ConfirmedWorkflowIR) -> ImplementationReport:
     steps = [StepImplementation(ir_step_id=step.step_id, status="incomplete") for step in ir.steps]
     return ImplementationReport(
@@ -561,8 +616,9 @@ def _failed_result(
 
 
 def _mcp_message(errors: list[str], fallback: str) -> str:
-    # Local MCP returns schema-only diagnostics; retain them for the bounded repair prompt.
-    return "; ".join(errors) if errors else fallback
+    safe_prefixes = ("Unknown parameter: ", "Required parameter: ", "Invalid value: ")
+    messages = [error for error in errors if error.startswith(safe_prefixes)]
+    return "; ".join(messages[:10]) or fallback
 
 
 def _provenance(

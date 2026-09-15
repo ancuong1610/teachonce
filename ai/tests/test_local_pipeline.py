@@ -237,6 +237,15 @@ def test_review_only_dependencies_load_gmail_and_sheets_capabilities():
     } >= {"gmail.email_received", "gmail.get_attachment", "google_sheets.append_rows"}
 
 
+def test_local_policy_instructs_the_two_supported_node_mappings():
+    from teachonce_ai.local_pipeline import load_local_dependencies
+
+    instruction = load_local_dependencies(model_fixture=True).policy.rules[0].instruction
+
+    assert "n8n.manualTrigger as a trigger" in instruction
+    assert "n8n.noOp as a transform" in instruction
+
+
 def test_auto_confirm_builds_and_imports_only_when_requested(tmp_path):
     from teachonce_ai.local_pipeline import run_local_pipeline
 
@@ -491,6 +500,79 @@ def test_cli_manual_confirmation_finalizes_persisted_draft(tmp_path, monkeypatch
 
     assert exit_code == 0
     assert json.loads((tmp_path / "result.json").read_text())["stage"] == "built"
+
+
+def test_cli_reports_missing_model_name_without_exposing_configuration(monkeypatch, capsys):
+    from teachonce_ai.local_pipeline import main
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    monkeypatch.delenv("TEACHONCE_PLAN_MODEL", raising=False)
+
+    assert main([
+        "--packet", str(PACKET_PATH), "--auto-confirm", "--output-dir", "ignored"
+    ]) == 1
+    assert json.loads(capsys.readouterr().out) == {
+        "stage": "failed",
+        "draftPath": None,
+        "diagnostics": [{
+            "severity": "error",
+            "code": "PIPELINE_INPUT_FAILED",
+            "message": "Local pipeline input or configuration is invalid",
+        }],
+    }
+
+
+def test_cli_reports_sanitized_openrouter_failure(monkeypatch, capsys):
+    from teachonce_ai import local_pipeline
+    from teachonce_ai.adapters.openrouter import OpenRouterAdapterError
+
+    def fail_to_load_dependencies(**_):
+        raise OpenRouterAdapterError("OpenRouter request failed (HTTP 401)")
+
+    monkeypatch.setattr(local_pipeline, "load_local_dependencies", fail_to_load_dependencies)
+
+    assert local_pipeline.main([
+        "--packet", str(PACKET_PATH), "--auto-confirm", "--output-dir", "ignored"
+    ]) == 1
+    assert json.loads(capsys.readouterr().out) == {
+        "stage": "failed",
+        "draftPath": None,
+        "diagnostics": [{
+            "severity": "error",
+            "code": "LOCAL_MCP_FAILED",
+            "message": "Local MCP discovery or validation failed",
+        }],
+    }
+
+
+def test_cli_reports_plan_model_failure(monkeypatch, capsys):
+    from teachonce_ai import local_pipeline
+    from teachonce_ai.plan import PlanModelError
+
+    monkeypatch.setattr(
+        local_pipeline,
+        "load_local_dependencies",
+        lambda **_: object(),
+    )
+    monkeypatch.setattr(
+        local_pipeline,
+        "run_local_pipeline",
+        lambda *args, **kwargs: (_ for _ in ()).throw(PlanModelError("model generation failed")),
+    )
+
+    assert local_pipeline.main([
+        "--packet", str(PACKET_PATH), "--auto-confirm", "--output-dir", "ignored"
+    ]) == 1
+    assert json.loads(capsys.readouterr().out) == {
+        "stage": "failed",
+        "draftPath": None,
+        "diagnostics": [{
+            "severity": "error",
+            "code": "PLAN_MODEL_FAILED",
+            "message": "Plan model generation or validation failed",
+            "planDiagnostics": [],
+        }],
+    }
 
 
 @pytest.mark.parametrize("arguments", [

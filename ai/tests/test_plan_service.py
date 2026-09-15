@@ -4,6 +4,7 @@ from copy import deepcopy
 
 import pytest
 
+from teachonce_ai.adapters.openrouter import OpenRouterAdapterError
 from teachonce_ai.contracts.interaction_packet import InteractionPacket
 from teachonce_ai.contracts.workflow_draft import (
     DraftReadiness,
@@ -11,6 +12,7 @@ from teachonce_ai.contracts.workflow_draft import (
     StepProvenance,
     WorkflowConfirmation,
     WorkflowDraft,
+    WorkflowDraftContent,
     WorkflowEditRequest,
     workflow_draft_hash,
 )
@@ -622,6 +624,35 @@ def test_retries_once_with_validation_diagnostics_then_accepts_repair(
     assert "validationDiagnostics" in model.requests[1]["payload"]
 
 
+def test_repair_diagnostics_include_safe_semantic_rule(packet, catalog, policy):
+    invalid = deepcopy(CONTENT)
+    invalid["businessPhases"][0]["stepIds"] = ["missing_step"]
+    model = RecordingModel(invalid, deepcopy(CONTENT))
+
+    call_plan(model, FakeRetrieval(), packet, catalog, policy)
+
+    assert model.requests[1]["payload"]["validationDiagnostics"] == [{
+        "location": [],
+        "type": "value_error",
+        "message": "business phase references unknown stepId",
+    }]
+
+
+def test_plan_request_includes_explicit_output_schema(packet, catalog, policy):
+    model = RecordingModel(deepcopy(CONTENT))
+
+    call_plan(model, FakeRetrieval(), packet, catalog, policy)
+
+    request = model.requests[0]["payload"]
+    assert "Return only a JSON object matching outputSchema." in request[
+        "outputInstructions"
+    ]
+    assert "Do not replace application-specific observed actions" in request[
+        "outputInstructions"
+    ]
+    assert request["outputSchema"] == WorkflowDraftContent.model_json_schema()
+
+
 def test_invalid_repair_raises_after_exactly_two_model_calls(packet, catalog, policy):
     forged = {
         **deepcopy(CONTENT),
@@ -635,6 +666,17 @@ def test_invalid_repair_raises_after_exactly_two_model_calls(packet, catalog, po
         call_plan(model, FakeRetrieval(), packet, catalog, policy)
 
     assert len(model.requests) == 2
+
+
+def test_preserves_sanitized_openrouter_failure(packet, catalog, policy):
+    class FailingModel:
+        model_id = "test-model"
+
+        def generate(self, request, *, max_output_tokens):
+            raise OpenRouterAdapterError("OpenRouter request failed (HTTP 401)")
+
+    with pytest.raises(PlanModelError, match=r"OpenRouter request failed \(HTTP 401\)"):
+        call_plan(FailingModel(), FakeRetrieval(), packet, catalog, policy)
 
 
 def _set_step_provenance(payload, provenance):

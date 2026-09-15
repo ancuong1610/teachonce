@@ -8,6 +8,9 @@ import teachonce_ai.backend_packet as backend_packet
 from teachonce_ai.backend_packet import adapt_backend_packet
 
 FIXTURE_PATH = Path(__file__).parents[1] / "fixtures/backend/interaction-packet.json"
+GMAIL_TO_SHEETS_FIXTURE_PATH = (
+    Path(__file__).parents[1] / "fixtures/backend/gmail-to-sheets-interaction-packet.json"
+)
 
 
 def load_backend_fixture() -> dict:
@@ -72,6 +75,33 @@ def test_rejects_typed_secret_action_input():
 
     with pytest.raises(ValueError, match="secret"):
         adapt_backend_packet(payload)
+
+
+def test_adapts_gmail_to_sheets_backend_mock_for_manual_review():
+    packet = adapt_backend_packet(json.loads(GMAIL_TO_SHEETS_FIXTURE_PATH.read_text()))
+
+    assert packet.session.task_name == (
+        "Append unique rows from daily-orders.csv to the Orders sheet after approval."
+    )
+    assert [phase.user_label for phase in packet.recording_phases] == [
+        "Find email",
+        "Download attachment",
+        "Inspect CSV",
+        "Open target Sheet",
+        "Append rows",
+    ]
+    assert [action.target.visible_text for action in packet.actions] == [
+        "Daily orders email",
+        "daily-orders.csv attachment",
+        "CSV preview",
+        "Orders sheet",
+        "Append rows",
+    ]
+    assert packet.user_annotations == [
+        "Skip duplicate order_id values.",
+        "Require approval after preview and before appending rows.",
+        "The future Gmail trigger filter is unresolved and requires manual review.",
+    ]
 
 
 def test_rejects_credentials_without_exposing_values():

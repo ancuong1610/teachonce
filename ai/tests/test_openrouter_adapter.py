@@ -1,4 +1,5 @@
 import json
+from io import BytesIO
 from urllib.error import HTTPError
 
 import pytest
@@ -116,6 +117,25 @@ def test_http_failure_does_not_expose_bearer_header():
 
     assert api_key not in str(error.value)
     assert "Bearer" not in str(error.value)
+
+
+def test_http_failure_exposes_structured_error_message():
+    def sender(request, *, timeout):
+        raise HTTPError(
+            request.full_url,
+            400,
+            "Bad Request",
+            {},
+            BytesIO(b'{"error":{"message":"max_tokens is too large"}}'),
+        )
+
+    model = OpenRouterStructuredModel("model", "secret-api-key", request_sender=sender)
+
+    with pytest.raises(
+        OpenRouterAdapterError,
+        match=r"HTTP 400\): max_tokens is too large",
+    ):
+        model.generate({}, max_output_tokens=1)
 
 
 def test_timeout_failure_is_safe():

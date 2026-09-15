@@ -185,13 +185,16 @@ def _check_runtime_resource_ids(value, path: str, add) -> None:
         for key, nested in value.items():
             nested_path = f"{path}/{_pointer_part(key)}"
             normalized = "".join(character for character in str(key).lower() if character.isalnum())
-            inactive_locator = isinstance(nested, Mapping) and all(
-                value in (None, "", [], {}) for value in nested.values()
+            empty_locator = (
+                isinstance(nested, Mapping)
+                and nested.get("value") in (None, "")
+                and set(nested) <= {"__rl", "mode", "value"}
             )
             if (
                 normalized.endswith("id")
+                and normalized not in {"fieldid", "nodeid", "actionid"}
                 and nested not in (None, "", [], {})
-                and not inactive_locator
+                and not empty_locator
             ):
                 add(
                     "error",

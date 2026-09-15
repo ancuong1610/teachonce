@@ -124,6 +124,8 @@ class PlanService:
         self._check_snapshots(catalog, policy)
         sources = self._retrieve([packet.session.task_name], corpus_version)
         request = {
+            "outputInstructions": _OUTPUT_INSTRUCTIONS,
+            "outputSchema": WorkflowDraftContent.model_json_schema(),
             "packet": packet.model_dump(mode="json", by_alias=True, exclude_none=False),
             "approvedActionIds": approved_action_ids,
             "approvedEvidenceRefs": approved_evidence_refs,
@@ -187,6 +189,8 @@ class PlanService:
 
         sources = self._retrieve([edit.command], corpus_version)
         request = {
+            "outputInstructions": _OUTPUT_INSTRUCTIONS,
+            "outputSchema": WorkflowDraftContent.model_json_schema(),
             "currentDraft": draft.model_dump(mode="json", by_alias=True, exclude_none=False),
             "currentCommand": {
                 "commandId": edit.command_id,
@@ -296,6 +300,8 @@ class PlanService:
                 response = self.model.generate(
                     current_request, max_output_tokens=MAX_OUTPUT_TOKENS
                 )
+            except OpenRouterAdapterError as error:
+                raise PlanModelError(str(error)) from error
             except Exception as error:
                 message = (
                     str(error)
