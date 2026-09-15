@@ -7,7 +7,7 @@ def _node_name(node_type):
 
 
 def workflow_payload(workflow, raw_ref):
-    node_names = [_node_name(node.get("type", "")) for node in workflow.get("nodes") or []]
+    node_names = [_node_name(node["type"]) for node in workflow.get("nodes") or [] if node.get("type")]
     trigger = next((name for name in node_names if name.endswith("_trigger")), "")
     integrations = sorted({name.removesuffix("_trigger") for name in node_names})
 

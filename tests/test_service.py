@@ -19,3 +19,10 @@ def test_workflow_payload_extracts_retrieval_metadata():
         "node_count": 2,
         "raw_ref": "vendor/n8n-workflows/workflows/demo.json",
     }
+
+
+def test_workflow_payload_ignores_nodes_without_a_type():
+    result = workflow_payload({"nodes": [{}]}, "x")
+
+    assert result["integrations"] == []
+    assert result["trigger"] == ""
