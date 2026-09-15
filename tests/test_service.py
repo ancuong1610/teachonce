@@ -1,0 +1,21 @@
+from rag.service import workflow_payload
+
+
+def test_workflow_payload_extracts_retrieval_metadata():
+    workflow = {
+        "name": "Gmail to Sheets",
+        "description": "Append attachment rows to a spreadsheet.",
+        "nodes": [
+            {"type": "n8n-nodes-base.gmailTrigger"},
+            {"type": "n8n-nodes-base.googleSheets"},
+        ],
+    }
+
+    assert workflow_payload(workflow, "vendor/n8n-workflows/workflows/demo.json") == {
+        "name": "Gmail to Sheets",
+        "description": "Append attachment rows to a spreadsheet.",
+        "trigger": "gmail_trigger",
+        "integrations": ["gmail", "google_sheets"],
+        "node_count": 2,
+        "raw_ref": "vendor/n8n-workflows/workflows/demo.json",
+    }
