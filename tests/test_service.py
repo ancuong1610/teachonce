@@ -26,3 +26,9 @@ def test_workflow_payload_ignores_nodes_without_a_type():
 
     assert result["integrations"] == []
     assert result["trigger"] == ""
+
+
+def test_workflow_payload_normalizes_acronym_node_types():
+    result = workflow_payload({"nodes": [{"type": "n8n-nodes-base.readPDF"}]}, "x")
+
+    assert result["integrations"] == ["read_pdf"]
