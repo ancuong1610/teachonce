@@ -77,6 +77,31 @@ teachonce/
 - **Application:** web interface plus recording component
 - **Security:** encrypted credentials, scoped access, redaction, approvals, and audit logs
 
+## Local RAG demo
+
+The demo indexes the n8n workflow dataset in `vendor/n8n-workflows` and searches it with a Vietnamese natural-language query.
+
+```powershell
+git submodule update --init --recursive
+.\backend\.venv\Scripts\python.exe -m pip install -r requirements.txt
+docker compose up -d
+.\backend\.venv\Scripts\python.exe scripts\ingest_workflows.py
+```
+
+Start the API in a second terminal:
+
+```powershell
+.\backend\.venv\Scripts\python.exe -m uvicorn rag.api:app --port 8000
+```
+
+Then search in another terminal:
+
+```powershell
+Invoke-RestMethod -Method POST -Uri http://localhost:8000/rag/search -ContentType application/json -Body '{"query":"Lấy file đính kèm từ Gmail rồi ghi dữ liệu vào Google Sheets","integrations":["gmail","google_sheets"],"limit":3}'
+```
+
+The response lists matching workflows with a semantic `score`, metadata, and the original `raw_ref` path.
+
 ## Contributing
 
 Team setup, branch rules, commit conventions, Pull Request requirements, security rules, and the shared workflow contract are documented separately in [`CONTRIBUTING.md`](CONTRIBUTING.md).
