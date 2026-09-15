@@ -102,6 +102,10 @@ Invoke-RestMethod -Method POST -Uri http://localhost:8000/rag/search -ContentTyp
 
 The response lists matching workflows with a semantic `score`, metadata, and the original `raw_ref` path.
 
+### One-shot implementation prompt
+
+> Build a local RAG demo for TeachOnce that loads the n8n workflows from `vendor/n8n-workflows`, preserves the source JSON files, derives searchable metadata from each workflow, creates local `intfloat/multilingual-e5-small` embeddings, stores 384-dimensional vectors and metadata in a Qdrant Docker collection named `workflows`, exposes `POST /rag/search` with Vietnamese natural-language queries and optional integration filters, provides Swagger documentation at `/docs`, and includes tests plus PowerShell commands to ingest the dataset and verify that the most relevant workflow is returned first.
+
 ## Contributing
 
 Team setup, branch rules, commit conventions, Pull Request requirements, security rules, and the shared workflow contract are documented separately in [`CONTRIBUTING.md`](CONTRIBUTING.md).
