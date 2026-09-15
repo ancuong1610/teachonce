@@ -7,8 +7,8 @@ Provide a local demo that indexes n8n workflow JSON files into Qdrant and return
 ## Scope
 
 - Qdrant runs locally in Docker on port 6333.
-- Source workflow JSON files live under `raw/` and remain unchanged.
-- `scripts/ingest_workflows.py` reads `raw/*.json`, derives minimal metadata, creates multilingual embeddings locally with `intfloat/multilingual-e5-small`, and upserts them to the `workflows` Qdrant collection.
+- Source workflow JSON files live under the `vendor/n8n-workflows` submodule and remain unchanged.
+- `scripts/ingest_workflows.py` reads `vendor/n8n-workflows/workflows/**/*.json`, derives minimal metadata, creates multilingual embeddings locally with `intfloat/multilingual-e5-small`, and upserts them to the `workflows` Qdrant collection.
 - A small FastAPI service exposes `POST /rag/search` on port 8000. It embeds a query locally, searches Qdrant, optionally filters by integrations, and returns the top results.
 - The result includes `score`, `name`, `description`, `trigger`, `integrations`, and `raw_ref`.
 
@@ -36,7 +36,7 @@ The embedding input is the same fields flattened into one string, prefixed with 
 ## Data flow
 
 ```text
-raw/*.json -> ingest script -> E5 local embedding -> Qdrant workflows collection
+vendor/n8n-workflows/workflows/**/*.json -> ingest script -> E5 local embedding -> Qdrant workflows collection
 search request -> E5 local embedding -> Qdrant search -> JSON results
 ```
 
