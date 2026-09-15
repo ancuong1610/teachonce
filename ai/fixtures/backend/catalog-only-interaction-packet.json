@@ -1,0 +1,62 @@
+{
+  "schemaVersion": "1.0.0",
+  "packetId": "ai-packet-catalog-only-001",
+  "session": {
+    "sessionId": "catalog-only-001",
+    "workspaceId": "workspace-review",
+    "userId": "user-review",
+    "taskName": "Run a reviewed local workflow",
+    "locale": "en-US",
+    "timezone": "UTC",
+    "startedAt": "2026-09-14T09:00:00Z",
+    "endedAt": "2026-09-14T09:01:00Z",
+    "rrwebEventCount": 2
+  },
+  "privacy": {
+    "reviewedByUser": true,
+    "credentialsIncluded": false,
+    "allowedForAI": true
+  },
+  "goalHint": {
+    "summary": "Run the reviewed local workflow manually.",
+    "userAnnotations": []
+  },
+  "availableConnections": [],
+  "phases": [{
+    "phaseId": "phase_local",
+    "label": "Run local steps",
+    "sequence": 1,
+    "actionIds": ["action_start", "action_pass"]
+  }],
+  "actions": [
+    {
+      "kind": "click",
+      "application": "n8n.local",
+      "target": "Start local workflow",
+      "timestampMs": 1789376400000,
+      "sourceEventIndex": 0,
+      "input": null,
+      "result": {"downloadRef": null},
+      "evidenceRefs": ["evt_local_start"],
+      "confidence": 1.0,
+      "actionId": "action_start",
+      "phaseId": "phase_local",
+      "sequence": 1
+    },
+    {
+      "kind": "click",
+      "application": "n8n.local",
+      "target": "Pass item through",
+      "timestampMs": 1789376460000,
+      "sourceEventIndex": 1,
+      "input": null,
+      "result": {"downloadRef": null},
+      "evidenceRefs": ["evt_local_pass"],
+      "confidence": 1.0,
+      "actionId": "action_pass",
+      "phaseId": "phase_local",
+      "sequence": 2
+    }
+  ],
+  "captures": []
+}

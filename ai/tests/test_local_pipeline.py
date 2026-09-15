@@ -394,7 +394,7 @@ def test_confirmation_hash_drift_stops_before_building(tmp_path, monkeypatch):
     assert fixtures.runtime.calls == []
 
 
-def test_build_failure_stops_before_runtime_import(tmp_path):
+def test_invalid_build_presentation_uses_deterministic_compilation(tmp_path):
     model = FixtureModel(build_response={"workflow": "invalid"})
     runtime = FixtureRuntime()
 
@@ -408,9 +408,9 @@ def test_build_failure_stops_before_runtime_import(tmp_path):
         dependencies=dependencies(model=model, runtime=runtime),
     )
 
-    assert result.stage == "build_failed"
-    assert result.build.status == "BUILD_FAILED"
-    assert runtime.calls == []
+    assert result.stage == "imported"
+    assert result.build.status == "IMPORTABLE_DRAFT"
+    assert len(runtime.calls) == 1
 
 
 def test_runtime_import_failure_stops_after_one_inactive_import_attempt(tmp_path):
@@ -506,6 +506,22 @@ def test_cli_rejects_invalid_mode_combinations(arguments):
         main(arguments)
 
     assert error.value.code == 2
+
+
+def test_cli_allows_review_only_manual_draft_without_import(tmp_path, monkeypatch):
+    import teachonce_ai.local_pipeline as pipeline
+
+    monkeypatch.setattr(pipeline, "load_local_dependencies", lambda **_: dependencies())
+
+    exit_code = pipeline.main([
+        "--packet", str(PACKET_PATH),
+        "--manual-review",
+        "--review-only",
+        "--output-dir", str(tmp_path),
+    ])
+
+    assert exit_code == 0
+    assert json.loads((tmp_path / "result.json").read_text())["stage"] == "draft"
 
 
 @pytest.mark.parametrize(

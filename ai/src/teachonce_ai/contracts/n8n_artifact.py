@@ -31,7 +31,7 @@ class N8nWorkflow(ContractModel):
 class ConnectionSlot(ContractModel):
     slot: str
     connection_ref: ConnectionRef
-    required_credential_type: str
+    required_credential_type: str | None = None
 
 
 class ArtifactValidation(ContractModel):

@@ -4,7 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from teachonce_ai.adapters.local_n8n_catalog import LocalN8nCatalog
+from teachonce_ai.adapters.local_n8n_catalog import LocalN8nCatalog, _safe_properties
+from teachonce_ai.adapters.n8n_parameter_validation import validate_parameters
 
 EXPORTED_NODES = [
     {
@@ -117,6 +118,34 @@ def test_catalog_excludes_credential_metadata_from_node_definitions():
     assert catalog.get_node_definition("n8n-nodes-base.credentials").properties == [
         {"name": "safeOption"}
     ]
+
+
+def test_catalog_retains_safe_resource_locator_when_nested_metadata_is_sensitive():
+    properties = _safe_properties([{
+        "name": "documentId",
+        "type": "resourceLocator",
+        "credential": {"token": "not-exported"},
+    }])
+
+    assert properties == [{"name": "documentId", "type": "resourceLocator"}]
+
+
+def test_accepts_exported_version_display_condition():
+    schema = [{
+        "name": "maxResults",
+        "type": "number",
+        "displayOptions": {"show": {"@version": [{"_cnd": {"gte": 1.4}}]}},
+    }]
+
+    assert validate_parameters(schema, {"maxResults": 10}, 1.4) == []
+
+
+def test_accepts_resource_mapper_mapping():
+    schema = [{"name": "columns", "type": "resourceMapper"}]
+
+    assert validate_parameters(schema, {
+        "columns": {"mappingMode": "defineBelow", "value": {"Vendor": "vendor_name"}}
+    }, 4.7) == []
 
 
 def test_validation_rejects_unavailable_versions_and_unknown_parameters():
@@ -270,3 +299,39 @@ def test_fixed_collection_and_unsupported_types_fail_closed():
     assert validate_parameters(schema, {"fields": {"rows": [{"count": "wrong"}]}}, 1)
     assert validate_parameters(schema, {"fields": {"rows": {"count": 2}}}, 1)
     assert validate_parameters([{"name": "x", "type": "unimplemented"}], {"x": {}}, 1)
+
+
+def test_resource_locator_accepts_only_static_value_dictionary():
+    from teachonce_ai.adapters.n8n_parameter_validation import validate_parameters
+
+    schema = [{"name": "documentId", "type": "resourceLocator"}]
+
+    assert not validate_parameters(schema, {"documentId": {"value": ""}}, 1)
+    assert validate_parameters(schema, {"documentId": {"value": "=expression"}}, 1)
+    assert validate_parameters(schema, {"documentId": {"mode": "id", "value": ""}}, 1)
+
+
+def test_display_condition_between_matches_n8n_version_range():
+    from teachonce_ai.adapters.n8n_parameter_validation import validate_parameters
+
+    schema = [{
+        "name": "legacyOption",
+        "type": "string",
+        "displayOptions": {"show": {"@version": [{"_cnd": {"between": {"from": 4, "to": 4.6}}}]}},
+    }]
+
+    assert not validate_parameters(schema, {"legacyOption": "value"}, 4.5)
+    assert validate_parameters(schema, {"legacyOption": "value"}, 4.7)
+
+
+def test_display_condition_lt_matches_n8n_version_range():
+    from teachonce_ai.adapters.n8n_parameter_validation import validate_parameters
+
+    schema = [{
+        "name": "legacyOption",
+        "type": "string",
+        "displayOptions": {"show": {"@version": [{"_cnd": {"lt": 4.3}}]}},
+    }]
+
+    assert not validate_parameters(schema, {"legacyOption": "value"}, 4.2)
+    assert validate_parameters(schema, {"legacyOption": "value"}, 4.3)

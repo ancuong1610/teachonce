@@ -415,7 +415,7 @@ def main(arguments: list[str] | None = None) -> int:
         parser.error("--confirmation requires --manual-review")
     if args.import_inactive and args.manual_review and not args.confirmation:
         parser.error("--import-inactive requires confirmation or --auto-confirm")
-    if args.review_only and not args.import_inactive:
+    if args.review_only and not args.import_inactive and not args.manual_review:
         parser.error("--review-only requires --import-inactive")
 
     try:

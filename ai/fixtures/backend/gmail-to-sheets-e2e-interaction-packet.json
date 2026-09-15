@@ -78,6 +78,13 @@
       "input": {
         "classification": "business_literal",
         "displayValue": "connectionRef=conn_google_sheets_review; resourceRef=sheets:vendor-import; tabName=Imports; columnMapping=vendor_name:Vendor,invoice_date:Invoice Date,amount:Amount; idempotencyKey=gmailMessageId; failurePolicy=manual_review",
+        "structuredValue": {
+          "columnMapping": {
+            "vendor_name": "Vendor",
+            "invoice_date": "Invoice Date",
+            "amount": "Amount"
+          }
+        },
         "tokenRef": null,
         "capturePolicy": "user_approved"
       },

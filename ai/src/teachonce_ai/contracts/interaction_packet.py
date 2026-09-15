@@ -77,6 +77,7 @@ class ActionTarget(ContractModel):
 class ActionInput(ContractModel):
     classification: InputClassification
     display_value: str | None = None
+    structured_value: JsonValue | None = None
     token_ref: str | None = None
     capture_policy: str
 
@@ -84,6 +85,8 @@ class ActionInput(ContractModel):
     def reject_secret_value(self):
         if self.classification is InputClassification.SECRET and self.display_value is not None:
             raise ValueError("secret input cannot contain displayValue")
+        if self.classification is InputClassification.SECRET and self.structured_value is not None:
+            raise ValueError("secret input cannot contain structuredValue")
         return self
 
 

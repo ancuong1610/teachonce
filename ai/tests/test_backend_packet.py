@@ -45,6 +45,35 @@ def test_adapts_backend_packet_for_planning():
     assert str(packet.actions[0].application.url) == "https://www.youtube.com/"
 
 
+def test_preserves_typed_action_input_for_planning():
+    payload = load_backend_fixture()
+    payload["actions"][0]["input"] = {
+        "classification": "business_literal",
+        "displayValue": "column mapping",
+        "structuredValue": {"vendor_name": "Vendor"},
+        "tokenRef": None,
+        "capturePolicy": "user_approved",
+    }
+
+    packet = adapt_backend_packet(payload)
+
+    assert packet.actions[0].input.structured_value == {"vendor_name": "Vendor"}
+
+
+def test_rejects_typed_secret_action_input():
+    payload = load_backend_fixture()
+    payload["actions"][0]["input"] = {
+        "classification": "secret",
+        "displayValue": None,
+        "structuredValue": {"apiKey": "secret-value"},
+        "tokenRef": "token-001",
+        "capturePolicy": "redacted",
+    }
+
+    with pytest.raises(ValueError, match="secret"):
+        adapt_backend_packet(payload)
+
+
 def test_rejects_credentials_without_exposing_values():
     payload = load_backend_fixture()
     payload["privacy"]["credentialsIncluded"] = True

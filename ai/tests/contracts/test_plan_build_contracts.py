@@ -17,6 +17,7 @@ from teachonce_ai.contracts.interaction_packet import InteractionPacket
 from teachonce_ai.contracts.runtime_profile import TargetRuntimeProfile
 from teachonce_ai.contracts.workflow_draft import (
     DraftReadinessStatus,
+    InputMapping,
     StepProvenance,
     WorkflowConfirmation,
     WorkflowDraft,
@@ -153,7 +154,8 @@ VALID_DRAFT_PAYLOAD = {
             "inputMapping": [
                 {
                     "targetInput": "rows",
-                    "sourceExpression": "steps.trigger.rows",
+                    "sourceStepId": "step_approval",
+                    "sourceOutput": "rows",
                     "provenance": [
                         {"kind": "observed", "evidenceRefIds": ["evt_rows_001"]}
                     ],
@@ -170,8 +172,8 @@ VALID_DRAFT_PAYLOAD = {
     "errorPolicy": {"mode": "stop", "notifyOwner": True, "maxAttempts": 0},
 }
 
-EXPECTED_DRAFT_HASH = "31d38ad76479c78530ded2c4d92ec7d5b6e3c1afe369312b20f1bf6e886c8c6a"
-EXPECTED_PACKET_HASH = "cd0a0067f46fb3a8cafaa63d42806c26ddcb385e9d70f00b248814b54aa348c9"
+EXPECTED_DRAFT_HASH = "eb835da4e49ec16eadacb96dba971c82d765159ee15f518d885401329b35a3b9"
+EXPECTED_PACKET_HASH = "604bbd578eb2febec20778103f1499c7a558821dacbb19bb03e20acdaf38cd73"
 
 
 @pytest.fixture
@@ -287,6 +289,40 @@ def test_rejects_duplicate_configured_field_path(valid_draft_payload):
     config = valid_draft_payload["steps"][1]["config"]
     config.append(deepcopy(config[0]))
     with pytest.raises(ValidationError, match="duplicate configured fieldPath"):
+        WorkflowDraft.model_validate(valid_draft_payload)
+
+
+@pytest.mark.parametrize(
+    "mapping",
+    [
+        {"sourceStepId": "step_approval"},
+        {"sourceOutput": "rows"},
+        {"unresolved": True, "sourceStepId": "step_approval", "sourceOutput": "rows"},
+    ],
+)
+def test_input_mapping_requires_a_source_pair_or_unresolved(mapping):
+    with pytest.raises(ValidationError, match="source pair or unresolved"):
+        InputMapping.model_validate({
+            "targetInput": "rows",
+            **mapping,
+            "provenance": [{"kind": "inferred"}],
+        })
+
+
+def test_input_mapping_accepts_unresolved_source():
+    mapping = InputMapping.model_validate({
+        "targetInput": "rows",
+        "unresolved": True,
+        "provenance": [{"kind": "inferred"}],
+    })
+
+    assert mapping.unresolved is True
+
+
+def test_rejects_runtime_input_source_that_does_not_precede_consumer(valid_draft_payload):
+    valid_draft_payload["steps"][1]["inputMapping"][0]["sourceStepId"] = "step_write"
+
+    with pytest.raises(ValidationError, match="input source must precede consumer"):
         WorkflowDraft.model_validate(valid_draft_payload)
 
 

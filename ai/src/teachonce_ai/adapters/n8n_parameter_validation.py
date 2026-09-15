@@ -38,14 +38,32 @@ def _visible(prop, values, root, version):
             value = version if name == "@version" else (
                 root.get(name[1:]) if name.startswith("/") else values.get(name)
             )
-            if not isinstance(choices, list) or any(isinstance(x, dict) for x in choices):
+            if not isinstance(choices, list):
                 raise ValueError("Unsupported display condition")
-            matches.append(value in choices)
+            matches.append(any(_matches_display_condition(value, choice) for choice in choices))
         if mode == "show" and not all(matches):
             return False
         if mode == "hide" and any(matches):
             return False
     return True
+
+
+def _matches_display_condition(value, choice):
+    if not isinstance(choice, dict):
+        return value == choice
+    condition = choice.get("_cnd")
+    if not isinstance(condition, dict) or len(condition) != 1:
+        raise ValueError("Unsupported display condition")
+    if "gte" in condition:
+        return value >= condition["gte"]
+    if "lt" in condition:
+        return value < condition["lt"]
+    if "between" in condition:
+        bounds = condition["between"]
+        if not isinstance(bounds, dict) or set(bounds) != {"from", "to"}:
+            raise ValueError("Unsupported display condition")
+        return bounds["from"] <= value <= bounds["to"]
+    raise ValueError("Unsupported display condition")
 
 
 def _value_errors(prop, value, version, root, path):
@@ -95,6 +113,18 @@ def _value_errors(prop, value, version, root, path):
         if not isinstance(value, dict):
             return invalid
         return validate_parameters(prop.get("options", []), value, version, root, path)
+    if kind == "resourceLocator":
+        if set(value) != {"value"} or not isinstance(value["value"], str):
+            return invalid
+        return [] if not value["value"].startswith("=") else [
+            f"Expression validation unavailable: {path}.value"
+        ]
+    if kind == "resourceMapper":
+        return [] if (
+            isinstance(value, dict)
+            and isinstance(value.get("mappingMode"), str)
+            and isinstance(value.get("value"), dict)
+        ) else invalid
     if kind == "fixedCollection":
         if not isinstance(value, dict):
             return invalid

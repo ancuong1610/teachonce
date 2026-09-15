@@ -1,11 +1,19 @@
 import hashlib
+import json
 from copy import deepcopy
 
 from teachonce_ai.contracts.build_result import BuildCandidate, BuildContext
 from teachonce_ai.contracts.n8n_mcp import NodeCatalog, NodeDefinition
-from teachonce_ai.contracts.runtime_profile import TargetRuntimeProfile
-from teachonce_ai.contracts.workflow_ir_v2 import ConfirmedWorkflowIR, confirmed_ir_hash
-from teachonce_ai.ports import NodeValidationResult, WorkflowValidationResult
+from teachonce_ai.contracts.runtime_profile import (
+    BASELINE_PROHIBITED_NODE_TYPES,
+    TargetRuntimeProfile,
+)
+from teachonce_ai.contracts.workflow_ir_v2 import ConfirmedWorkflowIR
+from teachonce_ai.ports import (
+    CapabilityCatalogSnapshot,
+    NodeValidationResult,
+    WorkflowValidationResult,
+)
 
 
 class RecordingModel:
@@ -203,8 +211,7 @@ def test_builds_importable_draft_from_exact_ir_with_full_report_coverage():
     ir = ConfirmedWorkflowIR.model_validate(IR_PAYLOAD)
     request = model.requests[0]["request"]
     assert len(model.requests) == 1
-    assert request["confirmedIrHash"] == confirmed_ir_hash(ir)
-    assert request["ir"] == ir.model_dump(mode="json", by_alias=True, exclude_none=False)
+    assert request["confirmedWorkflowIr"]["goal"] == ir.goal
     assert request["outputSchema"] == BuildCandidate.model_json_schema()
     assert result.status == "IMPORTABLE_DRAFT"
     assert result.importable is True
@@ -214,7 +221,6 @@ def test_builds_importable_draft_from_exact_ir_with_full_report_coverage():
     assert result.provenance.skill_hash == hashlib.sha256(
         b"Use only credential-free nodes."
     ).hexdigest()
-    assert request["nodeDefinitions"][0]["nodeType"] == "n8n-nodes-base.set"
     assert result.provenance.mcp_catalog_hash == "a" * 64
 
 
@@ -272,122 +278,291 @@ def test_mcp_errors_prevent_import_even_when_valid_flag_is_inconsistent():
 
     result, _ = build(candidate(), InconsistentMcp())
     assert result.status == "BUILD_FAILED" and result.workflow is None
-    assert result.diagnostics[0].message == "MCP rejected the workflow"
+    assert result.diagnostics[0].message == "invalid graph"
 
 
-def test_returns_safe_failed_result_for_malformed_candidate():
-    result, model = build({"workflow": "not a candidate"})
+class ReviewMcpPort(FakeMcpPort):
+    catalog = NodeCatalog(runtimeVersion="2.38.7", catalogHash="b" * 64, nodeCount=1)
 
-    assert len(model.requests) == 1
-    assert result.status == "BUILD_FAILED"
-    assert result.workflow is None
-    assert result.importable is False
-    assert {step.ir_step_id for step in result.report.steps} == {"step_prepare", "step_format"}
-    assert {diagnostic.code for diagnostic in result.diagnostics} == {"BUILD_CANDIDATE_INVALID"}
-    assert {diagnostic.path for diagnostic in result.diagnostics} >= {"/workflow"}
-    assert "not a candidate" not in str(result.diagnostics)
-
-
-def test_reports_generic_build_failure_exception_type_without_message():
-    class FailingModel:
-        model_id = "failing-model"
-
-        def generate(self, request, *, max_output_tokens):
-            raise RuntimeError("vendor@example.test resource details")
-
-    from teachonce_ai.build import BuildService
-
-    result = BuildService(FailingModel(), "safe", FakeMcpPort()).build(
-        ConfirmedWorkflowIR.model_validate(IR_PAYLOAD),
-        TargetRuntimeProfile.model_validate(PROFILE_PAYLOAD),
-        BuildContext(corpusVersion="local-1"),
-        build_id="build_001",
-    )
-
-    assert [(diagnostic.code, diagnostic.message) for diagnostic in result.diagnostics] == [
-        ("BUILD_CANDIDATE_INVALID", "Candidate failed contract validation: RuntimeError")
-    ]
-    assert "vendor@example.test" not in str(result.diagnostics)
+    def __init__(self):
+        super().__init__()
+        self.node = NodeDefinition(
+            nodeType="n8n-nodes-base.googleSheets",
+            versions=[4.7],
+            displayName="Sheets",
+            group=["transform"],
+            properties=[
+                {"name": "resource", "type": "options", "options": [{"value": "sheet"}]},
+                {"name": "operation", "type": "options", "options": [{"value": "append"}]},
+                {"name": "sheetName", "type": "resourceLocator"},
+                {"name": "documentId", "type": "resourceLocator"},
+                {"name": "runtimeValue", "type": "string"},
+            ],
+        )
 
 
-def test_reports_safe_openrouter_adapter_message():
-    from teachonce_ai.adapters.openrouter import OpenRouterAdapterError
-
-    class FailingModel:
-        model_id = "failing-model"
-
-        def generate(self, request, *, max_output_tokens):
-            raise OpenRouterAdapterError("OpenRouter request failed (HTTP 400)")
-
-    from teachonce_ai.build import BuildService
-
-    result = BuildService(FailingModel(), "safe", FakeMcpPort()).build(
-        ConfirmedWorkflowIR.model_validate(IR_PAYLOAD),
-        TargetRuntimeProfile.model_validate(PROFILE_PAYLOAD),
-        BuildContext(corpusVersion="local-1"),
-        build_id="build_001",
-    )
-
-    assert result.diagnostics[0].message == "OpenRouter request failed (HTTP 400)"
-
-
-def test_rejects_candidate_that_omits_a_confirmed_ir_step_from_its_report():
-    incomplete = candidate()
-    incomplete["report"] = {
-        "totalIrSteps": 1,
-        "implementedSteps": 1,
-        "incompleteSteps": 0,
-        "unsupportedSteps": 0,
-        "steps": [{"irStepId": "step_prepare", "status": "implemented"}],
+def review_catalog(
+    path="documentId.value",
+    *,
+    runtime_input=False,
+    runtime_input_unresolved_allowed=False,
+    resource="sheet",
+    source_resource=None,
+):
+    catalog = {
+        "catalogVersion": "review-catalog-1",
+        "capabilities": [{
+            "capabilityId": "sheets.append",
+            "version": "1",
+            "risk": "write",
+            "runtimeBindings": [{
+                "runtime": "n8n",
+                "nodeType": "n8n-nodes-base.googleSheets",
+                "allowedVersions": [4.7],
+                "parameterBindings": [
+                    {"parameterPath": "resource", "sourceKind": "constant", "constant": resource},
+                    {"parameterPath": "operation", "sourceKind": "constant", "constant": "append"},
+                    {
+                        "parameterPath": "sheetName.value",
+                        "sourceKind": "config",
+                        "sourceField": "tabName",
+                    },
+                    {
+                        "parameterPath": path,
+                        "sourceKind": "connection_slot",
+                        "sourceField": "resourceRef",
+                        "unresolvedAllowed": True,
+                    },
+                ],
+                "runtimeInputs": [{"name": "rows"}] if runtime_input else [],
+            }],
+        }],
     }
-    result, _ = build(incomplete)
+    if runtime_input:
+        catalog["capabilities"][0]["runtimeBindings"][0]["parameterBindings"].append({
+            "parameterPath": "runtimeValue",
+            "sourceKind": "runtime_input",
+            "sourceField": "rows",
+            "unresolvedAllowed": runtime_input_unresolved_allowed,
+        })
+        catalog["capabilities"].append({
+            "capabilityId": "rows.source",
+            "version": "1",
+            "risk": "transform",
+            "runtimeBindings": [{
+                "runtime": "n8n",
+                "nodeType": "n8n-nodes-base.googleSheets",
+                "allowedVersions": [4.7],
+                "parameterBindings": ([{
+                    "parameterPath": "resource",
+                    "sourceKind": "constant",
+                    "constant": source_resource,
+                }] if source_resource is not None else []),
+                "runtimeOutputs": [{"name": "rows"}],
+            }],
+        })
+    return CapabilityCatalogSnapshot.model_validate(catalog)
 
-    assert result.status == "BUILD_FAILED"
-    assert result.workflow is None
-    assert {step.ir_step_id for step in result.report.steps} == {"step_prepare", "step_format"}
+
+def review_ir(*, unresolved_runtime_input=False, resolved_runtime_input=False, tab_name="Imports"):
+    payload = deepcopy(IR_PAYLOAD)
+    payload["businessPhases"][0]["stepIds"] = ["step_append"]
+    append = {
+        "stepId": "step_append",
+        "sequence": 1,
+        "name": "Append rows",
+        "description": "Append rows.",
+        "kind": "write",
+        "capability": "sheets.append",
+        "capabilityVersion": "1",
+        "outcomes": [],
+        "dependsOn": [],
+        "connectionRef": "conn_google_sheets_review",
+        "config": [{
+            "fieldPath": "tabName",
+            "value": tab_name,
+            "required": True,
+            "provenance": [{"kind": "observed", "evidenceActionIds": ["act_001"]}],
+        }, {
+            "fieldPath": "resourceRef",
+            "value": "sheets:imports",
+            "required": True,
+            "provenance": [{"kind": "observed", "evidenceActionIds": ["act_001"]}],
+        }],
+        "inputMapping": [{
+            "targetInput": "rows",
+            "unresolved": True,
+            "provenance": [{"kind": "observed", "evidenceActionIds": ["act_001"]}],
+        }] if unresolved_runtime_input else [],
+        "provenance": [{"kind": "observed", "evidenceActionIds": ["act_001"]}],
+    }
+    if resolved_runtime_input:
+        payload["businessPhases"][0]["stepIds"] = ["step_source", "step_append"]
+        append["sequence"] = 2
+        append["inputMapping"] = [{
+            "targetInput": "rows",
+            "sourceStepId": "step_source",
+            "sourceOutput": "rows",
+            "provenance": [{"kind": "observed", "evidenceActionIds": ["act_001"]}],
+        }]
+        payload["steps"] = [{
+            "stepId": "step_source",
+            "sequence": 1,
+            "name": "Source rows",
+            "description": "Source rows.",
+            "kind": "transform",
+            "capability": "rows.source",
+            "capabilityVersion": "1",
+            "outcomes": [],
+            "dependsOn": [],
+            "connectionRef": None,
+            "config": [],
+            "inputMapping": [],
+            "provenance": [{"kind": "observed", "evidenceActionIds": ["act_001"]}],
+        }, append]
+    else:
+        payload["steps"] = [append]
+    payload["source"]["catalogVersion"] = "review-catalog-1"
+    return ConfirmedWorkflowIR.model_validate(payload)
 
 
-def test_rejects_implemented_report_node_id_missing_from_workflow():
-    invalid = candidate()
-    invalid["report"]["steps"][0]["nodeIds"] = ["missing_node"]
-    result, _ = build(invalid)
+def build_review(catalog, ir=None, response=None):
+    from teachonce_ai.build import BuildService
 
-    assert result.status == "BUILD_FAILED"
-    assert result.workflow is None
-    assert [(diagnostic.code, diagnostic.path) for diagnostic in result.diagnostics] == [
-        ("BUILD_CANDIDATE_REPORT_INVALID", "/report/steps/nodeIds")
+    mcp = ReviewMcpPort()
+    model = RecordingModel({} if response is None else response)
+    result = BuildService(model, "safe", mcp).build(
+        ir or review_ir(),
+        TargetRuntimeProfile.model_validate({
+            **PROFILE_PAYLOAD,
+            "profileId": "review",
+            "artifactMode": "review",
+            "knownNodeVersions": {"n8n-nodes-base.googleSheets": [4.7]},
+            "prohibitedNodeTypes": sorted(
+                BASELINE_PROHIBITED_NODE_TYPES - {"n8n-nodes-base.googleSheets"}
+            ),
+            "reviewNodeBindings": [
+                {
+                    "capabilityId": capability.capability_id,
+                    "nodeType": "n8n-nodes-base.googleSheets",
+                }
+                for capability in catalog.capabilities
+            ],
+        }),
+        BuildContext(corpusVersion="test"),
+        build_id="build_review",
+        capability_catalog=catalog,
+    )
+    return result, model
+
+
+def test_build_compiles_catalog_static_and_connection_slot_bindings():
+    result, _ = build_review(review_catalog())
+
+    assert result.importable
+    sheets = result.workflow.nodes[0]
+    assert sheets["parameters"]["resource"] == "sheet"
+    assert sheets["parameters"]["operation"] == "append"
+    assert sheets["parameters"]["sheetName"]["value"] == "Imports"
+    assert sheets["parameters"]["documentId"]["value"] == ""
+    assert [(slot.slot, slot.connection_ref) for slot in result.connection_slots] == [
+        ("conn_google_sheets_review", "conn_google_sheets_review")
     ]
 
 
-def test_rejects_implemented_report_step_without_a_workflow_node_id():
-    invalid = candidate()
-    invalid["report"]["steps"][0]["nodeIds"] = []
-    result, _ = build(invalid)
+def test_build_marks_step_incomplete_when_required_runtime_input_has_no_review_representation():
+    result, _ = build_review(review_catalog(runtime_input=True), review_ir(
+        unresolved_runtime_input=True
+    ))
+
+    assert not result.importable
+    assert any(item.code == "RUNTIME_INPUT_UNRESOLVED" for item in result.diagnostics)
+
+
+def test_build_rejects_catalog_parameter_path_absent_from_mcp_definition():
+    result, _ = build_review(review_catalog("sheetId"))
 
     assert result.status == "BUILD_FAILED"
-    assert result.workflow is None
+    assert result.diagnostics[0].code == "MCP_PARAMETER_UNRESOLVED"
 
 
-def test_rejects_unsupported_report_step_that_claims_a_node_implementation():
-    invalid = candidate()
-    invalid["report"].update({"implementedSteps": 1, "unsupportedSteps": 1})
-    invalid["report"]["steps"][1].update({
-        "status": "unsupported",
-        "nodeIds": ["set_1"],
+def test_build_compiles_resolved_runtime_input_as_a_dependency_edge():
+    result, _ = build_review(
+        review_catalog(runtime_input=True), review_ir(resolved_runtime_input=True)
+    )
+
+    assert result.importable
+    assert result.workflow.connections == {
+        "1. Source rows": {"main": [[{
+            "node": "2. Append rows", "type": "main", "index": 0,
+        }]]}
+    }
+    assert "runtimeValue" not in result.workflow.nodes[1]["parameters"]
+
+
+def test_build_allows_unresolved_runtime_input_only_when_catalog_permits_inactive_slot():
+    result, _ = build_review(
+        review_catalog(runtime_input=True, runtime_input_unresolved_allowed=True),
+        review_ir(unresolved_runtime_input=True),
+    )
+
+    assert result.importable
+    serialized_workflow = json.dumps(result.workflow.model_dump(mode="json"), sort_keys=True)
+    assert "conn_google_sheets_review" not in serialized_workflow
+    assert "sheets:imports" not in serialized_workflow
+    assert "=" not in serialized_workflow
+    assert "runtimeValue" not in result.workflow.nodes[0]["parameters"]
+
+
+def test_build_rejects_catalog_values_incompatible_with_live_mcp_schema():
+    result, _ = build_review(review_catalog(resource="not_sheet"))
+
+    assert result.status == "BUILD_FAILED"
+    assert result.diagnostics[0].code == "MCP_PARAMETER_UNRESOLVED"
+
+
+def test_build_rejects_config_value_incompatible_with_live_mcp_schema():
+    result, _ = build_review(review_catalog(), review_ir(tab_name=1))
+
+    assert result.status == "BUILD_FAILED"
+    assert result.diagnostics[0].code == "MCP_PARAMETER_UNRESOLVED"
+
+
+def test_build_marks_runtime_consumer_incomplete_when_producer_cannot_compile():
+    result, _ = build_review(
+        review_catalog(runtime_input=True, source_resource="not_sheet"),
+        review_ir(resolved_runtime_input=True),
+    )
+
+    assert not result.importable
+    assert any(
+        item.code == "RUNTIME_INPUT_UNRESOLVED" and item.ir_step_id == "step_append"
+        for item in result.diagnostics
+    )
+    assert next(
+        step for step in result.report.steps if step.ir_step_id == "step_append"
+    ).status == "incomplete"
+
+
+def test_build_uses_deterministic_presentation_when_model_returns_extra_fields():
+    result, _ = build_review(review_catalog(), response={
+        "workflowName": "Model title",
+        "nodes": [{"irStepId": "step_append", "name": "Model node", "position": [1, 1]}],
+        "parameters": {},
     })
-    result, _ = build(invalid)
 
-    assert result.status == "BUILD_FAILED"
-    assert result.workflow is None
+    assert result.workflow.name == "Prepare report rows"
+    assert result.workflow.nodes[0]["name"] == "1. Append rows"
 
 
-def test_rejects_unsafe_candidate_without_returning_its_workflow():
-    unsafe = deepcopy(SAFE_WORKFLOW)
-    unsafe["nodes"][0]["type"] = "n8n-nodes-base.code"
-    result, model = build(candidate(unsafe))
+def test_build_rejects_duplicate_presentation_entries_and_uses_deterministic_fallback():
+    result, _ = build_review(review_catalog(), response={
+        "workflowName": "Model title",
+        "nodes": [
+            {"irStepId": "step_append", "name": "Model node", "position": [1, 1]},
+            {"irStepId": "step_append", "name": "Another node", "position": [2, 2]},
+        ],
+    })
 
-    assert len(model.requests) == 1
-    assert result.status == "BUILD_FAILED"
-    assert result.workflow is None
-    assert result.importable is False
-    assert {diagnostic.code for diagnostic in result.diagnostics} == {"NODE_TYPE_PROHIBITED"}
+    assert result.workflow.name == "Prepare report rows"
+    assert result.workflow.nodes[0]["name"] == "1. Append rows"

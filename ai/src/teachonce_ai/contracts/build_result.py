@@ -80,6 +80,17 @@ class BuildCandidate(ContractModel):
         return reject_secret_payload(value)
 
 
+class BuildPresentationNode(ContractModel):
+    ir_step_id: str
+    name: str = Field(min_length=1)
+    position: list[int] = Field(min_length=2, max_length=2)
+
+
+class BuildPresentation(ContractModel):
+    workflow_name: str = Field(min_length=1)
+    nodes: list[BuildPresentationNode]
+
+
 class BuildContext(ContractModel):
     corpus_version: str
 

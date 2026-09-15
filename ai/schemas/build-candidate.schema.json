@@ -61,8 +61,16 @@
           "type": "string"
         },
         "requiredCredentialType": {
-          "title": "Requiredcredentialtype",
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Requiredcredentialtype"
         },
         "slot": {
           "title": "Slot",
@@ -71,8 +79,7 @@
       },
       "required": [
         "slot",
-        "connectionRef",
-        "requiredCredentialType"
+        "connectionRef"
       ],
       "title": "ConnectionSlot",
       "type": "object"

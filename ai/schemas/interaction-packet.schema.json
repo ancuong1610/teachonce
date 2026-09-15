@@ -22,6 +22,17 @@
           "default": null,
           "title": "Displayvalue"
         },
+        "structuredValue": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JsonValue"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "tokenRef": {
           "anyOf": [
             {

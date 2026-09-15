@@ -10,6 +10,7 @@ from .contracts.interaction_packet import InteractionPacket
 from .contracts.workflow_draft import (
     DraftReadinessStatus,
     ProvenanceKind,
+    ReadinessIssue,
     StepProvenance,
     WorkflowConfirmation,
     WorkflowDraft,
@@ -43,9 +44,19 @@ MAX_REQUEST_CHARACTERS = 120_000
 MAX_OUTPUT_TOKENS = 8_000
 MAX_MODEL_CALLS = 2
 MAX_VALIDATION_DIAGNOSTICS = 20
+ACCEPTABLE_REVIEW_ISSUE_CODES = frozenset({"TECHNICAL_CAPABILITY_REVIEW"})
 _OUTPUT_INSTRUCTIONS = "\n".join([
     "Return only a JSON object matching outputSchema.",
+    "Observed provenance may use only IDs supplied in allowedActionIds and allowedEvidenceRefs.",
     "Use only capability/version pairs from catalog. Do not return draft metadata.",
+    "Preserve observed input.structuredValue values and their JSON types in matching "
+    "config fields.",
+    "Use only declared runtime inputs and outputs from the selected catalog capabilities.",
+    "Every inputMapping must include sourceStepId and sourceOutput, or set unresolved to true.",
+    "For an unresolved connection-backed resource, set its config value to null and required "
+    "to false; "
+    "the inactive Build artifact represents it as a connection slot.",
+    "Do not add implementation-detail capabilities solely to obtain a runtime value.",
     "Do not replace application-specific observed actions with generic capabilities.",
     "Each observed provenance requires non-empty evidenceActionIds or evidenceRefIds,",
     "and no policyRefs or editCommandIds.",
@@ -70,6 +81,9 @@ _SAFE_SEMANTIC_ERRORS = {
     "duplicate configured fieldPath",
     "step references unknown dependency",
     "requiredOutcome is not an upstream outcome",
+    "input mapping requires a source pair or unresolved",
+    "input mapping references unknown source step",
+    "input source must precede consumer",
     "workflow graph contains cycle",
     "unresolved required field needs a matching blocking readiness issue",
     "confirmable draft cannot have a blocking issue",
@@ -268,6 +282,12 @@ class PlanService:
             **request,
             "outputInstructions": _OUTPUT_INSTRUCTIONS,
             "outputSchema": WorkflowDraftContent.model_json_schema(),
+            "allowedActionIds": approved_action_ids,
+            "allowedEvidenceRefs": approved_evidence_refs,
+            "observedApplications": {
+                evidence_id: sorted(hosts)
+                for evidence_id, hosts in observed_applications.items()
+            },
         }
         current_request = request
         for call_index in range(MAX_MODEL_CALLS):
@@ -285,7 +305,7 @@ class PlanService:
                 raise PlanModelError(message) from error
             try:
                 content = WorkflowDraftContent.model_validate(_normalize_readiness(response))
-                self._validate_content(
+                content = self._validate_content(
                     content,
                     catalog=catalog,
                     policy=policy,
@@ -327,7 +347,7 @@ class PlanService:
         allowed_edit_command_ids: set[str],
         retrieved_source_ids: set[str],
         observed_applications: Mapping[str, set[str]],
-    ) -> None:
+    ) -> WorkflowDraftContent:
         if len(content.steps) > MAX_DRAFT_STEPS:
             raise _ModelOutputError("model output exceeds 50 draft steps")
         capability_pairs = {
@@ -384,6 +404,15 @@ class PlanService:
             }
             if references & retrieved_source_ids:
                 raise _ModelOutputError("retrieval source cannot be behavior provenance")
+        issues = _runtime_binding_issues(content, capabilities)
+        if not issues:
+            return content
+        return content.model_copy(update={
+            "readiness": content.readiness.model_copy(update={
+                "status": DraftReadinessStatus.DRAFT_VALID,
+                "issues": [*content.readiness.issues, *issues],
+            }),
+        })
 
 
 def _provenance(content: WorkflowDraftContent) -> Iterable[StepProvenance]:
@@ -395,6 +424,49 @@ def _provenance(content: WorkflowDraftContent) -> Iterable[StepProvenance]:
             yield from field.provenance
         for mapping in step.input_mapping:
             yield from mapping.provenance
+
+
+def _runtime_binding_issues(
+    content: WorkflowDraftContent, capabilities: Mapping[tuple[str, str], Any]
+) -> list[ReadinessIssue]:
+    issues = []
+    for step in content.steps:
+        capability = capabilities[(step.capability, step.capability_version)]
+        inputs = {
+            definition.name
+            for binding in capability.runtime_bindings
+            for definition in binding.runtime_inputs
+        }
+        for mapping in step.input_mapping:
+            if mapping.target_input not in inputs:
+                issues.append(ReadinessIssue(
+                    issue_id="UNSUPPORTED_RUNTIME_INPUT",
+                    severity="blocking",
+                    message="Runtime input is not declared by the selected capability.",
+                    step_id=step.step_id,
+                ))
+                continue
+            if mapping.unresolved:
+                continue
+            source = next(
+                source for source in content.steps if source.step_id == mapping.source_step_id
+            )
+            outputs = {
+                definition.name
+                for binding in capabilities[
+                    (source.capability, source.capability_version)
+                ].runtime_bindings
+                for definition in binding.runtime_outputs
+            }
+            if mapping.source_output not in outputs:
+                issues.append(ReadinessIssue(
+                    issue_id="UNSUPPORTED_RUNTIME_OUTPUT",
+                    severity="blocking",
+                    message="Runtime output is not declared by the source capability.",
+                    step_id=step.step_id,
+                    field_path=f"inputMapping.{mapping.target_input}",
+                ))
+    return issues
 
 
 def _packet_observed_applications(packet: InteractionPacket) -> dict[str, set[str]]:
@@ -446,6 +518,8 @@ def _normalize_readiness(response: Mapping[str, Any]) -> Mapping[str, Any]:
     if not isinstance(readiness, dict):
         return response
     issues = readiness.get("issues")
+    if readiness.get("status") == "needs_review":
+        return response
     has_blocker = isinstance(issues, list) and any(
         isinstance(issue, dict) and issue.get("severity") == "blocking" for issue in issues
     )
@@ -467,9 +541,21 @@ def finalize_workflow(
         or confirmation.policy_version != draft.policy_version
     ):
         raise ValueError("confirmation does not match draft")
-    if draft.readiness.status is not DraftReadinessStatus.CONFIRMABLE or any(
-        issue.severity == "blocking" for issue in draft.readiness.issues
-    ):
+    accepted_issue_codes = set(confirmation.accepted_issue_codes)
+    if not accepted_issue_codes <= ACCEPTABLE_REVIEW_ISSUE_CODES:
+        raise ValueError("issue acceptance is not allowed")
+    issue_codes = {issue.issue_id for issue in draft.readiness.issues}
+    review_is_accepted = (
+        draft.readiness.status is DraftReadinessStatus.NEEDS_REVIEW
+        and bool(issue_codes)
+        and issue_codes <= ACCEPTABLE_REVIEW_ISSUE_CODES
+        and issue_codes <= accepted_issue_codes
+    )
+    normally_confirmable = (
+        draft.readiness.status is DraftReadinessStatus.CONFIRMABLE
+        and not any(issue.severity == "blocking" for issue in draft.readiness.issues)
+    )
+    if not (normally_confirmable or review_is_accepted):
         raise ValueError("draft is not confirmable")
     if any(
         not any(item.kind is not ProvenanceKind.INFERRED for item in step.provenance)

@@ -12,6 +12,10 @@
     {
       "policyId": "policy_manual_review_failures",
       "instruction": "Route attachment and append failures to manual review."
+    },
+    {
+      "policyId": "policy_technical_capability_review",
+      "instruction": "Require explicit review of inferred technical capabilities."
     }
   ]
 }

@@ -185,7 +185,14 @@ def _check_runtime_resource_ids(value, path: str, add) -> None:
         for key, nested in value.items():
             nested_path = f"{path}/{_pointer_part(key)}"
             normalized = "".join(character for character in str(key).lower() if character.isalnum())
-            if normalized.endswith("id") and nested not in (None, "", [], {}):
+            inactive_locator = isinstance(nested, Mapping) and all(
+                value in (None, "", [], {}) for value in nested.values()
+            )
+            if (
+                normalized.endswith("id")
+                and nested not in (None, "", [], {})
+                and not inactive_locator
+            ):
                 add(
                     "error",
                     "RUNTIME_RESOURCE_ID_PROHIBITED",

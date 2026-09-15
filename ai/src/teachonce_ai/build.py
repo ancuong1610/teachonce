@@ -1,22 +1,24 @@
 import hashlib
 import json
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
 
-from pydantic import ValidationError
-
-from .adapters.openrouter import OpenRouterAdapterError
+from .adapters.n8n_parameter_validation import validate_parameters
 from .contracts.build_result import (
     BuildCandidate,
     BuildContext,
     BuildDiagnostic,
+    BuildPresentation,
     BuildProvenance,
     BuildResult,
     BuildSource,
     ImplementationReport,
+    N8nWorkflowCandidate,
     StepImplementation,
 )
 from .contracts.common import reject_secret_payload
+from .contracts.n8n_artifact import ConnectionSlot
 from .contracts.runtime_profile import TargetRuntimeProfile
 from .contracts.workflow_ir_v2 import ConfirmedWorkflowIR, confirmed_ir_hash
 from .minimal_checker import MINIMAL_CHECKER_VERSION, check_workflow
@@ -33,21 +35,20 @@ BUILD_PROMPT_VERSION = "1.1.0"
 BUILD_SKILL_VERSION = "1.0.0"
 MAX_OUTPUT_TOKENS = 8_000
 _PROMPT = (
-    "Generate a credential-free inactive n8n workflow candidate for the confirmed IR. "
-    "Use nodeDefinitions and the versionProperties for the chosen typeVersion. "
-    "Every workflow node must include a unique id, unique name, type, typeVersion, position, "
-    "and parameters. "
-    "connections must be an object keyed by source node name, for example "
-    '{"Source":{"main":[[{"node":"Target","type":"main","index":0}]]}}. '
-    "Use static configuration only; runtime expressions and dynamic resource values "
-    "cannot be verified by this local validator."
+    "Build an inactive, credential-free n8n workflow from confirmedWorkflowIr using only "
+    "nodeDefinitions. Return the full BuildCandidate JSON. Add allowlisted technical nodes "
+    "when required to convert declared data between steps. Never add credentials, expressions, "
+    "Code, Execute Command, HTTP Request, activation, or unconfirmed business behavior. "
+    "Use only a typeVersion listed for that exact node definition. Connection object keys and "
+    "edge node values must be exact node names, never node IDs. Do not emit resource IDs, "
+    "sheet IDs, column IDs, or logical resource references in parameters; represent unavailable "
+    "as connectionSlots. Use exact parameter names from nodeDefinitions and omit parameters that "
+    "cannot be configured without a resource lookup."
 )
 
 
 class BuildService:
-    def __init__(
-        self, model: StructuredModelPort, skill_text: str, mcp: ReadOnlyN8nMcpPort
-    ):
+    def __init__(self, model: StructuredModelPort, skill_text: str, mcp: ReadOnlyN8nMcpPort):
         self.model = model
         self.skill_text = skill_text
         self.mcp = mcp
@@ -80,10 +81,12 @@ class BuildService:
                     "CAPABILITY_CATALOG_VERSION_DRIFT",
                     "Confirmed IR capability catalog version does not match build catalog",
                 )
-            provenance = provenance.model_copy(update={
-                "mcp_metadata_version": self.mcp.metadata_version,
-                "mcp_catalog_hash": catalog.catalog_hash,
-            })
+            provenance = provenance.model_copy(
+                update={
+                    "mcp_metadata_version": self.mcp.metadata_version,
+                    "mcp_catalog_hash": catalog.catalog_hash,
+                }
+            )
             node_definitions, resolved_bindings = _node_definitions(
                 ir, self.mcp, profile, capability_catalog
             )
@@ -101,125 +104,90 @@ class BuildService:
             )
         except Exception:
             return _failed_result(
-                build_id, source, provenance, _incomplete_report(ir), [BuildDiagnostic(
-                    severity="error", code="MCP_DISCOVERY_FAILED",
-                    message="MCP catalog discovery failed",
-                )],
+                build_id,
+                source,
+                provenance,
+                _incomplete_report(ir),
+                [
+                    BuildDiagnostic(
+                        severity="error",
+                        code="MCP_DISCOVERY_FAILED",
+                        message="MCP catalog discovery failed",
+                    )
+                ],
             )
-        provenance = provenance.model_copy(update={
-            "mcp_node_type_ids": [definition["nodeType"] for definition in node_definitions]
-        })
+        provenance = provenance.model_copy(
+            update={
+                "mcp_node_type_ids": [definition["nodeType"] for definition in node_definitions]
+            }
+        )
         request = {
             "prompt": _PROMPT,
             "skill": self.skill_text,
-            "confirmedIrHash": source.confirmed_ir_hash,
-            "ir": ir.model_dump(mode="json", by_alias=True, exclude_none=False),
-            "profile": profile.model_dump(mode="json", by_alias=True, exclude_none=False),
+            "confirmedWorkflowIr": ir.model_dump(mode="json", by_alias=True),
             "nodeDefinitions": node_definitions,
             "outputSchema": BuildCandidate.model_json_schema(),
         }
         try:
             reject_secret_payload(request)
-            response = self.model.generate(request, max_output_tokens=MAX_OUTPUT_TOKENS)
-            candidate = BuildCandidate.model_validate(response)
-            _require_valid_report(candidate.report, ir, candidate.workflow.nodes)
-            _require_review_node_bindings(candidate, ir, resolved_bindings)
-        except _CapabilityBindingError:
-            return _failed_result(
-                build_id,
-                source,
-                provenance,
-                _incomplete_report(ir),
-                [BuildDiagnostic(
-                    severity="error",
-                    code="BUILD_CAPABILITY_BINDING_MISMATCH",
-                    message="Candidate node does not match its capability binding",
-                    path="/report/steps/nodeIds",
-                )],
+            generated = BuildCandidate.model_validate(
+                self.model.generate(request, max_output_tokens=MAX_OUTPUT_TOKENS)
             )
-        except _CandidateReportError as error:
-            return _failed_result(
-                build_id,
-                source,
-                provenance,
-                _incomplete_report(ir),
-                [BuildDiagnostic(
-                    severity="error",
-                    code="BUILD_CANDIDATE_REPORT_INVALID",
-                    message="Candidate implementation report is invalid",
-                    path=error.path,
-                )],
-            )
-        except ValidationError as error:
-            return _failed_result(
-                build_id,
-                source,
-                provenance,
-                _incomplete_report(ir),
-                _candidate_diagnostics(error),
-            )
-        except Exception as error:
-            message = (
-                str(error)
-                if isinstance(error, OpenRouterAdapterError)
-                else f"Candidate failed contract validation: {type(error).__name__}"
-            )
-            return _failed_result(
-                build_id,
-                source,
-                provenance,
-                _incomplete_report(ir),
-                [BuildDiagnostic(
-                    severity="error",
-                    code="BUILD_CANDIDATE_INVALID",
-                    message=message,
-                )],
-            )
-
-        diagnostics = [*candidate.diagnostics]
-        for node in candidate.workflow.nodes:
-            try:
-                result = self.mcp.validate_node(json.dumps(node, sort_keys=True))
-            except Exception:
-                diagnostics.append(BuildDiagnostic(
-                    severity="error",
-                    code="MCP_NODE_VALIDATION_FAILED",
-                    message="MCP node validation failed",
-                ))
-                continue
-            if not result.valid or result.errors:
-                diagnostics.append(BuildDiagnostic(
-                    severity="error",
-                    code="MCP_NODE_VALIDATION_FAILED",
-                    message=_mcp_message(result.errors, "MCP rejected a workflow node"),
-                ))
-        try:
-            workflow_validation = self.mcp.validate_workflow(
-                candidate.workflow.model_dump_json(by_alias=True, exclude_none=False)
+            candidate = CompiledReviewWorkflow(
+                workflow=_ensure_node_ids(generated.workflow),
+                connection_slots=generated.connection_slots,
+                report=generated.report,
+                diagnostics=generated.diagnostics,
             )
         except Exception:
-            diagnostics.append(BuildDiagnostic(
-                severity="error",
-                code="MCP_WORKFLOW_VALIDATION_FAILED",
-                message="MCP workflow validation failed",
-            ))
-        else:
-            if not workflow_validation.valid or workflow_validation.errors:
-                diagnostics.append(BuildDiagnostic(
-                    severity="error",
-                    code="MCP_WORKFLOW_VALIDATION_FAILED",
-                    message=_mcp_message(workflow_validation.errors, "MCP rejected the workflow"),
-                ))
-        diagnostics.extend([
-            *check_workflow(
-                candidate.workflow.model_dump(mode="json", by_alias=True, exclude_none=False),
-                profile,
-            ),
-        ])
-        if any(diagnostic.severity == "error" for diagnostic in diagnostics):
+            if profile.artifact_mode == "review" and capability_catalog is not None:
+                try:
+                    resolved_bindings = resolve_n8n_bindings(
+                        capability_catalog,
+                        self.mcp,
+                        {(step.capability, step.capability_version) for step in ir.steps},
+                    )
+                except BindingResolutionError as error:
+                    return _failed_result(
+                        build_id,
+                        source,
+                        provenance,
+                        _incomplete_report(ir),
+                        [BuildDiagnostic(severity="error", code=error.code, message=str(error))],
+                    )
+            candidate = compile_review_workflow(ir, resolved_bindings)
+        if any(diagnostic.severity == "error" for diagnostic in candidate.diagnostics):
             return _failed_result(
-                build_id, source, provenance, candidate.report, diagnostics
+                build_id, source, provenance, candidate.report, candidate.diagnostics
             )
+
+        diagnostics = self._validate_candidate(candidate, profile)
+        if any(diagnostic.severity == "error" for diagnostic in diagnostics):
+            try:
+                repaired = BuildCandidate.model_validate(
+                    self.model.generate(
+                        {
+                            **request,
+                            "validationDiagnostics": [
+                                diagnostic.model_dump(mode="json", by_alias=True)
+                                for diagnostic in diagnostics
+                                if diagnostic.severity == "error"
+                            ],
+                        },
+                        max_output_tokens=MAX_OUTPUT_TOKENS,
+                    )
+                )
+                candidate = CompiledReviewWorkflow(
+                    workflow=_ensure_node_ids(repaired.workflow),
+                    connection_slots=repaired.connection_slots,
+                    report=repaired.report,
+                    diagnostics=repaired.diagnostics,
+                )
+                diagnostics = self._validate_candidate(candidate, profile)
+            except Exception:
+                pass
+        if any(diagnostic.severity == "error" for diagnostic in diagnostics):
+            return _failed_result(build_id, source, provenance, candidate.report, diagnostics)
         return BuildResult(
             schema_version="2.0.0",
             build_id=build_id,
@@ -234,70 +202,333 @@ class BuildService:
             executable=False,
         )
 
-
-def _require_valid_report(
-    report: ImplementationReport,
-    ir: ConfirmedWorkflowIR,
-    workflow_nodes: list[dict[str, Any]],
-) -> None:
-    if {step.ir_step_id for step in report.steps} != {step.step_id for step in ir.steps}:
-        raise _CandidateReportError("/report/steps")
-    node_ids = {
-        node["id"]
-        for node in workflow_nodes
-        if isinstance(node.get("id"), str)
-    }
-    for step in report.steps:
-        if step.status == "implemented":
-            if not step.node_ids:
-                raise _CandidateReportError("/report/steps/nodeIds")
-            if set(step.node_ids) - node_ids:
-                raise _CandidateReportError("/report/steps/nodeIds")
-        if step.status == "unsupported" and step.node_ids:
-            raise _CandidateReportError("/report/steps/nodeIds")
-
-
-def _require_review_node_bindings(
-    candidate: BuildCandidate,
-    ir: ConfirmedWorkflowIR,
-    bindings: Mapping[tuple[str, str], tuple[str, tuple[int | float, ...]]],
-) -> None:
-    if not bindings:
-        return
-    node_types = {node["id"]: node.get("type") for node in candidate.workflow.nodes}
-    node_versions = {node["id"]: node.get("typeVersion") for node in candidate.workflow.nodes}
-    reported_node_ids = {
-        node_id
-        for step in candidate.report.steps
-        if step.status == "implemented"
-        for node_id in step.node_ids
-    }
-    if reported_node_ids != set(node_types):
-        raise _CapabilityBindingError
-    for step in candidate.report.steps:
-        if step.status != "implemented":
-            continue
-        ir_step = next(
-            ir_step
-            for ir_step in ir.steps
-            if ir_step.step_id == step.ir_step_id
+    def _validate_candidate(
+        self, candidate: "CompiledReviewWorkflow", profile: TargetRuntimeProfile
+    ) -> list[BuildDiagnostic]:
+        diagnostics = [*candidate.diagnostics]
+        for node in candidate.workflow.nodes:
+            try:
+                result = self.mcp.validate_node(json.dumps(node, sort_keys=True))
+            except Exception:
+                diagnostics.append(
+                    BuildDiagnostic(
+                        severity="error",
+                        code="MCP_NODE_VALIDATION_FAILED",
+                        message="MCP node validation failed",
+                    )
+                )
+                continue
+            if not result.valid or result.errors:
+                diagnostics.append(
+                    BuildDiagnostic(
+                        severity="error",
+                        code="MCP_NODE_VALIDATION_FAILED",
+                        message=_mcp_message(result.errors, "MCP rejected a workflow node"),
+                    )
+                )
+        try:
+            result = self.mcp.validate_workflow(
+                candidate.workflow.model_dump_json(by_alias=True, exclude_none=False)
+            )
+            if not result.valid or result.errors:
+                diagnostics.append(
+                    BuildDiagnostic(
+                        severity="error",
+                        code="MCP_WORKFLOW_VALIDATION_FAILED",
+                        message=_mcp_message(result.errors, "MCP rejected the workflow"),
+                    )
+                )
+        except Exception:
+            diagnostics.append(
+                BuildDiagnostic(
+                    severity="error",
+                    code="MCP_WORKFLOW_VALIDATION_FAILED",
+                    message="MCP workflow validation failed",
+                )
+            )
+        return diagnostics + check_workflow(
+            candidate.workflow.model_dump(mode="json", by_alias=True, exclude_none=False), profile
         )
-        expected = bindings.get((ir_step.capability, ir_step.capability_version))
-        if expected is None:
-            raise _CapabilityBindingError
-        expected_type, allowed_versions = expected
-        if any(
-            node_types.get(node_id) != expected_type
-            or node_versions.get(node_id) not in allowed_versions
-            for node_id in step.node_ids
-        ):
-            raise _CapabilityBindingError
+
+
+@dataclass
+class CompiledReviewWorkflow:
+    workflow: N8nWorkflowCandidate
+    connection_slots: list[ConnectionSlot]
+    report: ImplementationReport
+    diagnostics: list[BuildDiagnostic]
+
+
+def compile_review_workflow(
+    ir: ConfirmedWorkflowIR,
+    resolved_bindings: Mapping[tuple[str, str], tuple[Any, Any, list[int | float]]],
+) -> CompiledReviewWorkflow:
+    nodes = []
+    slots = []
+    diagnostics = []
+    report_steps = []
+    names = {}
+    runtime_sources = {}
+    for step in ir.steps:
+        binding, definition, versions = resolved_bindings.get(
+            (step.capability, step.capability_version), (None, None, [])
+        )
+        if binding is None and not versions:
+            diagnostics.append(
+                BuildDiagnostic(
+                    severity="error",
+                    code="MCP_NODE_UNRESOLVED",
+                    message="No resolved MCP node binding for confirmed IR step",
+                    ir_step_id=step.step_id,
+                )
+            )
+            report_steps.append(StepImplementation(ir_step_id=step.step_id, status="incomplete"))
+            continue
+        missing_inputs = _unresolved_runtime_inputs(step, binding, names)
+        if missing_inputs:
+            diagnostics.append(
+                BuildDiagnostic(
+                    severity="error",
+                    code="RUNTIME_INPUT_UNRESOLVED",
+                    message="Required runtime input has no inactive review representation",
+                    ir_step_id=step.step_id,
+                )
+            )
+            report_steps.append(
+                StepImplementation(
+                    ir_step_id=step.step_id,
+                    status="incomplete",
+                    missing_configuration=missing_inputs,
+                )
+            )
+            continue
+        parameters = {}
+        configuration = {field.field_path: field.value for field in step.config}
+        runtime_sources[step.step_id] = [
+            mapping.source_step_id
+            for mapping in step.input_mapping
+            if not mapping.unresolved
+            and mapping.source_step_id is not None
+            and mapping.target_input
+            in {input_.name for input_ in getattr(binding, "runtime_inputs", [])}
+        ]
+        unresolved = []
+        for parameter in getattr(binding, "parameter_bindings", []):
+            if parameter.source_kind == "constant":
+                value = parameter.constant
+            elif parameter.source_kind == "config":
+                value = configuration.get(parameter.source_field)
+            elif parameter.source_kind == "connection_slot":
+                value = ""
+                if step.connection_ref is not None:
+                    slots.append(
+                        ConnectionSlot(slot=step.connection_ref, connection_ref=step.connection_ref)
+                    )
+            else:
+                continue
+            if value is None and not parameter.unresolved_allowed:
+                unresolved.append(parameter.source_field or parameter.parameter_path)
+                continue
+            set_parameter_path(parameters, parameter.parameter_path, value)
+        try:
+            parameter_errors = validate_parameters(
+                definition.version_properties.get(str(min(versions)), definition.properties),
+                parameters,
+                min(versions),
+            )
+        except (KeyError, TypeError, ValueError):
+            parameter_errors = ["Parameter schema cannot be validated locally"]
+        if parameter_errors:
+            unresolved.append("parameter schema")
+        if unresolved:
+            diagnostics.append(
+                BuildDiagnostic(
+                    severity="error",
+                    code="MCP_PARAMETER_UNRESOLVED",
+                    message="Catalog parameter value is unresolved",
+                    ir_step_id=step.step_id,
+                )
+            )
+            report_steps.append(
+                StepImplementation(
+                    ir_step_id=step.step_id,
+                    status="incomplete",
+                    missing_configuration=unresolved,
+                )
+            )
+            continue
+        name = _default_node_name(step)
+        names[step.step_id] = name
+        nodes.append(
+            {
+                "id": step.step_id,
+                "name": name,
+                "type": binding.node_type if binding is not None else "",
+                "typeVersion": min(versions),
+                "position": [(step.sequence - 1) * 240, 0],
+                "parameters": parameters,
+            }
+        )
+        report_steps.append(
+            StepImplementation(
+                ir_step_id=step.step_id, status="implemented", node_ids=[step.step_id]
+            )
+        )
+    connections = {}
+    for step in ir.steps:
+        if step.step_id not in names:
+            continue
+        source_step_ids = [dependency.step_id for dependency in step.depends_on]
+        source_step_ids.extend(runtime_sources.get(step.step_id, []))
+        for source_step_id in dict.fromkeys(source_step_ids):
+            source = names.get(source_step_id)
+            if source is not None:
+                connections.setdefault(source, {"main": [[]]})["main"][0].append(
+                    {
+                        "node": names[step.step_id],
+                        "type": "main",
+                        "index": 0,
+                    }
+                )
+    report = _report(report_steps)
+    return CompiledReviewWorkflow(
+        workflow=N8nWorkflowCandidate(
+            name=ir.goal,
+            nodes=nodes,
+            active=False,
+            pinData={},
+            settings={"executionOrder": "v1"},
+            nodeGroups=[],
+            connections=connections,
+        ),
+        connection_slots=list({slot.slot: slot for slot in slots}.values()),
+        report=report,
+        diagnostics=diagnostics,
+    )
+
+
+def set_parameter_path(parameters: dict[str, Any], path: str, value: Any) -> None:
+    current = parameters
+    *parents, leaf = path.split(".")
+    for parent in parents:
+        current = current.setdefault(parent, {})
+    current[leaf] = value
+
+
+def _ensure_node_ids(workflow: N8nWorkflowCandidate) -> N8nWorkflowCandidate:
+    nodes = []
+    for index, node in enumerate(workflow.nodes, start=1):
+        if isinstance(node.get("id"), str) and node["id"]:
+            nodes.append(node)
+            continue
+        name = node.get("name")
+        nodes.append({**node, "id": name if isinstance(name, str) and name else f"node_{index}"})
+    return workflow.model_copy(update={"nodes": nodes})
+
+
+def _unresolved_runtime_inputs(step, binding, compiled_steps) -> list[str]:
+    required = {input_.name for input_ in getattr(binding, "runtime_inputs", [])}
+    mappings = {mapping.target_input: mapping for mapping in step.input_mapping}
+    allowed = {
+        parameter.source_field
+        for parameter in getattr(binding, "parameter_bindings", [])
+        if parameter.source_kind == "runtime_input" and parameter.unresolved_allowed
+    }
+    return sorted(
+        name
+        for name in required
+        if (
+            name not in mappings
+            or mappings[name].unresolved
+            and name not in allowed
+            or not mappings[name].unresolved
+            and mappings[name].source_step_id not in compiled_steps
+        )
+    )
+
+
+def _default_node_name(step) -> str:
+    return f"{step.sequence}. {step.name}"
+
+
+def _report(steps: list[StepImplementation]) -> ImplementationReport:
+    counts = {
+        status: sum(step.status == status for step in steps)
+        for status in ("implemented", "incomplete", "unsupported")
+    }
+    return ImplementationReport(
+        total_ir_steps=len(steps),
+        implemented_steps=counts["implemented"],
+        incomplete_steps=counts["incomplete"],
+        unsupported_steps=counts["unsupported"],
+        steps=steps,
+    )
+
+
+def _presentation(ir: ConfirmedWorkflowIR) -> BuildPresentation:
+    return BuildPresentation(
+        workflowName=ir.goal,
+        nodes=[
+            {
+                "irStepId": step.step_id,
+                "name": _default_node_name(step),
+                "position": [(step.sequence - 1) * 240, 0],
+            }
+            for step in ir.steps
+        ],
+    )
+
+
+def _validated_presentation(
+    presentation: BuildPresentation, ir: ConfirmedWorkflowIR
+) -> BuildPresentation:
+    step_ids = {step.step_id for step in ir.steps}
+    presentation_ids = [node.ir_step_id for node in presentation.nodes]
+    if set(presentation_ids) != step_ids or len(presentation_ids) != len(set(presentation_ids)):
+        raise ValueError("presentation must cover each IR step")
+    if len({node.name for node in presentation.nodes}) != len(presentation.nodes):
+        raise ValueError("presentation node names must be unique")
+    return presentation
+
+
+def _apply_presentation(
+    compiled: CompiledReviewWorkflow, presentation: BuildPresentation
+) -> CompiledReviewWorkflow:
+    nodes = {node.ir_step_id: node for node in presentation.nodes}
+    replacements = {node["name"]: nodes[node["id"]] for node in compiled.workflow.nodes}
+    workflow_nodes = [
+        {
+            **node,
+            "name": replacements[node["name"]].name,
+            "position": replacements[node["name"]].position,
+        }
+        for node in compiled.workflow.nodes
+    ]
+    connections = {}
+    for source, groups in compiled.workflow.connections.items():
+        connections[replacements[source].name] = {
+            kind: [
+                [{**edge, "node": replacements[edge["node"]].name} for edge in edges]
+                for edges in outputs
+            ]
+            for kind, outputs in groups.items()
+        }
+    return CompiledReviewWorkflow(
+        workflow=compiled.workflow.model_copy(
+            update={
+                "name": presentation.workflow_name,
+                "nodes": workflow_nodes,
+                "connections": connections,
+            }
+        ),
+        connection_slots=compiled.connection_slots,
+        report=compiled.report,
+        diagnostics=compiled.diagnostics,
+    )
 
 
 def _incomplete_report(ir: ConfirmedWorkflowIR) -> ImplementationReport:
-    steps = [
-        StepImplementation(ir_step_id=step.step_id, status="incomplete") for step in ir.steps
-    ]
+    steps = [StepImplementation(ir_step_id=step.step_id, status="incomplete") for step in ir.steps]
     return ImplementationReport(
         total_ir_steps=len(steps),
         implemented_steps=0,
@@ -329,26 +560,9 @@ def _failed_result(
     )
 
 
-def _candidate_diagnostics(error: ValidationError) -> list[BuildDiagnostic]:
-    diagnostics = []
-    for item in error.errors(include_url=False, include_context=False, include_input=False)[:20]:
-        location = item.get("loc", [])
-        path = "/" + "/".join(str(part) for part in location) if location else None
-        diagnostics.append(BuildDiagnostic(
-            severity="error",
-            code="BUILD_CANDIDATE_INVALID",
-            message="Candidate failed contract validation",
-            path=path,
-        ))
-    return diagnostics or [BuildDiagnostic(
-        severity="error",
-        code="BUILD_CANDIDATE_INVALID",
-        message="Candidate failed contract validation",
-    )]
-
-
 def _mcp_message(errors: list[str], fallback: str) -> str:
-    return fallback
+    # Local MCP returns schema-only diagnostics; retain them for the bounded repair prompt.
+    return "; ".join(errors) if errors else fallback
 
 
 def _provenance(
@@ -374,28 +588,21 @@ def _provenance(
         target_profile_version=profile.profile_version,
         checker_version=MINIMAL_CHECKER_VERSION,
         prohibited_policy_version=profile.prohibited_policy_version,
-        prohibited_policy_hash=_canonical_hash({
-            "prohibitedNodeTypes": profile.prohibited_node_types,
-            "prohibitedOperations": [
-                rule.model_dump(mode="json", by_alias=True)
-                for rule in profile.prohibited_operations
-            ],
-        }),
+        prohibited_policy_hash=_canonical_hash(
+            {
+                "prohibitedNodeTypes": profile.prohibited_node_types,
+                "prohibitedOperations": [
+                    rule.model_dump(mode="json", by_alias=True)
+                    for rule in profile.prohibited_operations
+                ],
+            }
+        ),
     )
 
 
 class _McpBuildError(Exception):
     def __init__(self, code: str, message: str):
         self.diagnostic = BuildDiagnostic(severity="error", code=code, message=message)
-
-
-class _CandidateReportError(ValueError):
-    def __init__(self, path: str):
-        self.path = path
-
-
-class _CapabilityBindingError(ValueError):
-    pass
 
 
 def _node_definitions(
@@ -405,37 +612,24 @@ def _node_definitions(
     capability_catalog: CapabilityCatalogSnapshot | None,
 ) -> tuple[
     list[dict[str, Any]],
-    dict[tuple[str, str], tuple[str, tuple[int | float, ...]]],
+    dict[tuple[str, str], tuple[Any, Any, list[int | float]]],
 ]:
     definitions = {}
     resolved_bindings = {}
     if profile.artifact_mode == "review":
-        if capability_catalog is None:
-            raise BindingResolutionError(
-                "MCP_NODE_UNRESOLVED", "Review build requires a capability catalog"
-            )
-        resolved = resolve_n8n_bindings(
-            capability_catalog,
-            mcp,
-            {(step.capability, step.capability_version) for step in ir.steps},
-        )
-        resolved_bindings = {
-            capability_pair: (node_type, tuple(versions))
-            for capability_pair, (node_type, _, versions) in resolved.items()
-        }
-        profile_bindings = {
-            binding.capability_id: binding.node_type
-            for binding in profile.review_node_bindings
-        }
-        if any(
-            profile_bindings.get(capability_pair[0]) != node_type
-            for capability_pair, (node_type, _) in resolved_bindings.items()
-        ):
-            raise BindingResolutionError(
-                "MCP_NODE_UNRESOLVED", "Review profile does not match catalog bindings"
-            )
-        for node_type, definition, versions in resolved.values():
-            definitions[node_type] = definition.model_copy(update={"versions": versions})
+        for node_type, versions in profile.known_node_versions.items():
+            try:
+                definition = mcp.get_node_definition(node_type)
+            except Exception as error:
+                raise _McpBuildError("MCP_DISCOVERY_FAILED", "MCP node discovery failed") from error
+            allowed_versions = sorted(set(definition.versions) & set(versions))
+            if not allowed_versions:
+                raise _McpBuildError("MCP_NODE_UNRESOLVED", "No permitted MCP node version")
+            definitions[node_type] = definition.model_copy(update={"versions": allowed_versions})
+        return [
+            definition.model_dump(mode="json", by_alias=True)
+            for _, definition in sorted(definitions.items())
+        ], resolved_bindings
     for step in ir.steps:
         try:
             if profile.artifact_mode == "review":
@@ -459,6 +653,13 @@ def _node_definitions(
                     raise ValueError("Mismatched node definition")
             except Exception as error:
                 raise _McpBuildError("MCP_DISCOVERY_FAILED", "MCP node discovery failed") from error
+        if profile.artifact_mode != "review":
+            definition = definitions[matches[0].node_type]
+            resolved_bindings[step.capability, step.capability_version] = (
+                definition.model_copy(update={"node_type": definition.node_type}),
+                definition,
+                definition.versions,
+            )
     return [
         definition.model_dump(mode="json", by_alias=True)
         for _, definition in sorted(definitions.items())

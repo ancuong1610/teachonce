@@ -1,10 +1,30 @@
+import re
 from collections.abc import Mapping
 from typing import Any, Literal, Protocol
 
 from pydantic import Field, JsonValue, field_validator, model_validator
 
-from .contracts.common import ContractModel
+from .contracts.common import ContractModel, reject_secret_payload
 from .contracts.n8n_mcp import NodeCatalog, NodeDefinition
+
+_RESOURCE_ID_PATTERN = re.compile(r"^(?!conn_)[A-Za-z0-9_-]{25,}$")
+
+
+def _reject_dynamic_catalog_value(value: JsonValue) -> None:
+    if isinstance(value, Mapping):
+        for key, nested_value in value.items():
+            normalized_key = re.sub(r"[^a-z0-9]", "", str(key).lower())
+            if normalized_key.endswith("id") and nested_value not in (None, "", [], {}):
+                raise ValueError("runtime resource IDs are not allowed")
+            _reject_dynamic_catalog_value(nested_value)
+    elif isinstance(value, list):
+        for item in value:
+            _reject_dynamic_catalog_value(item)
+    elif isinstance(value, str):
+        if value.startswith("="):
+            raise ValueError("expressions are not allowed")
+        if _RESOURCE_ID_PATTERN.fullmatch(value):
+            raise ValueError("runtime resource IDs are not allowed")
 
 
 class StructuredModelPort(Protocol):
@@ -25,10 +45,44 @@ class RetrievedSource(ContractModel):
     content: str
 
 
+class RuntimeParameterBinding(ContractModel):
+    parameter_path: str = Field(
+        pattern=r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*$"
+    )
+    source_kind: Literal["constant", "config", "connection_slot", "runtime_input"]
+    source_field: str | None = None
+    constant: JsonValue | None = None
+    unresolved_allowed: bool = False
+
+    @model_validator(mode="after")
+    def validate_source(self):
+        has_constant = self.constant is not None
+        has_field = self.source_field is not None
+        if self.source_kind == "constant" and has_constant and not has_field:
+            reject_secret_payload(self.constant)
+            _reject_dynamic_catalog_value(self.constant)
+            return self
+        if self.source_kind != "constant" and has_field and not has_constant:
+            _reject_dynamic_catalog_value(self.source_field)
+            return self
+        raise ValueError("parameter binding requires exactly one source")
+
+
+class RuntimeInputDefinition(ContractModel):
+    name: str = Field(pattern=r"^[A-Za-z][A-Za-z0-9_]*$")
+
+
+class RuntimeOutputDefinition(ContractModel):
+    name: str = Field(pattern=r"^[A-Za-z][A-Za-z0-9_]*$")
+
+
 class CapabilityRuntimeBinding(ContractModel):
     runtime: Literal["n8n"]
     node_type: str
     allowed_versions: list[int | float] = Field(min_length=1)
+    parameter_bindings: list[RuntimeParameterBinding] = Field(default_factory=list)
+    runtime_inputs: list[RuntimeInputDefinition] = Field(default_factory=list)
+    runtime_outputs: list[RuntimeOutputDefinition] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_binding(self):
@@ -36,6 +90,15 @@ class CapabilityRuntimeBinding(ContractModel):
             raise ValueError("runtime binding nodeType must not be blank")
         if len(set(self.allowed_versions)) != len(self.allowed_versions):
             raise ValueError("duplicate allowed version")
+        parameter_paths = [binding.parameter_path for binding in self.parameter_bindings]
+        if len(set(parameter_paths)) != len(parameter_paths):
+            raise ValueError("duplicate parameterPath")
+        input_names = [definition.name for definition in self.runtime_inputs]
+        if len(set(input_names)) != len(input_names):
+            raise ValueError("duplicate runtime input name")
+        output_names = [definition.name for definition in self.runtime_outputs]
+        if len(set(output_names)) != len(output_names):
+            raise ValueError("duplicate runtime output name")
         return self
 
 

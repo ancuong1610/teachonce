@@ -81,8 +81,19 @@ class ConfiguredField(ContractModel):
 
 class InputMapping(ContractModel):
     target_input: str
-    source_expression: str
+    source_step_id: str | None = None
+    source_output: str | None = None
+    unresolved: bool = False
     provenance: list[StepProvenance] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def validate_source(self):
+        has_source = self.source_step_id is not None or self.source_output is not None
+        if self.unresolved != has_source and (
+            self.unresolved or (self.source_step_id is not None and self.source_output is not None)
+        ):
+            return self
+        raise ValueError("input mapping requires a source pair or unresolved")
 
 
 class DraftStep(ContractModel):
@@ -137,6 +148,7 @@ class ReadinessIssue(ContractModel):
 
 class DraftReadinessStatus(StrEnum):
     DRAFT_VALID = "draft_valid"
+    NEEDS_REVIEW = "needs_review"
     CONFIRMABLE = "confirmable"
 
 
@@ -199,6 +211,14 @@ class WorkflowDraftContent(ContractModel):
                     and dependency.required_outcome not in upstream.outcomes
                 ):
                     raise ValueError("requiredOutcome is not an upstream outcome")
+            for mapping in step.input_mapping:
+                if mapping.unresolved:
+                    continue
+                upstream = step_by_id.get(mapping.source_step_id)
+                if upstream is None:
+                    raise ValueError("input mapping references unknown source step")
+                if upstream.sequence >= step.sequence:
+                    raise ValueError("input source must precede consumer")
 
         state: dict[str, int] = {}
         for step_id in step_by_id:
@@ -225,7 +245,10 @@ class WorkflowDraftContent(ContractModel):
             for field in step.config
             if field.required and field.value is None
         }
-        if self.readiness.status is DraftReadinessStatus.DRAFT_VALID:
+        if self.readiness.status in {
+            DraftReadinessStatus.DRAFT_VALID,
+            DraftReadinessStatus.NEEDS_REVIEW,
+        }:
             blocking_locations = {
                 (issue.step_id, issue.field_path)
                 for issue in self.readiness.issues
@@ -296,6 +319,7 @@ class WorkflowConfirmation(ContractModel):
     confirmed_at: datetime
     catalog_version: str
     policy_version: str
+    accepted_issue_codes: list[str] = Field(default_factory=list)
 
     @model_validator(mode="before")
     @classmethod

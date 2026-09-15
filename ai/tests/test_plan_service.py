@@ -288,6 +288,133 @@ def test_finalizes_exact_confirmed_revision(draft, valid_confirmation):
     }
 
 
+def test_finalizes_needs_review_draft_with_accepted_technical_capability_issue(
+    draft, valid_confirmation_payload
+):
+    draft = draft.model_copy(update={
+        "readiness": DraftReadiness(
+            status="needs_review",
+            issues=[ReadinessIssue(
+                issue_id="TECHNICAL_CAPABILITY_REVIEW",
+                severity="blocking",
+                message="CSV extraction is an inferred technical dependency.",
+            )],
+        ),
+    })
+    valid_confirmation_payload.update({
+        "draftContentHash": workflow_draft_hash(draft),
+        "acceptedIssueCodes": ["TECHNICAL_CAPABILITY_REVIEW"],
+    })
+
+    result = finalize_workflow(
+        draft, WorkflowConfirmation.model_validate(valid_confirmation_payload)
+    )
+
+    assert result.ir.status == "confirmed"
+
+
+def test_rejects_needs_review_draft_without_issue_acceptance(
+    draft, valid_confirmation_payload
+):
+    draft = draft.model_copy(update={
+        "readiness": DraftReadiness(
+            status="needs_review",
+            issues=[ReadinessIssue(
+                issue_id="TECHNICAL_CAPABILITY_REVIEW",
+                severity="blocking",
+                message="CSV extraction is an inferred technical dependency.",
+            )],
+        ),
+    })
+    valid_confirmation_payload["draftContentHash"] = workflow_draft_hash(draft)
+
+    with pytest.raises(ValueError, match="draft is not confirmable"):
+        finalize_workflow(
+            draft, WorkflowConfirmation.model_validate(valid_confirmation_payload)
+        )
+
+
+def test_rejects_unallowlisted_review_issue_even_when_accepted(
+    draft, valid_confirmation_payload
+):
+    draft = draft.model_copy(update={
+        "readiness": DraftReadiness(
+            status="needs_review",
+            issues=[ReadinessIssue(
+                issue_id="SECURITY_REVIEW",
+                severity="blocking",
+                message="Security review is unresolved.",
+            )],
+        ),
+    })
+    valid_confirmation_payload.update({
+        "draftContentHash": workflow_draft_hash(draft),
+        "acceptedIssueCodes": ["SECURITY_REVIEW"],
+    })
+
+    with pytest.raises(ValueError, match="issue acceptance is not allowed"):
+        finalize_workflow(
+            draft, WorkflowConfirmation.model_validate(valid_confirmation_payload)
+        )
+
+
+def test_finalized_ir_preserves_declared_runtime_binding(
+    draft, valid_confirmation, catalog
+):
+    payload = draft.model_dump(mode="json", by_alias=True)
+    payload["steps"] = [
+        {
+            **payload["steps"][0],
+            "stepId": "step_trigger",
+            "sequence": 1,
+            "capability": "report.trigger",
+            "capabilityVersion": "1.0.0",
+        },
+        {
+            **payload["steps"][0],
+            "stepId": "step_consume",
+            "sequence": 2,
+            "capability": "report.consume",
+            "capabilityVersion": "1.0.0",
+            "inputMapping": [{
+                "targetInput": "messageId",
+                "sourceStepId": "step_trigger",
+                "sourceOutput": "messageId",
+                "provenance": [{"kind": "observed", "evidenceRefIds": ["evt_001"]}],
+            }],
+        },
+    ]
+    payload["businessPhases"][0]["stepIds"] = ["step_trigger", "step_consume"]
+    bound_draft = WorkflowDraft.model_validate(payload)
+    confirmation = valid_confirmation.model_copy(update={
+        "draft_content_hash": workflow_draft_hash(bound_draft),
+    })
+
+    result = finalize_workflow(bound_draft, confirmation)
+
+    assert result.ir.steps[1].input_mapping[0].source_step_id == "step_trigger"
+    assert result.ir.steps[1].input_mapping[0].source_output == "messageId"
+
+
+def test_finalized_ir_preserves_unresolved_runtime_binding(
+    draft, valid_confirmation
+):
+    payload = draft.model_dump(mode="json", by_alias=True)
+    payload["steps"][0]["inputMapping"] = [{
+        "targetInput": "messageId",
+        "unresolved": True,
+        "provenance": [{"kind": "observed", "evidenceRefIds": ["evt_001"]}],
+    }]
+    unresolved_draft = WorkflowDraft.model_validate(payload)
+    confirmation = valid_confirmation.model_copy(update={
+        "draft_content_hash": workflow_draft_hash(unresolved_draft),
+    })
+
+    result = finalize_workflow(unresolved_draft, confirmation)
+
+    assert result.ir.steps[0].input_mapping[0].unresolved is True
+
+
 @pytest.mark.parametrize(
     "field", ["draftId", "draftRevision", "draftContentHash", "catalogVersion", "policyVersion"]
 )
@@ -374,6 +501,9 @@ def test_plan_sends_only_bounded_context_and_injects_authoritative_fields(
         "retrievedSources",
         "outputInstructions",
         "outputSchema",
+        "allowedActionIds",
+        "allowedEvidenceRefs",
+        "observedApplications",
     }
     assert "Return only a JSON object matching outputSchema." in request["outputInstructions"]
     assert "observed provenance" in request["outputInstructions"]
@@ -537,6 +667,132 @@ def test_plan_rejects_untrusted_model_references(
 
     with pytest.raises(PlanModelError, match=match):
         call_plan(RecordingModel(payload), FakeRetrieval(), packet, catalog, policy)
+
+
+def test_plan_reports_undeclared_runtime_input(packet, policy):
+    payload = deepcopy(CONTENT)
+    payload["steps"] = [
+        {
+            **payload["steps"][0],
+            "stepId": "step_trigger",
+            "sequence": 1,
+            "capability": "report.trigger",
+        },
+        {
+            **payload["steps"][0],
+            "stepId": "step_consume",
+            "sequence": 2,
+            "capability": "report.consume",
+            "inputMapping": [{
+                "targetInput": "messageId",
+                "sourceStepId": "step_trigger",
+                "sourceOutput": "messageId",
+                "provenance": [{"kind": "observed", "evidenceRefIds": ["evt_001"]}],
+            }],
+        },
+    ]
+    payload["businessPhases"][0]["stepIds"] = ["step_trigger", "step_consume"]
+    catalog = CapabilityCatalogSnapshot.model_validate({
+        "catalogVersion": "catalog-runtime-inputs",
+        "capabilities": [
+            {
+                "capabilityId": "report.trigger",
+                "version": "1.0.0",
+                "risk": "read",
+                "runtimeBindings": [{
+                    "runtime": "n8n",
+                    "nodeType": "trigger",
+                    "allowedVersions": [1],
+                    "runtimeOutputs": [{"name": "messageId"}],
+                }],
+            },
+            {
+                "capabilityId": "report.consume",
+                "version": "1.0.0",
+                "risk": "read",
+                "runtimeBindings": [{
+                    "runtime": "n8n",
+                    "nodeType": "consumer",
+                    "allowedVersions": [1],
+                }],
+            },
+        ],
+    })
+
+    draft = call_plan(RecordingModel(payload), FakeRetrieval(), packet, catalog, policy)
+
+    assert draft.readiness.status == "draft_valid"
+    assert any(
+        issue.issue_id == "UNSUPPORTED_RUNTIME_INPUT" for issue in draft.readiness.issues
+    )
+
+
+def test_plan_reports_undeclared_runtime_output_with_mapping_location(packet, policy):
+    payload = deepcopy(CONTENT)
+    payload["steps"] = [
+        {
+            **payload["steps"][0],
+            "stepId": "step_trigger",
+            "sequence": 1,
+            "capability": "report.trigger",
+        },
+        {
+            **payload["steps"][0],
+            "stepId": "step_consume",
+            "sequence": 2,
+            "capability": "report.consume",
+            "inputMapping": [{
+                "targetInput": "messageId",
+                "sourceStepId": "step_trigger",
+                "sourceOutput": "messageId",
+                "provenance": [{"kind": "observed", "evidenceRefIds": ["evt_001"]}],
+            }],
+        },
+    ]
+    payload["businessPhases"][0]["stepIds"] = ["step_trigger", "step_consume"]
+    catalog = CapabilityCatalogSnapshot.model_validate({
+        "catalogVersion": "catalog-runtime-outputs",
+        "capabilities": [
+            {
+                "capabilityId": "report.trigger",
+                "version": "1.0.0",
+                "risk": "read",
+                "runtimeBindings": [{
+                    "runtime": "n8n",
+                    "nodeType": "trigger",
+                    "allowedVersions": [1],
+                    "runtimeOutputs": [{"name": "other"}],
+                }],
+            },
+            {
+                "capabilityId": "report.consume",
+                "version": "1.0.0",
+                "risk": "read",
+                "runtimeBindings": [{
+                    "runtime": "n8n",
+                    "nodeType": "consumer",
+                    "allowedVersions": [1],
+                    "runtimeInputs": [{"name": "messageId"}],
+                }],
+            },
+        ],
+    })
+
+    draft = call_plan(RecordingModel(payload), FakeRetrieval(), packet, catalog, policy)
+
+    details = [
+        (issue.issue_id, issue.severity, issue.message, issue.step_id, issue.field_path)
+        for issue in draft.readiness.issues
+    ]
+    assert details == [
+        (
+            "UNSUPPORTED_RUNTIME_OUTPUT",
+            "blocking",
+            "Runtime output is not declared by the source capability.",
+            "step_consume",
+            "inputMapping.messageId",
+        )
+    ]
 
 
 def test_model_secret_output_is_rejected(packet, catalog, policy):

@@ -49,7 +49,8 @@ def resolve_n8n_bindings(
                 "NODE_VERSION_INCOMPATIBLE",
                 "Bound n8n node has no installed allowed version",
             )
-        resolved[capability_pair] = (binding.node_type, definition, versions)
+        _require_parameter_paths(binding, definition, versions)
+        resolved[capability_pair] = (binding, definition, versions)
     return resolved
 
 
@@ -64,10 +65,10 @@ def create_review_profile(
     catalog_bindings = resolve_n8n_bindings(catalog, mcp, capability_pairs)
     resolved = []
     definitions = {}
-    for (capability_id, _), (node_type, _, versions) in catalog_bindings.items():
-        definitions.setdefault(node_type, [])
-        definitions[node_type] = sorted(set((*definitions[node_type], *versions)))
-        resolved.append({"capabilityId": capability_id, "nodeType": node_type})
+    for (capability_id, _), (binding, _, versions) in catalog_bindings.items():
+        definitions.setdefault(binding.node_type, [])
+        definitions[binding.node_type] = sorted(set((*definitions[binding.node_type], *versions)))
+        resolved.append({"capabilityId": capability_id, "nodeType": binding.node_type})
     binding_types = set(definitions)
     return TargetRuntimeProfile.model_validate({
         "schemaVersion": "2.0.0",
@@ -89,3 +90,29 @@ def create_review_profile(
         "artifactMode": "review",
         "reviewNodeBindings": resolved,
     })
+
+
+def _require_parameter_paths(binding, definition, versions) -> None:
+    for version in versions:
+        properties = {
+            property_["name"]: property_
+            for property_ in definition.version_properties.get(str(version), definition.properties)
+            if isinstance(property_.get("name"), str)
+        }
+        for parameter in binding.parameter_bindings:
+            root, *nested = parameter.parameter_path.split(".")
+            property_ = properties.get(root)
+            valid_nested = (
+                property_ is not None
+                and property_.get("type") == "resourceLocator"
+                and nested == ["value"]
+            ) or (
+                property_ is not None
+                and property_.get("type") == "resourceMapper"
+                and nested in (["mappingMode"], ["value"])
+            )
+            if property_ is None or (nested and not valid_nested):
+                raise BindingResolutionError(
+                    "MCP_PARAMETER_UNRESOLVED",
+                    "Catalog parameter path is not available from the MCP node definition",
+                )
