@@ -20,3 +20,14 @@ def workflow_payload(workflow, raw_ref):
         "node_count": len(workflow.get("nodes") or []),
         "raw_ref": raw_ref,
     }
+
+
+def retrieval_text(payload):
+    return "passage: " + " ".join(
+        [
+            payload["name"],
+            payload["description"],
+            payload["trigger"],
+            *payload["integrations"],
+        ]
+    )

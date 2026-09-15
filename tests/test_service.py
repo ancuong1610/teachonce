@@ -1,4 +1,4 @@
-from rag.service import workflow_payload
+from rag.service import retrieval_text, workflow_payload
 
 
 def test_workflow_payload_extracts_retrieval_metadata():
@@ -32,3 +32,16 @@ def test_workflow_payload_normalizes_acronym_node_types():
     result = workflow_payload({"nodes": [{"type": "n8n-nodes-base.readPDF"}]}, "x")
 
     assert result["integrations"] == ["read_pdf"]
+
+
+def test_retrieval_text_uses_e5_passage_format():
+    payload = {
+        "name": "Gmail to Sheets",
+        "description": "Append attachment rows.",
+        "trigger": "gmail_trigger",
+        "integrations": ["gmail", "google_sheets"],
+    }
+
+    assert retrieval_text(payload) == (
+        "passage: Gmail to Sheets Append attachment rows. gmail_trigger gmail google_sheets"
+    )
