@@ -1,0 +1,3 @@
+[submodule "vendor/n8n-workflows"]
+	path = vendor/n8n-workflows
+	url = https://github.com/Zie619/n8n-workflows.git
