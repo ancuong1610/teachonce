@@ -1,117 +1,174 @@
-# TeachOnce
+# TeachOnce — Local RAG Pipeline
 
-**Show the task once. Automate it from then on.**
+TeachOnce giúp người dùng mô tả một tác vụ bằng ngôn ngữ tự nhiên, sau đó Agent tìm workflow n8n tương tự để tham khảo khi thiết kế workflow mới.
 
-TeachOnce helps non-technical employees turn repetitive work into safe, editable n8n workflows. A user records a task, confirms the goal and business rules, tests the generated workflow without affecting production systems, and then activates it.
+Phạm vi hiện tại là một RAG pipeline local, có thể test bằng Swagger:
 
-## Problem
+```text
+n8n JSON → metadata + embedding local → Qdrant Docker → POST /rag/search → Agent
+```
 
-Companies still perform many repetitive tasks manually: checking email, downloading attachments, updating spreadsheets, collecting market information, preparing reports, and moving data between systems.
+## Kết quả hiện tại
 
-n8n can automate these tasks, but building workflows still requires knowledge of nodes, APIs, credentials, triggers, and data mapping. TeachOnce adds a human-friendly AI layer above n8n so users can demonstrate a task instead of describing its technical implementation.
+- Qdrant chạy local bằng Docker.
+- Embedding miễn phí, local: `intfloat/multilingual-e5-small`.
+- Dataset nằm trong Git submodule `vendor/n8n-workflows`.
+- Khoảng 2,075 workflow JSON; lần ingest đã index `2,061` workflow.
+- Search hỗ trợ câu hỏi tiếng Việt.
+- Swagger UI: `http://localhost:8000/docs`.
+- JSON nguồn được giữ nguyên, không sửa hoặc ghi đè.
 
-## Core experience
+## Công nghệ và cấu trúc
 
-1. **Record** a repetitive task.
-2. **Review** the steps understood by AI.
-3. **Clarify** the goal, schedule, conditions, and exceptions.
-4. **Generate** an n8n workflow through a specialized workflow agent.
-5. **Edit** it visually or by chatting with the editor agent.
-6. **Test** it in a safe preview without changing production data.
-7. **Activate and manage** schedules, sharing, history, and later edits.
-
-## Main features
-
-| Feature | Description | MVP |
-|---|---|:---:|
-| Workflow recording | Capture the steps a user performs and turn them into structured actions | Yes |
-| Goal detection | Identify what the user wants to achieve and ask for missing rules | Yes |
-| Happy-path phases | Divide the recorded task into understandable business phases | Yes |
-| Credential manager | Connect company and third-party services without exposing secrets to AI | Yes |
-| AI workflow generator | Generate an n8n workflow from the confirmed process | Yes |
-| Visual workflow editor | Present business actions instead of technical n8n nodes | Yes |
-| Editor agent | Modify the workflow through natural-language instructions | Yes |
-| Safe test run | Preview inputs, outputs, and planned actions without affecting production | Yes |
-| Workflow management | Activate, pause, schedule, share, and edit workflows | Yes |
-| Workflow templates | Start quickly from common automation patterns | Yes |
-| Version snapshots | Save revisions for debugging and rollback | Later |
-
-## Example
-
-The user demonstrates this task:
-
-> Open Outlook, find the newest daily report, download the Excel attachment, remove duplicate rows, update the team spreadsheet, and notify the manager.
-
-TeachOnce produces this workflow:
-
-> When a daily report arrives → validate the sender and attachment → extract the spreadsheet data → remove duplicates → preview the changes → update the team spreadsheet → send a notification.
-
-## Safety principles
-
-- AI never receives raw passwords or access tokens.
-- Sensitive values are redacted during recording.
-- New workflows start in test mode.
-- Destructive or external actions require explicit approval.
-- Every workflow has an owner, execution history, and audit trail.
-- Users can inspect the exact input, output, and planned side effects.
-
-## Repository structure
+| Thành phần | Công nghệ |
+|---|---|
+| Vector database | Qdrant Docker |
+| Embedding | `intfloat/multilingual-e5-small` |
+| API | FastAPI + Uvicorn |
+| Dataset | `Zie619/n8n-workflows` |
+| Test | pytest |
 
 ```text
 teachonce/
-├── CONTRIBUTING.md
-├── docs/
-│   ├── architecture.md
-│   ├── mvp-backlog.md
-│   └── product-requirements.md
-├── .gitignore
-└── README.md
+├── docker-compose.yml
+├── requirements.txt
+├── rag/
+│   ├── service.py              # metadata, embedding, Qdrant search
+│   └── api.py                  # POST /rag/search
+├── scripts/ingest_workflows.py # nạp workflow vào Qdrant
+├── tests/                      # service + API tests
+└── vendor/n8n-workflows/       # dữ liệu JSON gốc
 ```
 
-## Proposed technology
-
-- **Automation engine:** self-hosted n8n
-- **Agent orchestration:** LangGraph
-- **AI integrations:** LangChain
-- **Language model:** configurable Llama/GLM-compatible provider
-- **Application:** web interface plus recording component
-- **Security:** encrypted credentials, scoped access, redaction, approvals, and audit logs
-
-## Local RAG demo
-
-The demo indexes the n8n workflow dataset in `vendor/n8n-workflows` and searches it with a Vietnamese natural-language query.
+## Cài đặt từ đầu
 
 ```powershell
+git clone -b codex/design-rag --recurse-submodules `
+  https://gitlab.com/Nauq2001/teachonce.git
+cd teachonce
 git submodule update --init --recursive
-.\backend\.venv\Scripts\python.exe -m pip install -r requirements.txt
+
+py -m venv .rag-venv
+.\.rag-venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+```
+
+Lần chạy đầu sẽ tải model về cache local; các lần sau dùng lại cache.
+
+## Chạy Qdrant và ingest
+
+```powershell
 docker compose up -d
-.\backend\.venv\Scripts\python.exe scripts\ingest_workflows.py
+docker compose ps
+python scripts\ingest_workflows.py
 ```
 
-Start the API in a second terminal:
+Kết quả mong đợi:
+
+```text
+indexed=2061 skipped=0
+```
+
+Script đọc đệ quy JSON, lấy metadata từ `name`, `description`, `nodes`, tạo embedding 384 chiều với prefix E5 `passage:`, rồi upsert theo batch vào collection `workflows`. ID UUID5 ổn định nên chạy lại không tạo bản sao.
+
+Dashboard Qdrant: `http://localhost:6333/dashboard`.
+
+## Chạy Search API
+
+Mở terminal thứ hai:
 
 ```powershell
-.\backend\.venv\Scripts\python.exe -m uvicorn rag.api:app --port 8000
+cd C:\Users\mtrun\teachonce
+.\.rag-venv\Scripts\python.exe -m uvicorn rag.api:app --host 0.0.0.0 --port 8000
 ```
 
-Then search in another terminal:
+Mở Swagger: `http://localhost:8000/docs`.
+
+Trong `POST /rag/search`, chọn **Try it out**, dán JSON hợp lệ và nhấn **Execute**:
+
+```json
+{
+  "query": "Lấy file đính kèm từ Gmail rồi ghi dữ liệu vào Google Sheets",
+  "integrations": ["gmail", "google_sheets"],
+  "limit": 3
+}
+```
+
+## Test bằng PowerShell
 
 ```powershell
-Invoke-RestMethod -Method POST -Uri http://localhost:8000/rag/search -ContentType application/json -Body '{"query":"Lấy file đính kèm từ Gmail rồi ghi dữ liệu vào Google Sheets","integrations":["gmail","google_sheets"],"limit":3}'
+$body = @{
+  query = "Lấy file đính kèm từ Gmail rồi ghi dữ liệu vào Google Sheets"
+  integrations = @("gmail", "google_sheets")
+  limit = 3
+} | ConvertTo-Json
+
+Invoke-RestMethod `
+  -Method POST `
+  -Uri http://localhost:8000/rag/search `
+  -ContentType "application/json" `
+  -Body $body
 ```
 
-The response lists matching workflows with a semantic `score`, metadata, and the original `raw_ref` path.
+Kết quả có dạng:
 
-### One-shot implementation prompt
+```json
+{
+  "results": [
+    {
+      "score": 0.89,
+      "name": "Attachments Gmail to drive and google sheets",
+      "description": "...",
+      "trigger": "gmail_trigger",
+      "integrations": ["gmail", "google_sheets"],
+      "node_count": 17,
+      "raw_ref": "vendor/n8n-workflows/workflows/...json"
+    }
+  ]
+}
+```
+
+`score` là độ tương đồng ngữ nghĩa; càng gần `1` càng phù hợp. `raw_ref` là đường dẫn JSON nguồn để tham khảo. RAG chỉ tìm workflow mẫu; không tự chạy workflow và không ghi dữ liệu vào dịch vụ bên ngoài.
+
+## Agent sử dụng RAG
+
+Agent gọi API như một tool:
+
+```json
+{
+  "name": "search_workflow_examples",
+  "arguments": {
+    "query": "Đọc file Excel từ Gmail và ghi vào Google Sheets",
+    "integrations": ["gmail", "google_sheets"],
+    "limit": 3
+  }
+}
+```
+
+Agent dùng kết quả để xác định integration, tham khảo cấu trúc node và tạo workflow mới. Workflow mẫu không được chạy trực tiếp.
+
+## Test tự động
+
+```powershell
+python -m pytest tests -q
+```
+
+Kết quả hiện tại: `5 passed`.
+
+## Xử lý lỗi thường gặp
+
+- `Address already in use` ở port 8000: API đã chạy; mở lại `http://localhost:8000/docs`.
+- `Connection refused` ở port 6333: chạy `docker compose up -d`.
+- `422 JSON decode error`: body phải dùng dấu nháy kép `"`, không dùng dấu nháy đơn.
+- Cảnh báo `HF_TOKEN`: Hugging Face chưa đăng nhập; model vẫn chạy local cho demo.
+
+## Chưa nằm trong phạm vi
+
+- Chưa đăng ký API thành tool thật trong Agent.
+- Chưa tự sinh workflow n8n từ kết quả tìm kiếm.
+- Chưa có frontend riêng; Swagger UI được dùng để demo.
+- Chưa có reranking hoặc benchmark chuyên sâu.
+
+## One-shot implementation prompt
 
 > Build a local RAG demo for TeachOnce that loads the n8n workflows from `vendor/n8n-workflows`, preserves the source JSON files, derives searchable metadata from each workflow, creates local `intfloat/multilingual-e5-small` embeddings, stores 384-dimensional vectors and metadata in a Qdrant Docker collection named `workflows`, exposes `POST /rag/search` with Vietnamese natural-language queries and optional integration filters, provides Swagger documentation at `/docs`, and includes tests plus PowerShell commands to ingest the dataset and verify that the most relevant workflow is returned first.
-
-## Contributing
-
-Team setup, branch rules, commit conventions, Pull Request requirements, security rules, and the shared workflow contract are documented separately in [`CONTRIBUTING.md`](CONTRIBUTING.md).
-
-Read the contribution guide before making your first code change. Do not push directly to `main`.
-
-## Hackathon success criteria
-
-The MVP is successful when a non-technical user can record one supported task, confirm the interpreted steps, generate an n8n workflow, test it safely, and edit it by chat without seeing technical node configuration.
