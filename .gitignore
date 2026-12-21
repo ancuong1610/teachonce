@@ -39,7 +39,8 @@ scripts/out/
 .superpowers/
 .worktrees/
 
-
 **/__pycache__/
 *.pyc
 *.pyo
+
+
