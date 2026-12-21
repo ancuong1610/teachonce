@@ -7,7 +7,7 @@ name = "teachonce-ai"
 version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
-  "pydantic>=2.9,<3",
+  "pydantic>=2.9,<2.14",
   "jsonschema>=4.23,<5",
   "mcp>=1.10,<1.11",
 ]

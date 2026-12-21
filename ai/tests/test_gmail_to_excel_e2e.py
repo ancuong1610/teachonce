@@ -914,9 +914,28 @@ def test_excel_reference_packet_reaches_inactive_review_import(tmp_path):
         "includeOtherFields": False,
         "assignments": {
             "assignments": [
-                {"name": "From", "value": "={{ $json.From }}", "type": "string"},
-                {"name": "Subject", "value": "={{ $json.Subject }}", "type": "string"},
-                {"name": "Received", "value": "={{ $json.internalDate }}", "type": "string"},
+                {
+                    "name": "From",
+                    "value": '={{ String($json.From ?? \'\').replace(/^[=+\\-@\\t\\r]/, "\'$&") }}',
+                    "type": "string",
+                },
+                {
+                    "name": "Subject",
+                    "value": (
+                        '={{ String($json.Subject ?? \'\').replace(/^[=+\\-@\\t\\r]/, "\'$&") }}'
+                    ),
+                    "type": "string",
+                },
+                {
+                    "name": "Received",
+                    "value": (
+                        "={{ $json.internalDate != null && $json.internalDate !== '' "
+                        "&& Number.isFinite(Number($json.internalDate)) "
+                        "? DateTime.fromMillis(Number($json.internalDate))"
+                        ".toFormat('yyyy-MM-dd HH:mm') : '' }}"
+                    ),
+                    "type": "string",
+                },
             ]
         },
     }
@@ -1483,3 +1502,137 @@ def test_unknown_column_mapping_field_marks_map_step_incomplete(tmp_path):
     steps = {step.ir_step_id: step for step in compiled.report.steps}
     assert steps["step_map"].status == "incomplete"
     assert "message_link" in steps["step_map"].missing_configuration
+
+
+def test_compiler_expressions_selected_by_source_field_and_cannot_be_supplied(tmp_path):
+    from teachonce_ai.field_references import (
+        find_expressions,
+        is_compiler_field_expression,
+        is_field_reference,
+        render_compiler_field_expression,
+    )
+
+    from_expr = render_compiler_field_expression("From")
+    subject_expr = render_compiler_field_expression("Subject")
+    date_expr = render_compiler_field_expression("internalDate")
+
+    assert from_expr == '={{ String($json.From ?? \'\').replace(/^[=+\\-@\\t\\r]/, "\'$&") }}'
+    assert subject_expr == (
+        '={{ String($json.Subject ?? \'\').replace(/^[=+\\-@\\t\\r]/, "\'$&") }}'
+    )
+    assert date_expr == (
+        "={{ $json.internalDate != null && $json.internalDate !== '' "
+        "&& Number.isFinite(Number($json.internalDate)) "
+        "? DateTime.fromMillis(Number($json.internalDate)).toFormat('yyyy-MM-dd HH:mm') : '' }}"
+    )
+    assert render_compiler_field_expression("threadId") == "={{ $json.threadId }}"
+
+    for expr in (from_expr, subject_expr, date_expr):
+        assert is_compiler_field_expression(expr)
+        assert not is_field_reference(expr)
+        assert find_expressions({"value": expr}) == [expr]
+        assert find_expressions({"value": expr}, allow_field_references=True) == [expr]
+
+    # Model response with a compiler expression is still rejected.
+    bad_plan = deepcopy(PLAN_RESPONSE)
+    bad_plan["steps"][1]["config"][0]["value"] = from_expr
+    dependencies = gmail_to_excel_dependencies(plan_response=bad_plan)
+    with pytest.raises(PlanModelError, match="expressions are not allowed in model output"):
+        run_local_pipeline(
+            FIXTURES / "gmail-to-excel-e2e-interaction-packet.json",
+            mode="manual",
+            import_inactive=False,
+            review_only=True,
+            output_dir=tmp_path,
+            dependencies=dependencies,
+        )
+
+    # Renaming the Excel column still selects the compiler expression by source field.
+    renamed_plan = deepcopy(PLAN_RESPONSE)
+    for step in renamed_plan["steps"]:
+        if step["stepId"] == "step_map":
+            step["config"][0]["value"] = {
+                "From": "Sender",
+                "Subject": "Email Title",
+                "internalDate": "Date Logged",
+                "snippet": "Preview",
+            }
+    renamed_deps = gmail_to_excel_dependencies(plan_response=renamed_plan)
+    draft_result = run_local_pipeline(
+        FIXTURES / "gmail-to-excel-e2e-interaction-packet.json",
+        mode="manual",
+        import_inactive=False,
+        review_only=True,
+        output_dir=tmp_path / "renamed",
+        dependencies=renamed_deps,
+    )
+    draft = WorkflowDraft.model_validate(
+        json.loads(draft_result.draft_path.read_text(encoding="utf-8"))
+    )
+    confirmation = WorkflowConfirmation.model_validate({
+        "schemaVersion": "2.0.0",
+        "confirmationId": "confirm_renamed",
+        "draftId": draft.draft_id,
+        "draftRevision": draft.revision,
+        "draftContentHash": workflow_draft_hash(draft),
+        "actorId": "local-reviewer",
+        "confirmedAt": "2026-09-15T00:00:00Z",
+        "catalogVersion": draft.catalog_version,
+        "policyVersion": draft.policy_version,
+        "acceptedIssueCodes": ["TECHNICAL_CAPABILITY_REVIEW"],
+    })
+    finalized = finalize_workflow(draft, confirmation)
+    resolved = resolve_n8n_bindings(
+        renamed_deps.catalog,
+        renamed_deps.mcp,
+        {(step.capability, step.capability_version) for step in finalized.ir.steps},
+    )
+    compiled = compile_review_workflow(finalized.ir, resolved)
+    map_node = next(node for node in compiled.workflow.nodes if node["id"] == "step_map")
+    assert map_node["parameters"]["assignments"]["assignments"] == [
+        {"name": "Sender", "value": from_expr, "type": "string"},
+        {"name": "Email Title", "value": subject_expr, "type": "string"},
+        {"name": "Date Logged", "value": date_expr, "type": "string"},
+        {
+            "name": "Preview",
+            "value": render_compiler_field_expression("snippet"),
+            "type": "string",
+        },
+    ]
+
+    # Modified compiler expression is rejected by parameter validation.
+    set_props = [{
+        "name": "assignments",
+        "type": "assignmentCollection",
+        "default": {"assignments": []},
+    }]
+    assert validate_parameters(
+        set_props,
+        {"assignments": {"assignments": [{"name": "From", "value": from_expr, "type": "string"}]}},
+        3.4,
+    ) == []
+    assert validate_parameters(
+        set_props,
+        {
+            "assignments": {
+                "assignments": [
+                    {"name": "From", "value": from_expr + " ", "type": "string"}
+                ]
+            }
+        },
+        3.4,
+    )
+    assert validate_parameters(
+        [{"name": "other", "type": "string", "default": ""}],
+        {"other": from_expr},
+        3.4,
+    )
+
+
+def test_every_mappable_email_text_field_is_formula_safe():
+    from teachonce_ai.field_references import render_compiler_field_expression
+
+    for field in ("From", "To", "Cc", "Bcc", "Subject", "snippet"):
+        expression = render_compiler_field_expression(field)
+        assert f"$json.{field} ?? ''" in expression
+        assert ".replace(/^[=+\\-@\\t\\r]/" in expression

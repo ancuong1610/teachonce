@@ -25,6 +25,7 @@ from .field_references import (
     find_expressions,
     is_expression_string,
     is_field_name,
+    render_compiler_field_expression,
     render_field_reference,
 )
 from .minimal_checker import MINIMAL_CHECKER_VERSION, check_workflow
@@ -656,14 +657,18 @@ def compile_review_workflow(
                     assignments.append(
                         {
                             "name": column_name,
-                            "value": render_field_reference(source_field),
+                            "value": render_compiler_field_expression(source_field),
                             "type": "string",
                         }
                     )
                 parameters["mode"] = "manual"
                 parameters["includeOtherFields"] = False
                 parameters["assignments"] = {"assignments": assignments}
-        if find_expressions(parameters, allow_field_references=True):
+        if find_expressions(
+            parameters,
+            allow_field_references=True,
+            allow_compiler_expressions=binding.node_type == "n8n-nodes-base.set",
+        ):
             unresolved.append("expressions")
             error_message = "Unexpected expression in compiled parameters"
         try:
