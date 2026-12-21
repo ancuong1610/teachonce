@@ -1,0 +1,637 @@
+/*
+ * Real-browser check of the draft review screens (/drafts/new, /drafts/:id).
+ *
+ * Starts the dashboard (vite) and a stand-in back end on local ports, then goes
+ * through: happy path, invalid answer and correction, 409, failed trial,
+ * back end down, reload during drafting (no second draft), plus the loading,
+ * empty, failed, not found, rejected and unreachable states.
+ *
+ * Screenshots at 1280 and 375 px width for each state:
+ *   /private/tmp/claude-501/s/659126034898/scratchpad/shots-dash/
+ *
+ * Usage:  node scripts/check-dashboard.mjs
+ */
+import { chromium } from "playwright";
+import { createServer } from "node:http";
+import { spawn } from "node:child_process";
+import { mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import assert from "node:assert/strict";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const SHOTS = "/private/tmp/claude-501/s/659126034898/scratchpad/shots-dash";
+mkdirSync(SHOTS, { recursive: true });
+
+const API_PORT = 8765;
+const WEB_PORT = 5199;
+const API = `http://127.0.0.1:${API_PORT}`;
+const WEB = `http://127.0.0.1:${WEB_PORT}`;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** waitForFunction treats the promise of an async callback as true, so poll instead. */
+async function until(fn, what, timeout = 15_000) {
+  const end = Date.now() + timeout;
+  let last;
+  while (Date.now() < end) {
+    try {
+      const v = await fn();
+      if (v) return v;
+    } catch (e) {
+      last = e;
+    }
+    await sleep(50);
+  }
+  throw new Error(`Timed out waiting for ${what}${last ? ` (${last.message})` : ""}`);
+}
+
+/* ------------------------------------------------------------------ */
+/* Stand-in back end                                                   */
+/* ------------------------------------------------------------------ */
+
+const STEPS = [
+  { id: "s1", label: "Read the newest emails in your inbox", effect: "read", app: "gmail" },
+  { id: "s2", label: "Pick out the sender, subject and date", effect: "read", app: null },
+  { id: "s3", label: "Add one row per email to your Excel file", effect: "write", app: "excel" },
+];
+const STEPS_SEND = [...STEPS, { id: "s4", label: "Send a thank-you reply", effect: "send", app: "gmail" }];
+const QUESTIONS = [
+  { id: "q1", text: "Which Excel file should it add the rows to?", reason: "So it knows where to write.", answerType: "text", options: null, required: true, suggestedAnswer: "Test invoices.xlsx" },
+  { id: "q2", text: "How many emails should it read each time?", reason: "A small number keeps the first try safe.", answerType: "number", options: null, required: true, suggestedAnswer: 5 },
+  { id: "q3", text: "Should it skip emails you have already read?", reason: "Otherwise the same email could be added twice.", answerType: "boolean", options: null, required: true, suggestedAnswer: true },
+  { id: "q4", text: "Which inbox folder should it look in?", reason: "You recorded this in your Inbox folder.", answerType: "single_select", options: ["Inbox", "Invoices", "Archive"], required: true, suggestedAnswer: "Inbox" },
+];
+const TRIAL_OK = {
+  status: "succeeded",
+  finishedAt: "2026-12-21T10:00:00Z",
+  steps: [
+    { id: "s1", status: "succeeded", summary: "Read 5 emails." },
+    { id: "s2", status: "succeeded", summary: "Found sender, subject and date." },
+    { id: "s3", status: "succeeded", summary: "Added 5 rows." },
+  ],
+  rowsWritten: 5,
+  message: "All steps worked on your test file.",
+};
+const TRIAL_BAD = {
+  status: "failed",
+  finishedAt: "2026-12-21T10:00:00Z",
+  steps: [
+    { id: "s1", status: "succeeded", summary: "Read 5 emails." },
+    { id: "s2", status: "failed", summary: "Could not find the date." },
+    { id: "s3", status: "skipped", summary: "" },
+    { id: "s4", status: "skipped", summary: "" },
+  ],
+  rowsWritten: 0,
+  message: "The trial stopped at step 2. Nothing was added.",
+};
+
+function makeBackend() {
+  const drafts = new Map();
+  const state = { creates: {}, gets: 0, posts: [], trialPosts: 0, answerPosts: 0, delayFirstGet: new Set() };
+  let n = 0;
+
+  const view = (d) => ({
+    draftId: d.draftId, revision: d.revision, status: d.status, goal: d.goal,
+    steps: d.steps, questions: d.questions, trialResult: d.trialResult, error: d.error,
+  });
+  const go = (d, patch) => Object.assign(d, patch, { revision: d.revision + 1 });
+  const later = (ms, fn) => setTimeout(fn, ms);
+
+  function create(rec) {
+    const d = {
+      draftId: `d${++n}x${Math.random().toString(16).slice(2, 8)}`, recordingId: rec, revision: 1,
+      status: "drafting", goal: "", steps: [], questions: [], trialResult: null, error: null,
+      attempts: 0, first409: true,
+    };
+    drafts.set(d.draftId, d);
+    const goal = "Read new invoice emails and list them in your test Excel file.";
+    if (rec === "rec-happy" || rec === "rec-invalid" || rec === "rec-slow")
+      later(1300, () => go(d, { status: "needs_answers", goal, steps: STEPS, questions: QUESTIONS }));
+    else if (rec === "rec-reload" || rec === "rec-down")
+      later(rec === "rec-down" ? 6500 : 4000, () => go(d, { status: "needs_answers", goal, steps: STEPS, questions: QUESTIONS }));
+    else if (rec === "rec-409" || rec === "rec-failtrial" || rec === "rec-reject")
+      later(1300, () => go(d, { status: "ready", goal, steps: rec === "rec-failtrial" ? STEPS_SEND : STEPS }));
+    else if (rec === "rec-fail")
+      later(1300, () => go(d, { status: "failed", error: { code: "provider_error", message: "Draft processing failed. Please try again." } }));
+    return d;
+  }
+
+  async function handle(req, res) {
+    const cors = {
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Headers": "Content-Type",
+      "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
+    };
+    const send = (code, body) => {
+      res.writeHead(code, { ...cors, "Content-Type": "application/json" });
+      res.end(JSON.stringify(body));
+    };
+    if (req.method === "OPTIONS") return send(204, {});
+    let raw = "";
+    for await (const c of req) raw += c;
+    const body = raw ? JSON.parse(raw) : null;
+    const url = new URL(req.url, API);
+    const parts = url.pathname.replace(/^\/api\/v1\//, "").split("/");
+    if (req.method === "POST") state.posts.push({ path: url.pathname, body });
+
+    if (parts[0] !== "drafts") return send(404, { detail: "nope" });
+    if (req.method === "POST" && parts.length === 1) {
+      const rec = body.recordingId;
+      if (rec === "rec-unknown") return send(404, { detail: "Recording not found" });
+      if (rec === "rec-forbidden") return send(403, { detail: "Recording is not approved for AI use" });
+      state.creates[rec] = (state.creates[rec] ?? 0) + 1;
+      const d = create(rec);
+      if (rec === "rec-slow") state.delayFirstGet.add(d.draftId);
+      return send(202, { draftId: d.draftId, revision: 1, status: "drafting" });
+    }
+    const d = drafts.get(parts[1]);
+    if (!d) return send(404, { detail: "Draft not found" });
+    if (req.method === "GET") {
+      state.gets++;
+      if (state.delayFirstGet.delete(d.draftId)) await sleep(1800);
+      return send(200, view(d));
+    }
+    if (body.revision !== d.revision) return send(409, { detail: "Draft revision is stale" });
+    const action = parts[2];
+    if (action === "answers") {
+      state.answerPosts++;
+      d.attempts++;
+      go(d, { status: "drafting", error: null });
+      if (d.recordingId === "rec-invalid" && d.attempts === 1)
+        later(900, () => go(d, { status: "needs_answers", error: { code: "invalid_answer", message: "Answer does not match expected type or options" } }));
+      else later(900, () => go(d, { status: "ready", error: null }));
+      return send(202, { draftId: d.draftId, revision: d.revision, status: d.status });
+    }
+    if (action === "trial") {
+      state.trialPosts++;
+      if (d.recordingId === "rec-409" && d.first409) {
+        d.first409 = false;
+        go(d, { goal: "Read new invoice emails and list them in your test Excel file (updated in another window)." });
+        return send(409, { detail: "Draft revision is stale" });
+      }
+      await sleep(300);
+      go(d, { status: "testing", trialResult: null, error: null });
+      later(2300, () =>
+        go(d, { status: "tested", trialResult: d.recordingId === "rec-failtrial" ? TRIAL_BAD : TRIAL_OK }),
+      );
+      return send(202, { draftId: d.draftId, revision: d.revision, status: d.status });
+    }
+    if (action === "decision") {
+      /* Deliberately lax: approves even after a failed trial. The screen must not rely on this. */
+      go(d, { status: body.decision === "approve" ? "approved" : "rejected" });
+      return send(200, view(d));
+    }
+    return send(404, { detail: "nope" });
+  }
+
+  let server;
+  const sockets = new Set();
+  return {
+    state,
+    drafts,
+    start: () =>
+      new Promise((resolve) => {
+        server = createServer((req, res) => handle(req, res).catch((e) => { res.writeHead(500); res.end(String(e)); }));
+        server.on("connection", (s) => { sockets.add(s); s.on("close", () => sockets.delete(s)); });
+        server.listen(API_PORT, "127.0.0.1", resolve);
+      }),
+    stop: () =>
+      new Promise((resolve) => {
+        for (const s of sockets) s.destroy();
+        server.close(() => resolve());
+      }),
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Dashboard                                                           */
+/* ------------------------------------------------------------------ */
+
+function startDashboard() {
+  const vite = join(ROOT, "node_modules", ".bin", "vite");
+  const child = spawn(vite, ["--port", String(WEB_PORT), "--strictPort", "--host", "127.0.0.1"], {
+    cwd: join(ROOT, "packages", "dashboard"),
+    env: { ...process.env, VITE_TEACHONCE_API_URL: API },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let out = "";
+  child.stdout.on("data", (c) => (out += c));
+  child.stderr.on("data", (c) => (out += c));
+  return { child, output: () => out };
+}
+
+/* ------------------------------------------------------------------ */
+/* Helpers                                                             */
+/* ------------------------------------------------------------------ */
+
+const results = [];
+function step(name) {
+  results.push(name);
+  console.log(`  ok  ${name}`);
+}
+
+async function shot(page, name) {
+  const small = { width: 375, height: 1500 };
+  const big = { width: 1280, height: 1400 };
+  await page.setViewportSize(big);
+  await page.screenshot({ path: join(SHOTS, `${name}-1280.png`) });
+  await page.setViewportSize(small);
+  await sleep(120);
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  const inner = await page.evaluate(() => {
+    const el = document.querySelector("main > div");
+    return el ? el.scrollWidth - el.clientWidth : 0;
+  });
+  assert.ok(overflow <= 0 && inner <= 0, `${name}: horizontal overflow at 375 px (${overflow}/${inner})`);
+  await page.screenshot({ path: join(SHOTS, `${name}-375.png`) });
+  await page.setViewportSize(big);
+}
+
+const h1 = (page) => page.getByRole("heading", { level: 1 });
+async function expectTitle(page, text, timeout = 15_000) {
+  await until(async () => (await h1(page).first().textContent().catch(() => "")) === text, `title "${text}"`, timeout);
+}
+async function expectFocusOnTitle(page) {
+  await until(
+    () => page.evaluate(() => document.activeElement === document.querySelector("h1")),
+    "focus on the page title",
+    3000,
+  );
+}
+async function noJargon(page) {
+  const text = (await page.locator("body").innerText()).toLowerCase();
+  for (const bad of ["n8n", "json", "revision", "draftid", "api", "http", "undefined", "null", "[object"]) {
+    assert.ok(!new RegExp(`\\b${bad.replace("[", "\\[")}`).test(text), `page text contains "${bad}": ${text.slice(0, 300)}`);
+  }
+  assert.ok(!/\bd\d+x[0-9a-f]{6}\b/.test(text), "a draft id is visible on the page");
+}
+const draftIdFromUrl = (page) => new URL(page.url()).pathname.split("/").pop();
+
+async function newPage(browser) {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 1400 } });
+  const page = await ctx.newPage();
+  const problems = [];
+  page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`));
+  page.on("console", (m) => {
+    if (m.type() === "error" && !/Failed to load resource|net::ERR/.test(m.text())) problems.push(`console: ${m.text()}`);
+  });
+  return { ctx, page, problems };
+}
+
+/* ------------------------------------------------------------------ */
+/* Scenarios                                                           */
+/* ------------------------------------------------------------------ */
+
+async function fillAll(page) {
+  await page.getByLabel(/Which Excel file/).fill("Invoices 2026.xlsx");
+  await page.getByLabel(/How many emails/).fill("5");
+  await page.getByRole("radio", { name: "Yes" }).check();
+  await page.getByLabel(/Which inbox folder/).selectOption("Invoices");
+}
+
+async function happy(browser, be) {
+  console.log("happy path");
+  const { ctx, page, problems } = await newPage(browser);
+  await page.goto(`${WEB}/library?recording=rec-happy`);
+  await until(() => /\/drafts\/[^/]+$/.test(new URL(page.url()).pathname), "redirect to the draft");
+  assert.equal(be.state.creates["rec-happy"], 1);
+  step("opening /library?recording= creates one draft and moves to /drafts/:id");
+  await expectTitle(page, "Working out your workflow");
+  await expectFocusOnTitle(page);
+  await shot(page, "happy-1-drafting");
+  step("drafting state shows a status and focus is on the title");
+
+  await expectTitle(page, "A few questions before you try it");
+  await expectFocusOnTitle(page);
+  const items = await page.locator("ol li").allTextContents();
+  assert.equal(items.length, 3);
+  assert.match(items[2], /Writes to Excel/);
+  assert.match(items[0], /Gmail/);
+  assert.match(items[0], /Only reads/);
+  await noJargon(page);
+  await shot(page, "happy-2-questions");
+  step("steps are a numbered list with the app name; writing is marked in words");
+
+  // Nothing is sent while the form is incomplete, and the suggestion is not pre-filled.
+  assert.equal(await page.getByLabel(/Which Excel file/).inputValue(), "");
+  await page.getByRole("button", { name: "Send my answers" }).click();
+  await until(async () => (await page.getByText("Please answer this question.").count()) >= 2, "field errors");
+  assert.equal(be.state.answerPosts, 0);
+  assert.ok(await page.getByText("Choose Yes or No.").isVisible());
+  assert.ok(await page.getByText("Choose one of the options.").isVisible());
+  await until(
+    () => page.evaluate(() => document.activeElement === document.querySelector('form [aria-invalid="true"]')),
+    "focus on the first invalid field",
+    3000,
+  );
+  await shot(page, "happy-3-field-errors");
+  step("empty form shows field errors in place, sends nothing, focuses the first problem");
+
+  await page.getByLabel(/How many emails/).fill("abc");
+  await page.getByRole("button", { name: "Send my answers" }).click();
+  assert.ok(await page.getByText("Enter a number, for example 5.").isVisible());
+  // Suggestion: shown, applied only by a click.
+  const sug = page.locator("p", { hasText: "Suggestion:" }).first();
+  assert.match(await sug.textContent(), /Test invoices\.xlsx/);
+  await sug.getByRole("button", { name: "Use this" }).click();
+  assert.equal(await page.getByLabel(/Which Excel file/).inputValue(), "Test invoices.xlsx");
+  await fillAll(page);
+  await page.getByLabel(/Which Excel file/).fill("Test invoices.xlsx");
+  await shot(page, "happy-4-questions-filled");
+  await page.getByRole("button", { name: "Send my answers" }).dblclick();
+  await until(() => be.state.answerPosts >= 1, "answers sent");
+  await sleep(500);
+  assert.equal(be.state.answerPosts, 1, "double click sent twice");
+  const sent = be.state.posts.find((p) => p.path.endsWith("/answers")).body;
+  assert.deepEqual(sent.answers, [
+    { questionId: "q1", value: "Test invoices.xlsx" },
+    { questionId: "q2", value: 5 },
+    { questionId: "q3", value: true },
+    { questionId: "q4", value: "Invoices" },
+  ]);
+  assert.equal(sent.revision, 2);
+  step("suggestion is applied only by a click; answers are typed correctly; double click sends once");
+
+  await expectTitle(page, "Your workflow is ready to try");
+  await expectFocusOnTitle(page);
+  const order = await page.evaluate(() => {
+    const p = [...document.querySelectorAll("p")].find((x) => x.textContent.includes("does not send email"));
+    const b = [...document.querySelectorAll("button")].find((x) => x.textContent.trim() === "Try it");
+    return !!p && !!b && !!(p.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+  assert.ok(order, "the sentence must come before Try it");
+  assert.ok(
+    await page.getByText("This reads up to 5 emails and adds rows to your test Excel file. It does not send email or change your inbox.").isVisible(),
+  );
+  await shot(page, "happy-5-ready");
+  // Polling stops when nothing is running.
+  const g0 = be.state.gets;
+  await sleep(4500);
+  assert.equal(be.state.gets, g0, "polling continued while ready");
+  step("ready: plain sentence before Try it; no polling");
+
+  await page.getByRole("button", { name: "Try it", exact: true }).dblclick();
+  await expectTitle(page, "Trying your workflow");
+  assert.equal(be.state.trialPosts, 1, "double click started two trials");
+  assert.deepEqual(be.state.posts.find((p) => p.path.endsWith("/trial")).body.confirmed, true);
+  await shot(page, "happy-6-testing");
+  // Hidden page: no polling.
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+  });
+  const g1 = be.state.gets;
+  await sleep(4400);
+  assert.equal(be.state.gets, g1, "polling continued on a hidden page");
+  await page.evaluate(() => {
+    delete document.hidden;
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  step("trial starts once, confirmation is the click, no polling while the page is hidden");
+
+  await expectTitle(page, "The trial worked");
+  await expectFocusOnTitle(page);
+  const results = await page.locator("ul li").allTextContents();
+  assert.equal(results.length, 3);
+  assert.ok(await page.getByText("Rows added to your test file:").isVisible());
+  assert.ok(await page.getByText("All steps worked on your test file.").isVisible());
+  await noJargon(page);
+  await shot(page, "happy-7-tested");
+  step("tested: result per step, number of rows, message");
+
+  await page.getByRole("button", { name: "Approve" }).dblclick();
+  await expectTitle(page, "Approved. It is not switched on yet.");
+  assert.equal(be.state.posts.filter((p) => p.path.endsWith("/decision")).length, 1);
+  await shot(page, "happy-8-approved");
+  step("approve says honestly that it is not switched on yet");
+  assert.deepEqual(problems, []);
+  await ctx.close();
+}
+
+async function invalid(browser, be) {
+  console.log("invalid answer and correction");
+  const { ctx, page, problems } = await newPage(browser);
+  await page.goto(`${WEB}/library?recording=rec-invalid`);
+  await expectTitle(page, "A few questions before you try it");
+  await fillAll(page);
+  await page.getByLabel(/Which Excel file/).fill("Wrong name");
+  await page.getByRole("button", { name: "Send my answers" }).click();
+  await expectTitle(page, "Working out your workflow");
+  await expectTitle(page, "A few questions before you try it");
+  await until(async () => (await page.getByRole("alert").count()) > 0, "invalid answer message");
+  assert.match(await page.getByRole("alert").first().textContent(), /could not use one of your answers/);
+  assert.equal(await page.getByLabel(/Which Excel file/).inputValue(), "Wrong name");
+  assert.equal(await page.getByLabel(/How many emails/).inputValue(), "5");
+  assert.ok(await page.getByRole("radio", { name: "Yes" }).isChecked());
+  assert.equal(await page.getByLabel(/Which inbox folder/).inputValue(), "Invoices");
+  await shot(page, "invalid-1-answer-refused");
+  step("invalid_answer: message shown, every entered value kept");
+  await page.getByLabel(/Which Excel file/).fill("Right name.xlsx");
+  await page.getByRole("button", { name: "Send my answers" }).click();
+  await expectTitle(page, "Your workflow is ready to try");
+  assert.equal(be.state.posts.filter((p) => p.path.includes("/answers") && p.body.answers.some((a) => a.value === "Right name.xlsx")).length, 1);
+  step("correction is accepted");
+  assert.deepEqual(problems, []);
+  await ctx.close();
+}
+
+async function conflict(browser, be) {
+  console.log("409");
+  const { ctx, page, problems } = await newPage(browser);
+  await page.goto(`${WEB}/library?recording=rec-409`);
+  await expectTitle(page, "Your workflow is ready to try");
+  await page.getByRole("button", { name: "Try it", exact: true }).click();
+  await until(async () => (await page.getByRole("alert").count()) > 0, "conflict notice");
+  assert.match(await page.getByRole("alert").first().textContent(), /changed in the meantime/);
+  assert.ok(await page.getByText("updated in another window").isVisible(), "latest draft not loaded");
+  assert.ok(await page.getByRole("button", { name: "Try it", exact: true }).isEnabled());
+  await shot(page, "conflict-1-changed");
+  step("409: latest draft loaded, plain notice, button usable again");
+  await page.getByRole("button", { name: "Try it", exact: true }).click();
+  await expectTitle(page, "Trying your workflow");
+  await expectTitle(page, "The trial worked");
+  step("retry after 409 works with the new revision");
+  assert.deepEqual(problems, []);
+  await ctx.close();
+}
+
+async function failedTrial(browser, be) {
+  console.log("failed trial");
+  const { ctx, page, problems } = await newPage(browser);
+  await page.goto(`${WEB}/library?recording=rec-failtrial`);
+  await expectTitle(page, "Your workflow is ready to try");
+  const marked = await page.locator("ol li").allTextContents();
+  assert.match(marked[3], /Sends email/);
+  await shot(page, "failtrial-1-ready-with-send");
+  step("a step that sends email is marked in words");
+  await page.getByRole("button", { name: "Try it", exact: true }).click();
+  await expectTitle(page, "The trial did not work");
+  await expectFocusOnTitle(page);
+  assert.equal(await page.getByRole("button", { name: "Approve" }).count(), 0, "Approve must not exist after a failed trial");
+  assert.ok(await page.getByText("Approving is only possible after a trial that worked.").isVisible());
+  assert.ok(await page.getByText("The trial stopped at step 2. Nothing was added.").isVisible());
+  assert.ok(await page.getByRole("button", { name: "Try again" }).first().isEnabled());
+  await shot(page, "failtrial-2-tested-failed");
+  step("failed trial: honest result, no Approve, Try again and Reject offered");
+  await page.getByRole("button", { name: "Reject" }).click();
+  await expectTitle(page, "Rejected");
+  await shot(page, "failtrial-3-rejected");
+  step("rejected state offers a way on");
+  assert.deepEqual(problems, []);
+  await ctx.close();
+}
+
+async function failedDraft(browser, be) {
+  console.log("failed draft and start again");
+  const { ctx, page, problems } = await newPage(browser);
+  await page.goto(`${WEB}/library?recording=rec-fail`);
+  await expectTitle(page, "This didn't work");
+  assert.ok(await page.getByRole("button", { name: "Start again" }).isVisible());
+  await shot(page, "failed-1");
+  await page.getByRole("button", { name: "Start again" }).click();
+  await until(() => be.state.creates["rec-fail"] === 2, "a new draft after Start again");
+  step("failed state: Start again creates a fresh draft");
+  assert.deepEqual(problems, []);
+  await ctx.close();
+}
+
+async function edgeStates(browser, be) {
+  console.log("loading, empty, not found, refused");
+  const { ctx, page, problems } = await newPage(browser);
+  await page.goto(`${WEB}/drafts/new`);
+  await expectTitle(page, "No recording selected");
+  await shot(page, "empty-1-no-recording");
+  step("empty: no recording selected, way back to library");
+
+  await page.goto(`${WEB}/drafts/new?recording=rec-unknown`);
+  await expectTitle(page, "We can't find that recording");
+  await shot(page, "notfound-1-recording");
+  await page.goto(`${WEB}/drafts/new?recording=rec-forbidden`);
+  await expectTitle(page, "This recording isn't approved for TeachOnce to use");
+  await shot(page, "forbidden-1-recording");
+  await page.goto(`${WEB}/drafts/nothing-here`);
+  await expectTitle(page, "We can't find this workflow");
+  await shot(page, "notfound-2-draft");
+  assert.ok(await page.getByRole("button", { name: "Go to library" }).isVisible());
+  step("not found and not approved states each have a way on");
+
+  await page.goto(`${WEB}/library?recording=rec-slow`);
+  await expectTitle(page, "Loading your workflow");
+  await shot(page, "loading-1");
+  step("loading state");
+  await expectTitle(page, "Working out your workflow", 5000).catch(() => {});
+  assert.deepEqual(problems, []);
+  await ctx.close();
+}
+
+async function reloadDuringDrafting(browser, be) {
+  console.log("reload during drafting");
+  const { ctx, page, problems } = await newPage(browser);
+  await page.goto(`${WEB}/library?recording=rec-reload`);
+  await expectTitle(page, "Working out your workflow");
+  const id = draftIdFromUrl(page);
+  await page.reload();
+  await expectTitle(page, "Working out your workflow");
+  assert.equal(draftIdFromUrl(page), id);
+  // Coming back through the original link in the same tab reuses the draft too.
+  await page.goto(`${WEB}/library?recording=rec-reload`);
+  await until(() => /\/drafts\/[^/]+$/.test(new URL(page.url()).pathname) && draftIdFromUrl(page) === id, "same draft again");
+  await page.goBack().catch(() => {});
+  await page.goForward().catch(() => {});
+  await sleep(500);
+  assert.equal(be.state.creates["rec-reload"], 1, "a second draft was created");
+  step("reload, same link again and back/forward create no second draft");
+  assert.deepEqual(problems, []);
+  await ctx.close();
+}
+
+async function backEndDown(browser, be) {
+  console.log("back end down");
+  const { ctx, page, problems } = await newPage(browser);
+  await page.goto(`${WEB}/library?recording=rec-down`);
+  await expectTitle(page, "Working out your workflow");
+  await be.stop();
+  await until(async () => (await page.getByText("We lost contact with TeachOnce").count()) > 0, "lost contact note", 8000);
+  await shot(page, "down-1-lost-contact");
+  step("back end disappears while drafting: calm note, polling carries on");
+  await be.start();
+  await expectTitle(page, "A few questions before you try it", 12000);
+  assert.equal(await page.getByText("We lost contact with TeachOnce").count(), 0);
+  step("back end comes back: note disappears and the draft moves on");
+
+  await fillAll(page);
+  await page.getByRole("button", { name: "Send my answers" }).click();
+  await expectTitle(page, "Your workflow is ready to try");
+  await be.stop();
+  await page.reload();
+  await expectTitle(page, "TeachOnce isn't responding");
+  await expectFocusOnTitle(page);
+  await shot(page, "down-2-unreachable");
+  await be.start();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expectTitle(page, "Your workflow is ready to try");
+  step("unreachable on load: Try again recovers");
+
+  // An action while the server is gone says nothing was changed and stays usable.
+  await be.stop();
+  await page.getByRole("button", { name: "Try it", exact: true }).click();
+  await until(async () => (await page.getByRole("alert").count()) > 0, "offline notice");
+  assert.match(await page.getByRole("alert").first().textContent(), /can't tell if that worked/);
+  await shot(page, "down-3-action-offline");
+  await be.start();
+  assert.ok(await page.getByRole("button", { name: "Try it", exact: true }).isEnabled());
+  step("action while down: honest notice, button usable again");
+  assert.deepEqual(problems, []);
+  await ctx.close();
+}
+
+async function rejectFromReady(browser) {
+  console.log("reject from ready");
+  const { ctx, page, problems } = await newPage(browser);
+  await page.goto(`${WEB}/library?recording=rec-reject`);
+  await expectTitle(page, "Your workflow is ready to try");
+  await page.getByRole("button", { name: "Reject" }).click();
+  await expectTitle(page, "Rejected");
+  step("reject before any trial");
+  assert.deepEqual(problems, []);
+  await ctx.close();
+}
+
+/* ------------------------------------------------------------------ */
+
+async function main() {
+  const be = makeBackend();
+  await be.start();
+  const web = startDashboard();
+  let browser;
+  let failure;
+  try {
+    await until(() => fetch(WEB).then((r) => r.ok).catch(() => false), "dashboard to start", 40_000);
+    browser = await chromium.launch(
+      process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : { channel: "chromium" },
+    );
+    await happy(browser, be);
+    await invalid(browser, be);
+    await conflict(browser, be);
+    await failedTrial(browser, be);
+    await failedDraft(browser, be);
+    await edgeStates(browser, be);
+    await reloadDuringDrafting(browser, be);
+    await rejectFromReady(browser);
+    await backEndDown(browser, be);
+  } catch (e) {
+    failure = e;
+  } finally {
+    await browser?.close().catch(() => {});
+    web.child.kill();
+    await be.stop().catch(() => {});
+  }
+  if (failure) {
+    console.error("\nFAILED:", failure.stack ?? failure);
+    console.error("\nvite output tail:\n" + web.output().slice(-800));
+    process.exit(1);
+  }
+  console.log(`\nPASSED: ${results.length} checks. Screenshots: ${SHOTS}`);
+}
+
+main();

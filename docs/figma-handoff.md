@@ -702,3 +702,13 @@ read from the code. What remains open is design debt recorded in
 - Reviewing's disabled CTA relies on the "Review needed" footer status alone — no inline hint for what unlocks it.
 - `94:627` — the stray remote gloss layer double-glossing the Phase Cut card on page 04. Someone should delete it from the canvas.
 - Pages 01–06 have been audited; page 00 has not. Findings are folded into the steps above. Audited clean: all 30 screens on page 05 use live instances with **zero broken links**, and the countdown prototype chain on page 06 is wired 3 → 2 → 1 → Recording.
+
+---
+
+## Addendum · Draft review screens (`/drafts/new`, `/drafts/:id`)
+
+Not in the Figma file yet. Built from the existing tokens, `Button`, `Surface`, `StatusPill` and the Field styles; replace with frames when design delivers them.
+
+- The recorder opens `/library?recording=<id>`. The library route hands that on to `/drafts/new?recording=<id>`, which creates one draft per recording (the draft id is kept in `sessionStorage`) and moves to `/drafts/:id`.
+- Back end address: `VITE_TEACHONCE_API_URL` (default `http://localhost:8000`), prefix `/api/v1`.
+- Check: `node scripts/check-dashboard.mjs` starts the dashboard and a stand-in back end, and writes screenshots (1280 and 375 px) to the scratchpad `shots-dash` folder.
