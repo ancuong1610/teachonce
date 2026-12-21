@@ -135,6 +135,7 @@ def test_reject_large_or_broken_input(monkeypatch, store):
 def test_packet_from_stored_session(session, monkeypatch, caplog):
     from teachonce_ai.backend_packet import adapt_backend_packet
 
+    session["review"] = {"approved": True, "allowedForAI": True, "reviewedAt": 3200}
     session["phases"].append({"id": "second", "at": 2000, "title": "Fill row"})
     session["events"] += [
         {"type": 2, "timestamp": 1101, "data": {"node": {"childNodes": [
@@ -157,7 +158,7 @@ def test_packet_from_stored_session(session, monkeypatch, caplog):
     db.get.assert_called_once_with(key)
     assert "private" not in response.text + caplog.text
     data = response.json()
-    assert data["privacy"] == dict(reviewedByUser=False, credentialsIncluded=False, allowedForAI=False)
+    assert data["privacy"] == dict(reviewedByUser=True, credentialsIncluded=False, allowedForAI=True)
     packet = adapt_backend_packet(data)
     assert [a.kind for a in packet.actions] == ["navigate", "click", "type", "submit"]
     assert [a.sequence for a in packet.actions] == [1, 2, 1, 2]
@@ -172,6 +173,7 @@ def test_packet_filters_secrets_and_urls(session):
     from app.recordings import RecordedSession
     from teachonce_ai.backend_packet import adapt_backend_packet
 
+    session["review"] = {"approved": True, "allowedForAI": True, "reviewedAt": 3200}
     session["workflowName"] = "Example password=private"
     session["phases"][0]["title"] = "Bearer private-example"
     session["events"][0]["data"]["href"] = "https://private@example.test/path?token=private"
@@ -185,6 +187,7 @@ def test_phase_cut_keeps_repeated_input(session):
     from app.recordings import RecordedSession
     from teachonce_ai.backend_packet import adapt_backend_packet
 
+    session["review"] = {"approved": True, "allowedForAI": True, "reviewedAt": 3200}
     session["phases"].append({"id": "next", "at": 2000, "title": "Another search"})
     session["events"] = [
         {"type": 3, "timestamp": ms, "data": {"source": 5, "id": 8}}

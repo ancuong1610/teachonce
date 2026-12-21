@@ -57,11 +57,11 @@ Only known application hosts and control tags are used. Unknown sites map
 to unknown.invalid. The extension supplies no locale or timezone, so the
 packet uses und and UTC. No connection grants are inferred. Screenshots,
 DOM content, URL paths and typed values stay out of the preview.
-Task and phase names are filtered heuristically. Review these free-text
-labels before any downstream use.
+Task and phase names, descriptions and control labels are filtered
+heuristically and only included when the review permits AI use; otherwise
+generic labels are used. Review free-text labels before downstream use.
 
-Both reviewedByUser and allowedForAI start false. This endpoint neither
-approves nor sends a packet. Check consent **before** calling the current
-AI adapter, which sets allowedForAI to true in its canonical output.
+The packet reflects the stored review's approval and AI permission; missing
+review means both are false. This endpoint neither approves nor sends a packet.
 The backend tests import that adapter from the sibling ai/src checkout
 only to verify compatibility with synthetic data.
