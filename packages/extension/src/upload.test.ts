@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RecordedSession } from "@teachonce/shared";
 
-import { UPLOAD_TIMEOUT_MS, uploadRecording } from "./upload";
+import {
+  SEND_FAILURE_MESSAGE,
+  SEND_UNCONFIRMED_MESSAGE,
+  UPLOAD_TIMEOUT_MS,
+  describeUploadFailure,
+  uploadRecording,
+} from "./upload";
 
 const sampleSession: RecordedSession = {
   id: "sess-1",
@@ -13,6 +19,11 @@ const sampleSession: RecordedSession = {
   events: [{ type: 2, timestamp: 1_700_000_000_000 }],
   phases: [{ id: "p-1", at: 1_700_000_000_000, title: "Open inbox" }],
   captures: [],
+  review: {
+    approved: true,
+    allowedForAI: true,
+    reviewedAt: 1_700_000_010_000,
+  },
   privacy: {
     maskAllInputs: true,
     maskTextClass: "rr-mask",
@@ -212,5 +223,30 @@ describe("uploadRecording", () => {
       reason: "network",
       error: "socket hang up",
     });
+  });
+
+  it("refuses to upload without review.approved === true and does not call fetch", async () => {
+    const fetchFn = vi.fn<typeof fetch>();
+    const unreviewed: RecordedSession = { ...sampleSession };
+    delete unreviewed.review;
+
+    const result = await uploadRecording({
+      backendUrl: "http://localhost:8000",
+      session: unreviewed,
+      fetchFn,
+    });
+
+    expect(fetchFn).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      ok: false,
+      reason: "not_reviewed",
+    });
+  });
+
+  it("uses unconfirmed wording for timeout/network/invalid_response and refused wording for http", () => {
+    expect(describeUploadFailure("timeout")).toBe(SEND_UNCONFIRMED_MESSAGE);
+    expect(describeUploadFailure("network")).toBe(SEND_UNCONFIRMED_MESSAGE);
+    expect(describeUploadFailure("invalid_response", 201)).toBe(SEND_UNCONFIRMED_MESSAGE);
+    expect(describeUploadFailure("http", 503)).toBe(SEND_FAILURE_MESSAGE);
   });
 });

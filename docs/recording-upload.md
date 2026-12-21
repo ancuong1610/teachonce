@@ -1,59 +1,46 @@
 # Recording upload API
 
-Contract between the TeachOnce Chrome extension and the back end when the user clicks **Done — Send**.
+Contract between the TeachOnce Chrome extension, its built-in review page, and the back end when the user approves and sends a recording.
+
+## Review page inside the extension
+
+Clicking **Done — Review** in the side panel does not upload anything. It opens a page inside the extension:
+
+```text
+chrome-extension://<id>/src/review/index.html?session=<sessionId>
+```
+
+The raw recording is read directly from `chrome.storage.local` and never sent to any web page. On this page, the user can inspect and censor screenshots, remove button names by hand, add an optional task description, discard the recording, or click **Send**.
+
+## What is really sent
+
+Only when the user clicks **Send** does the extension build a cleaned recording (`extractCleanedRecording` / `cleanRecordedSessionInBrowser` in `packages/shared`):
+
+- `href` and each `Meta` event keep the page **origin** only (no path, query, or hash).
+- Each `FullSnapshot` is replaced with a flat list of only the controls the user clicked or typed in. There is **no page tree** and **no page text** (no email bodies, headings, links, options, gridcells, or mutations).
+- Label rules: links (`a`, `role="link"`), options, and gridcells never get a label. Inputs keep `aria-label` only. Buttons keep `aria-label` or their own short text (max 80 chars, excluding nested controls and editable areas). Controls inside editable areas get no label.
+- `Click` events keep only the control id (or `-1` outside a control), with no coordinates.
+- `Input` events always send `text: ""`, keep `isChecked` when present, merge consecutive runs on the same control, and skip password fields completely.
+- Custom events keep `teachonce-*` only (`id`, `phaseId`, and `title` on phase cuts).
+- Covered regions in screenshots are burned as solid black pixels at full resolution, then resized to at most 1600 px wide and encoded as JPEG (`0.8`). Controls intersecting a mask drop their labels (failing closed and dropping all labels on the page if the page cannot be rebuilt or aspect ratios do not match).
+- The user-typed `workflowName`, phase titles, and optional `taskDescription` are sent as typed.
 
 ## Request
 
 - **Method:** `POST`
 - **Path:** `/api/v1/recordings`
-- **Default base URL:** `http://localhost:8000` (configured via `BACKEND_URL` in `packages/extension/src/config.ts`)
+- **Default base URL:** `http://localhost:8000` (`BACKEND_URL` in `packages/extension/src/config.ts`)
 - **Headers:** `Content-Type: application/json`
-- **Client timeout:** 15 seconds (`UPLOAD_TIMEOUT_MS` in `packages/extension/src/upload.ts`)
-- **Body:** JSON matching the `RecordedSession` interface in [`packages/shared/src/types.ts`](../packages/shared/src/types.ts).
+- **Timeout:** 15 seconds (`UPLOAD_TIMEOUT_MS` in `packages/extension/src/upload.ts`)
+- **Body:** JSON matching `RecordedSession` in [`packages/shared/src/types.ts`](../packages/shared/src/types.ts), including:
+  - `review`: `{ approved: true, allowedForAI: true, taskDescription?: string (max 1000), reviewedAt: number }`
 
-Top-level fields of `RecordedSession`:
+The cleaned recording is saved under `teachonce:cleaned-session` before asking the background worker to upload. The worker refuses any `sessionId` mismatch or missing `review.approved === true`.
 
-- `id` (`string`) — extension-generated session id
-- `version` (`"1.0"`) — recording format version
-- `workflowName` (`string`) — user-supplied task name
-- `href` (`string`) — starting page URL
-- `startedAt` / `endedAt` (`number`) — Unix epoch timestamps in milliseconds
-- `events` (`unknown[]`) — raw rrweb `eventWithTime` stream
-- `phases` (`PhaseMarker[]`) — phase cuts with `{ id, at, title }`
-- `captures` (`CaptureMarker[]`) — evidence screenshots with `{ id, at, phaseId, thumb }`
-- `privacy` (`RecorderPrivacyOptions`) — privacy flags active during capture
+## Responses, failure, and discard
 
-No authentication header is sent in this version.
-
-## Responses
-
-### Success — `201 Created`
-
-```json
-{ "recordingId": "rec_123" }
-```
-
-- `recordingId` must be a non-empty string.
-- On `201` with a valid `recordingId`, the extension shows a sent confirmation, does **not** download a local JSON file, and opens the dashboard.
-
-### Error or timeout
-
-- Any non-`201` status (`http`), network error (`network`), timeout after 15 seconds including while reading the response body (`timeout`), or invalid JSON / missing non-empty string `recordingId` (`invalid_response`) is treated as a failed upload.
-- The entire send flow (reading the session from `chrome.storage.local`, uploading, fallback download, opening the dashboard tab, and persisting the outcome in `chrome.storage.local`) runs in the background service worker so closing the side panel mid-send loses nothing. The persisted send state is cleared when a new recording starts.
-- On upload failure, the extension falls back to downloading `teachonce-session-<id>.json` using a Blob URL created in an offscreen document (`"offscreen"` permission) so recordings well over Chrome's 2 MB `data:` URL limit still download, and revokes the Blob URL once the download finishes.
-- If the fallback download completes, the extension records the upload failure reason, tells the user in plain words why the upload failed and that the recording was saved as a file, and opens the dashboard.
-- If the fallback download also fails or is interrupted, the extension does **not** claim the file was saved; it tells the user plainly why the upload failed, that the download also failed, and that the recording is still in the browser with a retry button. The recording is kept in `chrome.storage.local`.
-
-## Payload size notes
-
-- Each entry in `captures[].thumb` is a base64-encoded JPEG data URI (`captureVisibleTab` with `quality: 55`).
-- `events` holds the raw rrweb stream for the session.
-- Depending on session length and number of captures, a single POST body can easily reach several megabytes. Ensure reverse proxies and the FastAPI server allow sufficiently large request bodies, and prefer storing raw payloads in object storage (e.g. MinIO) rather than embedding them directly in database documents.
-
-## Sensitivity
-
-Treat every `RecordedSession` payload as **sensitive**:
-
-- Although the extension applies `PRIVACY_DEFAULTS` (`maskAllInputs: true`, `maskTextClass: "rr-mask"`, `blockClass: "rr-block"`, `ignoreClass: "rr-ignore"`, `collectFonts: false`), recordings and screenshots can still reveal page structure, URLs, and unmasked content.
-- Do not log raw request bodies or persist them in unencrypted/public locations.
-- Restrict access to stored recordings and enforce retention policies.
+- **Success (`201 Created` with `{ "recordingId": "<non-empty>" }`):** both `teachonce:last-session` and `teachonce:cleaned-session` are deleted from `chrome.storage.local`. The dashboard opens with `?recording=<recordingId>` only, and the review page shows: *"Your recording was sent to TeachOnce. The copy in this browser was deleted."* with an **Open TeachOnce** button (no recording ID shown).
+- **Server refused (`http`, non-`201`):** keeps the raw and cleaned copies and shows *"We could not send your recording. Nothing was sent. Please try again."*
+- **Timeout, lost connection, or invalid response (`timeout`, `network`, `invalid_response`):** we cannot tell whether the server received the recording, so it shows *"We could not confirm that your recording arrived. Please try again."*
+- **On any failure:** nothing is downloaded automatically. The user gets **Try again** (re-cleans from raw with current masks and description) and **Download file** (saves the cleaned file locally; never shown as sent).
+- **Discard recording:** asks for confirmation, then deletes the raw and cleaned copies from this browser without sending anything.

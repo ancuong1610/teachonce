@@ -123,7 +123,7 @@ export interface LivePhase {
   title: string;
   captureCount: number;
   durationMs: number;
-  /** data-URI thumbnails, newest last. */
+  /** data-URI thumbnails, newest last. Empty when persisted in extension storage state (read from session instead). */
   thumbs: string[];
   /** Evidence for this phase has had a redaction burned into it. */
   redacted?: boolean;
@@ -166,9 +166,32 @@ export interface CaptureMarker {
   thumb: string;
 }
 
+/** A rectangular redaction region stored as fractions (0..1) of the image. */
+export interface CensorRegion {
+  id: string;
+  /** All four are fractions of the displayed image, 0..1. */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** Maximum allowed length for `SessionReview.taskDescription`. */
+export const MAX_TASK_DESCRIPTION_LENGTH = 1000;
+
+/** User review confirmation agreed with the back end. */
+export interface SessionReview {
+  approved: true;
+  allowedForAI: true;
+  taskDescription?: string;
+  /** Unix epoch timestamp (ms) set when the user clicks Send on the review page. */
+  reviewedAt: number;
+}
+
 /**
- * The handoff payload written by the extension and read by the dashboard's
- * Phase review screen. `events` is the raw rrweb stream (see rrweb `eventWithTime`).
+ * The handoff payload written by the extension and sent to the back end after
+ * explicit user review. `events` is the rrweb stream (cleaned to an allowlist
+ * before leaving the browser).
  */
 export interface RecordedSession {
   id: string;
@@ -181,7 +204,34 @@ export interface RecordedSession {
   phases: PhaseMarker[];
   captures: CaptureMarker[];
   privacy: RecorderPrivacyOptions;
+  /** Present only after the user explicitly reviews and approves sending. */
+  review?: SessionReview;
 }
+
+export type UploadFailureReason =
+  | "http"
+  | "network"
+  | "timeout"
+  | "invalid_response"
+  | "not_reviewed"
+  | "session_mismatch";
+
+export type SendState =
+  | { phase: "idle" }
+  | { phase: "sending"; sessionId: string; startedAt: number }
+  | {
+      phase: "sent";
+      sessionId: string;
+      handoffUrl: string;
+      outcome: { kind: "uploaded"; recordingId: string };
+    }
+  | {
+      phase: "failed";
+      sessionId?: string;
+      reason?: UploadFailureReason;
+      status?: number;
+      error: string;
+    };
 
 export interface RecorderPrivacyOptions {
   maskAllInputs: boolean;
@@ -203,8 +253,11 @@ export type ExtensionMessage =
   | { type: "TEACHONCE_CANCEL_RERECORD" }
   | { type: "TEACHONCE_STATE"; state: RecorderState }
   | { type: "TEACHONCE_SESSION"; session: RecordedSession }
-  | { type: "TEACHONCE_UPLOAD_SESSION" }
+  | { type: "TEACHONCE_UPLOAD_SESSION"; sessionId: string }
   | { type: "TEACHONCE_QUERY_STATE" }
+  | { type: "TEACHONCE_PING_RECORDER" }
+  | { type: "TEACHONCE_DOWNLOAD_UNSAVED"; session: RecordedSession; filename?: string }
+  | { type: "TEACHONCE_DISCARD_RECORDING"; sessionId: string }
   /** Success toast 136:723 — a sentence the overlay shows and then drops. */
   | { type: "TEACHONCE_TOAST"; text: string };
 

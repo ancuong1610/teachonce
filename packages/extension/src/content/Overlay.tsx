@@ -11,6 +11,7 @@ import {
   Icon,
   SessionRecorder,
   type ExtensionMessage,
+  type RecordedSession,
   type RecorderState,
 } from "@teachonce/shared";
 
@@ -142,9 +143,20 @@ export function Overlay() {
   /* Shutter flash after a successful capture. Keyed so two captures in a row
      each flash; it starts only once the shot is taken, so it is never in it. */
   const [flash, setFlash] = useState(0);
+  /* If saving the finished recording to extension storage fails, keep it in
+     memory so the user sees the error and can download it (clearly labelled
+     as not redacted). */
+  const [saveFailure, setSaveFailure] = useState<{
+    session: RecordedSession;
+    error: string;
+  } | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
 
   const pushState = useCallback((s: RecorderState) => {
     setState(s);
+    // Do not overwrite the panel with idle/new phases on stop before
+    // TEACHONCE_SESSION finishes saving to storage.
+    if (s.status === "idle") return;
     void chrome.runtime
       ?.sendMessage({
         type: "TEACHONCE_STATE",
@@ -172,19 +184,52 @@ export function Overlay() {
     [pushState],
   );
 
-  const stop = useCallback(() => {
+  const downloadUnsaved = useCallback(async (session: RecordedSession) => {
+    setDownloadError(null);
+    try {
+      const res = (await chrome.runtime?.sendMessage({
+        type: "TEACHONCE_DOWNLOAD_UNSAVED",
+        session,
+        filename: `teachonce-unsaved-NOT-REDACTED-${session.id}.json`,
+      } satisfies ExtensionMessage)) as { ok?: boolean; error?: string } | undefined;
+      if (!res?.ok) {
+        setDownloadError(
+          res?.error ?? "Could not download the unsaved recording.",
+        );
+      }
+    } catch (e) {
+      setDownloadError(e instanceof Error ? e.message : String(e));
+    }
+  }, []);
+
+  const stop = useCallback(async () => {
     const rec = recorderRef.current;
     if (!rec) return;
     const session = rec.stop();
-    void chrome.runtime
-      ?.sendMessage({
-        type: "TEACHONCE_SESSION",
-        session,
-      } satisfies ExtensionMessage)
-      .catch(() => undefined);
     rec.dispose();
     recorderRef.current = null;
     setState(IDLE);
+    setDownloadError(null);
+    try {
+      const res = (await chrome.runtime?.sendMessage({
+        type: "TEACHONCE_SESSION",
+        session,
+      } satisfies ExtensionMessage)) as { ok?: boolean; error?: string } | undefined;
+      if (!res?.ok) {
+        setSaveFailure({
+          session,
+          error:
+            res?.error ?? "The extension did not confirm saving the recording.",
+        });
+      } else {
+        setSaveFailure(null);
+      }
+    } catch (e) {
+      setSaveFailure({
+        session,
+        error: e instanceof Error ? e.message : String(e),
+      });
+    }
   }, []);
 
   /** 3b: ~700 ms per numeral, Esc cancels, then recording begins. */
@@ -283,7 +328,7 @@ export function Overlay() {
           start(msg.workflowName);
           break;
         case "TEACHONCE_STOP":
-          stop();
+          void stop();
           break;
         case "TEACHONCE_PHASE_CUT":
           phaseCut();
@@ -305,7 +350,25 @@ export function Overlay() {
           break;
       }
     };
-    const runtimeListener = (raw: unknown) => handle(raw as ExtensionMessage);
+    const runtimeListener = (
+      raw: unknown,
+      _sender: chrome.runtime.MessageSender,
+      sendResponse: (response?: unknown) => void,
+    ) => {
+      const msg = raw as ExtensionMessage;
+      if (msg.type === "TEACHONCE_PING_RECORDER") {
+        sendResponse({ live: recorderRef.current !== null });
+        return false;
+      }
+      if (msg.type === "TEACHONCE_STOP") {
+        const live = recorderRef.current !== null;
+        sendResponse({ live });
+        if (live) void stop();
+        return false;
+      }
+      handle(msg);
+      return false;
+    };
     const eventListener = (e: Event) =>
       handle((e as CustomEvent<ExtensionMessage>).detail);
 
@@ -639,6 +702,66 @@ export function Overlay() {
         </div>
       )}
 
+      {/* Storage failure banner — never silently lose a recording or touch older consent. */}
+      {saveFailure && (
+        <div
+          className="to-toast"
+          role="alert"
+          style={{
+            flexDirection: "column",
+            alignItems: "flex-start",
+            gap: "6px",
+            maxWidth: "360px",
+            padding: "10px 12px",
+            background: "#fff5f5",
+            color: "#7f1d1d",
+            border: "1px solid #fecaca",
+          }}
+        >
+          <strong>Could not save recording</strong>
+          <span style={{ fontSize: "12px", lineHeight: "16px" }}>
+            {saveFailure.error} The older saved recording was not changed.
+          </span>
+          {downloadError && (
+            <span style={{ fontSize: "12px", lineHeight: "16px", fontWeight: 600 }}>
+              Download failed: {downloadError}
+            </span>
+          )}
+          <div style={{ display: "flex", gap: "8px", marginTop: "2px" }}>
+            <button
+              type="button"
+              onClick={() => void downloadUnsaved(saveFailure.session)}
+              style={{
+                padding: "4px 8px",
+                fontSize: "12px",
+                borderRadius: "6px",
+                border: "1px solid #991b1b",
+                background: "#991b1b",
+                color: "#fff",
+                cursor: "pointer",
+              }}
+            >
+              Download unsaved recording (not redacted)
+            </button>
+            <button
+              type="button"
+              onClick={() => setSaveFailure(null)}
+              style={{
+                padding: "4px 8px",
+                fontSize: "12px",
+                borderRadius: "6px",
+                border: "1px solid #fca5a5",
+                background: "#fff",
+                color: "#7f1d1d",
+                cursor: "pointer",
+              }}
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Success toast 136:723 / 150:1080 */}
       {toast && (
         <div className="to-toast" role="status">
@@ -763,7 +886,7 @@ export function Overlay() {
             type="button"
             className="to-toggle"
             data-live={live || undefined}
-            onClick={live ? stop : () => void startWithCountdown()}
+            onClick={live ? () => void stop() : () => void startWithCountdown()}
             disabled={counting}
           >
             <Icon name={live ? "stop" : "play"} size={14} />

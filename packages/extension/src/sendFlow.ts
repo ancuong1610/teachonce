@@ -1,71 +1,49 @@
-import type { RecordedSession } from "@teachonce/shared";
+import type { RecordedSession, SendState } from "@teachonce/shared";
 
 import {
   describeUploadFailure,
   errorMessage,
-  type UploadFailureReason,
+  hasApprovedReview,
   type UploadResult,
 } from "./upload";
 
-export type SendState =
-  | { phase: "idle" }
-  | { phase: "sending"; sessionId: string; startedAt: number }
-  | {
-      phase: "sent";
-      sessionId: string;
-      handoffUrl: string;
-      outcome:
-        | { kind: "uploaded"; recordingId: string }
-        | {
-            kind: "fallback";
-            filename: string;
-            reason: UploadFailureReason;
-            status?: number;
-          };
-    }
-  | {
-      phase: "failed";
-      sessionId?: string;
-      reason?: UploadFailureReason;
-      status?: number;
-      error: string;
-      downloadFailed?: boolean;
-      downloadError?: string;
-    };
+export type { SendState };
 
 export const IDLE_SEND_STATE: SendState = { phase: "idle" };
 
 export interface SendFlowDeps {
-  getSession: () => Promise<RecordedSession | undefined>;
+  expectedSessionId: string;
+  getCleanedSession: () => Promise<RecordedSession | undefined>;
+  clearSessionsAfterUpload: (uploadedSessionId: string) => Promise<void>;
   saveState: (state: SendState) => Promise<void>;
   upload: (session: RecordedSession) => Promise<UploadResult>;
-  download: (session: RecordedSession, filename: string) => Promise<void>;
   openTab: (url: string) => Promise<void>;
   dashboardUrl: string;
   now?: () => number;
 }
 
 /**
- * Orchestrates sending the latest recorded session:
- * 1. Read the session from storage (never passed over extension messaging).
- * 2. Persist `sending` state so a reopened side panel reflects progress.
- * 3. Upload to the back end.
- * 4. On upload success, open the dashboard and persist `sent` (`uploaded`).
- * 5. On upload failure, attempt a fallback JSON download (Blob URL via offscreen).
- *    - If download completes, open the dashboard and persist `sent` (`fallback`)
- *      with the upload failure reason preserved.
- *    - If download fails, persist `failed` (do NOT claim it was saved as a file)
- *      with the upload failure reason and clear retryable messaging.
+ * Orchestrates sending a reviewed, cleaned recording:
+ * 1. Read the cleaned session from its own storage key.
+ * 2. Verify `cleaned.id === expectedSessionId` (refuse mismatch).
+ * 3. Verify `cleaned.review?.approved === true` (refuse unapproved).
+ * 4. Persist `sending` state with `sessionId`.
+ * 5. Upload to the back end.
+ * 6. On success: delete raw & cleaned sessions, open dashboard with
+ *    `?recording=<recordingId>` only, and persist `sent`.
+ * 7. On failure: do NOT download automatically; persist `failed` with reason
+ *    and keep raw & cleaned recordings available for retry or manual download.
  */
 export async function runSendFlow(deps: SendFlowDeps): Promise<SendState> {
   const now = deps.now ?? Date.now;
   let session: RecordedSession | undefined;
   try {
-    session = await deps.getSession();
+    session = await deps.getCleanedSession();
   } catch (e) {
     const failed: SendState = {
       phase: "failed",
-      error: `Could not read the recorded session: ${errorMessage(e)}`,
+      sessionId: deps.expectedSessionId,
+      error: `Could not read the cleaned recording: ${errorMessage(e)}`,
     };
     await deps.saveState(failed);
     return failed;
@@ -74,7 +52,31 @@ export async function runSendFlow(deps: SendFlowDeps): Promise<SendState> {
   if (!session) {
     const failed: SendState = {
       phase: "failed",
-      error: "No recorded session found in the browser. Record a task first.",
+      sessionId: deps.expectedSessionId,
+      error: "No cleaned recording found in the browser. Review and try again.",
+    };
+    await deps.saveState(failed);
+    return failed;
+  }
+
+  if (!deps.expectedSessionId || session.id !== deps.expectedSessionId) {
+    const failed: SendState = {
+      phase: "failed",
+      sessionId: deps.expectedSessionId,
+      reason: "session_mismatch",
+      error: describeUploadFailure("session_mismatch"),
+    };
+    await deps.saveState(failed);
+    return failed;
+  }
+
+  if (!hasApprovedReview(session)) {
+    const failed: SendState = {
+      phase: "failed",
+      sessionId: session.id,
+      reason: "not_reviewed",
+      error:
+        "This recording has not been reviewed and approved yet. Review and click Send before uploading.",
     };
     await deps.saveState(failed);
     return failed;
@@ -97,9 +99,13 @@ export async function runSendFlow(deps: SendFlowDeps): Promise<SendState> {
     };
   }
 
-  const handoffUrl = `${deps.dashboardUrl.replace(/\/+$/, "")}/library?handoff=${session.id}`;
-
   if (uploaded.ok) {
+    const handoffUrl = `${deps.dashboardUrl.replace(/\/+$/, "")}/library?recording=${encodeURIComponent(uploaded.recordingId)}`;
+    try {
+      await deps.clearSessionsAfterUpload(session.id);
+    } catch {
+      // Upload already succeeded; keep the confirmed state.
+    }
     try {
       await deps.openTab(handoffUrl);
     } catch {
@@ -115,41 +121,17 @@ export async function runSendFlow(deps: SendFlowDeps): Promise<SendState> {
     return sent;
   }
 
-  const filename = `teachonce-session-${session.id}.json`;
-  try {
-    await deps.download(session, filename);
-  } catch (e) {
-    const failureText = describeUploadFailure(uploaded.reason, uploaded.status);
-    const failed: SendState = {
-      phase: "failed",
-      sessionId: session.id,
-      reason: uploaded.reason,
-      ...(uploaded.status !== undefined ? { status: uploaded.status } : {}),
-      downloadFailed: true,
-      downloadError: errorMessage(e),
-      error: `${failureText} The fallback download also failed. Your recording is still in the browser and can be sent again.`,
-    };
-    await deps.saveState(failed);
-    return failed;
+  const failureText = describeUploadFailure(uploaded.reason, uploaded.status);
+  if (uploaded.error) {
+    console.warn("[TeachOnce] Upload detail:", uploaded.error);
   }
-
-  try {
-    await deps.openTab(handoffUrl);
-  } catch {
-    // Download already completed; keep the saved-as-file state.
-  }
-
-  const sent: SendState = {
-    phase: "sent",
+  const failed: SendState = {
+    phase: "failed",
     sessionId: session.id,
-    handoffUrl,
-    outcome: {
-      kind: "fallback",
-      filename,
-      reason: uploaded.reason,
-      ...(uploaded.status !== undefined ? { status: uploaded.status } : {}),
-    },
+    reason: uploaded.reason,
+    ...(uploaded.status !== undefined ? { status: uploaded.status } : {}),
+    error: failureText,
   };
-  await deps.saveState(sent);
-  return sent;
+  await deps.saveState(failed);
+  return failed;
 }

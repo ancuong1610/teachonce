@@ -13,6 +13,11 @@ const sampleSession: RecordedSession = {
   events: [{ type: 2, timestamp: 1_700_000_000_000 }],
   phases: [{ id: "p-1", at: 1_700_000_000_000, title: "Open inbox" }],
   captures: [],
+  review: {
+    approved: true,
+    allowedForAI: true,
+    reviewedAt: 1_700_000_010_000,
+  },
   privacy: {
     maskAllInputs: true,
     maskTextClass: "rr-mask",
@@ -23,26 +28,27 @@ const sampleSession: RecordedSession = {
 };
 
 describe("runSendFlow", () => {
-  it("upload ok: opens dashboard and saves uploaded outcome without downloading", async () => {
+  it("upload ok: clears sessions, opens dashboard with ?recording=<id>, and saves sent", async () => {
     const states: SendState[] = [];
-    const download = vi.fn(async () => undefined);
+    const clearSessionsAfterUpload = vi.fn(async () => undefined);
     const openTab = vi.fn(async () => undefined);
 
     const result = await runSendFlow({
-      getSession: async () => sampleSession,
+      expectedSessionId: "sess-99",
+      getCleanedSession: async () => sampleSession,
+      clearSessionsAfterUpload,
       saveState: async (s) => {
         states.push(s);
       },
       upload: async () => ({ ok: true, recordingId: "rec-7" }),
-      download,
       openTab,
       dashboardUrl: "http://localhost:5173/",
       now: () => 1234,
     });
 
-    expect(download).not.toHaveBeenCalled();
+    expect(clearSessionsAfterUpload).toHaveBeenCalledWith("sess-99");
     expect(openTab).toHaveBeenCalledWith(
-      "http://localhost:5173/library?handoff=sess-99",
+      "http://localhost:5173/library?recording=rec-7",
     );
     expect(states[0]).toEqual({
       phase: "sending",
@@ -52,19 +58,21 @@ describe("runSendFlow", () => {
     expect(result).toEqual({
       phase: "sent",
       sessionId: "sess-99",
-      handoffUrl: "http://localhost:5173/library?handoff=sess-99",
+      handoffUrl: "http://localhost:5173/library?recording=rec-7",
       outcome: { kind: "uploaded", recordingId: "rec-7" },
     });
     expect(states[1]).toEqual(result);
   });
 
-  it("upload fails and download ok: saves fallback outcome with reason and opens dashboard", async () => {
+  it("upload fails: does not clear sessions, does not open dashboard, saves failed state", async () => {
     const states: SendState[] = [];
-    const download = vi.fn(async () => undefined);
+    const clearSessionsAfterUpload = vi.fn(async () => undefined);
     const openTab = vi.fn(async () => undefined);
 
     const result = await runSendFlow({
-      getSession: async () => sampleSession,
+      expectedSessionId: "sess-99",
+      getCleanedSession: async () => sampleSession,
+      clearSessionsAfterUpload,
       saveState: async (s) => {
         states.push(s);
       },
@@ -74,82 +82,96 @@ describe("runSendFlow", () => {
         status: 503,
         error: "Unexpected HTTP status 503.",
       }),
-      download,
       openTab,
       dashboardUrl: "http://localhost:5173",
       now: () => 1234,
     });
 
-    expect(download).toHaveBeenCalledWith(
-      sampleSession,
-      "teachonce-session-sess-99.json",
-    );
-    expect(openTab).toHaveBeenCalledWith(
-      "http://localhost:5173/library?handoff=sess-99",
-    );
+    expect(clearSessionsAfterUpload).not.toHaveBeenCalled();
+    expect(openTab).not.toHaveBeenCalled();
     expect(result).toEqual({
-      phase: "sent",
+      phase: "failed",
       sessionId: "sess-99",
-      handoffUrl: "http://localhost:5173/library?handoff=sess-99",
-      outcome: {
-        kind: "fallback",
-        filename: "teachonce-session-sess-99.json",
-        reason: "http",
-        status: 503,
-      },
+      reason: "http",
+      status: 503,
+      error: "We could not send your recording. Nothing was sent. Please try again.",
     });
     expect(states[1]).toEqual(result);
   });
 
-  it("both upload and download fail: saves failed state and does not claim file was saved", async () => {
+  it("refuses upload when expectedSessionId does not match cleaned session id", async () => {
     const states: SendState[] = [];
+    const upload = vi.fn(async () => ({ ok: true as const, recordingId: "unused" }));
     const openTab = vi.fn(async () => undefined);
+    const clearSessionsAfterUpload = vi.fn(async () => undefined);
 
     const result = await runSendFlow({
-      getSession: async () => sampleSession,
+      expectedSessionId: "sess-OTHER",
+      getCleanedSession: async () => sampleSession,
+      clearSessionsAfterUpload,
       saveState: async (s) => {
         states.push(s);
       },
-      upload: async () => ({
-        ok: false,
-        reason: "timeout",
-        error: "Upload timed out after 15000ms.",
-      }),
-      download: async () => {
-        throw new Error("Download was interrupted.");
-      },
+      upload,
       openTab,
       dashboardUrl: "http://localhost:5173",
-      now: () => 1234,
     });
 
+    expect(upload).not.toHaveBeenCalled();
+    expect(clearSessionsAfterUpload).not.toHaveBeenCalled();
     expect(openTab).not.toHaveBeenCalled();
-    expect(result.phase).toBe("failed");
-    if (result.phase === "failed") {
-      expect(result.reason).toBe("timeout");
-      expect(result.downloadFailed).toBe(true);
-      expect(result.downloadError).toBe("Download was interrupted.");
-      expect(result.error).toMatch(/timed out/i);
-      expect(result.error).toMatch(/still in the browser/i);
-      expect(result.error).not.toMatch(/saved as a file/i);
-    }
-    expect(states[1]).toEqual(result);
+    expect(result).toMatchObject({
+      phase: "failed",
+      sessionId: "sess-OTHER",
+      reason: "session_mismatch",
+    });
+    expect(states).toEqual([result]);
   });
 
-  it("fails cleanly when no session is in storage", async () => {
+  it("fails cleanly when no cleaned session is in storage", async () => {
     const states: SendState[] = [];
     const result = await runSendFlow({
-      getSession: async () => undefined,
+      expectedSessionId: "sess-99",
+      getCleanedSession: async () => undefined,
+      clearSessionsAfterUpload: async () => undefined,
       saveState: async (s) => {
         states.push(s);
       },
       upload: async () => ({ ok: true, recordingId: "unused" }),
-      download: async () => undefined,
       openTab: async () => undefined,
       dashboardUrl: "http://localhost:5173",
     });
 
     expect(result.phase).toBe("failed");
+    expect(states).toEqual([result]);
+  });
+
+  it("refuses to upload when review.approved !== true", async () => {
+    const states: SendState[] = [];
+    const upload = vi.fn(async () => ({ ok: true as const, recordingId: "unused" }));
+    const openTab = vi.fn(async () => undefined);
+    const unreviewed: RecordedSession = { ...sampleSession };
+    delete unreviewed.review;
+
+    const result = await runSendFlow({
+      expectedSessionId: "sess-99",
+      getCleanedSession: async () => unreviewed,
+      clearSessionsAfterUpload: async () => undefined,
+      saveState: async (s) => {
+        states.push(s);
+      },
+      upload,
+      openTab,
+      dashboardUrl: "http://localhost:5173",
+    });
+
+    expect(upload).not.toHaveBeenCalled();
+    expect(openTab).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      phase: "failed",
+      sessionId: "sess-99",
+      reason: "not_reviewed",
+    });
     expect(states).toEqual([result]);
   });
 });
