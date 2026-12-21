@@ -6,12 +6,19 @@ Start from the repository root with Docker Compose 2.24 or newer:
 
 The local development API listens on http://127.0.0.1:8000. Use synthetic
 sessions only. There is no account authentication. Chrome extension origins
-are allowed for uploads. CORS does not authenticate a caller.
+and the development dashboard at http://localhost:5173 are allowed for GET
+and POST requests. CORS does not authenticate a caller.
 
 ## Upload a RecordedSession
 
 Send the JSON from SessionRecorder.stop() with its default privacy settings.
 Both forms below return HTTP 201 and a server-generated recordingId.
+
+The optional `review` object from #7 must include `approved: true`, a boolean
+`allowedForAI`, and `reviewedAt` in milliseconds. Its optional `taskDescription`
+is limited to 1000 characters. An explicit null, incomplete review, or denied
+approval is rejected. Legacy sessions may omit `review` only until #19; upload
+approval and permission to send data to AI are separate.
 
     curl -H "Content-Type: application/json" --data-binary @session.json http://127.0.0.1:8000/api/v1/recordings
     curl -F "file=@session.json" http://127.0.0.1:8000/api/v1/recordings

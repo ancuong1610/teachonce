@@ -10,6 +10,26 @@ client = TestClient(app)
 url = "/api/v1/recordings"
 
 
+@pytest.mark.parametrize("method", ["GET", "POST"])
+def test_dashboard_cors(method):
+    headers = {"Origin": "http://localhost:5173", "Access-Control-Request-Method": method}
+    response = client.options(url, headers=headers)
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == headers["Origin"]
+
+
+@pytest.mark.parametrize("origin", ["http://localhost:5174", "http://127.0.0.1:5173", "https://localhost:5173"])
+def test_reject_other_dashboard_origins(origin):
+    response = client.options(url, headers={"Origin": origin, "Access-Control-Request-Method": "POST"})
+    assert response.status_code == 400
+    assert "access-control-allow-origin" not in response.headers
+
+
+def test_reject_other_cors_methods():
+    response = client.options(url, headers={"Origin": "http://localhost:5173", "Access-Control-Request-Method": "PUT"})
+    assert response.status_code == 400
+
+
 @pytest.fixture
 def store(monkeypatch):
     save = Mock()
@@ -61,6 +81,48 @@ def test_invalid(session, store, caplog, changes):
     response = client.post(url, json={**session, **changes})
     assert response.status_code == 422
     assert "private-image" not in response.text + caplog.text
+    store.assert_not_called()
+
+
+@pytest.mark.parametrize("flag, value", [
+    ("maskAllInputs", 1), ("maskAllInputs", False),
+    ("collectFonts", 0), ("collectFonts", True),
+])
+def test_strict_privacy_flags(session, store, flag, value):
+    session["privacy"][flag] = value
+    assert client.post(url, json=session).status_code == 422
+    store.assert_not_called()
+
+
+@pytest.mark.parametrize("changes", [
+    {"approved": False}, {"approved": 1}, {"allowedForAI": 1},
+    {"reviewedAt": True}, {"taskDescription": "x" * 1001},
+])
+def test_reject_invalid_or_denied_review(session, store, changes):
+    review = {"approved": True, "allowedForAI": False, "reviewedAt": 3200, **changes}
+    assert client.post(url, json={**session, "review": review}).status_code == 422
+    store.assert_not_called()
+
+
+@pytest.mark.parametrize("review", [None, {}, {"approved": True}])
+def test_reject_incomplete_review(session, store, review):
+    assert client.post(url, json={**session, "review": review}).status_code == 422
+    store.assert_not_called()
+
+
+def test_storage_permission_is_separate_from_ai(session, store):
+    session["review"] = {"approved": True, "allowedForAI": False, "reviewedAt": 3200}
+    assert client.post(url, json=session).status_code == 201
+    store.assert_called_once()
+
+
+def test_malformed_multipart(store, caplog):
+    response = client.post(
+        url, content=b"private-image", headers={"Content-Type": "multipart/form-data; boundary=ab"}
+    )
+    assert response.status_code == 400
+    assert "private-image" not in response.text + caplog.text
+    assert "Expected boundary character" not in caplog.text
     store.assert_not_called()
 
 
