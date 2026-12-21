@@ -6,6 +6,7 @@ from typing import Any
 
 from teachonce_ai.field_references import (
     find_expressions,
+    is_compiler_field_expression,
     is_expression_string,
     is_field_reference,
 )
@@ -74,10 +75,16 @@ def _matches_display_condition(value, choice):
     raise ValueError("Unsupported display condition")
 
 
-def _value_errors(prop, value, version, root, path):
+def _value_errors(
+    prop, value, version, root, path, *, allow_compiler_expressions: bool = False
+):
     kind = prop.get("type")
     invalid = [f"Invalid value: {path} ({kind or 'schema unavailable'})"]
-    if is_expression_string(value) and not is_field_reference(value):
+    if (
+        is_expression_string(value)
+        and not is_field_reference(value)
+        and not (allow_compiler_expressions and is_compiler_field_expression(value))
+    ):
         return [f"Expression validation unavailable: {path}"]
     if kind == "boolean":
         return [] if type(value) is bool else invalid
@@ -109,7 +116,12 @@ def _value_errors(prop, value, version, root, path):
                 errors.extend(invalid)
                 continue
             errors.extend(_value_errors(
-                {"type": assignment["type"]}, assignment["value"], version, root, path
+                {"type": assignment["type"]},
+                assignment["value"],
+                version,
+                root,
+                path,
+                allow_compiler_expressions=True,
             ))
         return errors
     if kind in {"options", "multiOptions"}:
@@ -169,4 +181,6 @@ def _value_errors(prop, value, version, root, path):
 
 
 def expressions(value: Any) -> list[str]:
-    return find_expressions(value, allow_field_references=True)
+    return find_expressions(
+        value, allow_field_references=True, allow_compiler_expressions=True
+    )
