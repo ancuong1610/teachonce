@@ -1,0 +1,248 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1700" height="1400" viewBox="0 0 1700 1400">
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+    </marker>
+    <style>
+      .bg { fill: #f8fafc; }
+      .title { font: 700 34px Arial, sans-serif; fill: #111827; }
+      .subtitle { font: 400 18px Arial, sans-serif; fill: #475569; }
+      .section { font: 700 15px Arial, sans-serif; fill: #334155; letter-spacing: .4px; }
+      .box { fill: #ffffff; stroke: #2563eb; stroke-width: 2; rx: 10; }
+      .box-source { stroke: #0284c7; }
+      .box-workflow { stroke: #10b981; }
+      .box-runtime { stroke: #f97316; }
+      .box-audit { stroke: #7c3aed; }
+      .box-store { fill: #fff7ed; stroke: #ea580c; stroke-width: 2; rx: 10; }
+      .name { font: 700 19px Arial, sans-serif; fill: #0f172a; }
+      .field { font: 400 14px Arial, sans-serif; fill: #334155; }
+      .note { font: 400 13px Arial, sans-serif; fill: #64748b; }
+      .rel { stroke: #475569; stroke-width: 2; fill: none; marker-end: url(#arrow); }
+      .rel-dashed { stroke: #64748b; stroke-width: 2; fill: none; stroke-dasharray: 8 7; marker-end: url(#arrow); }
+      .label { font: 700 12px Arial, sans-serif; fill: #475569; }
+      .band { fill: #e0f2fe; stroke: #0284c7; stroke-width: 1.5; rx: 12; }
+    </style>
+  </defs>
+
+  <rect class="bg" x="0" y="0" width="1700" height="1400"/>
+
+  <text class="title" x="850" y="56" text-anchor="middle">TeachOnce MVP Data Logic Schema</text>
+  <text class="subtitle" x="850" y="86" text-anchor="middle">Recording metadata, rrweb/MinIO references, workflow generation, safe test, approval, execution, audit</text>
+
+  <text class="section" x="70" y="130">IDENTITY AND RECORDING</text>
+  <text class="section" x="945" y="130">WORKFLOW UNDERSTANDING</text>
+  <text class="section" x="945" y="780">RUNTIME AND CONTROL</text>
+
+  <g id="users">
+    <rect class="box box-source" x="70" y="150" width="270" height="155"/>
+    <text class="name" x="205" y="180" text-anchor="middle">users</text>
+    <text class="field" x="95" y="213">id PK</text>
+    <text class="field" x="95" y="237">email unique</text>
+    <text class="field" x="95" y="261">role</text>
+    <text class="field" x="95" y="285">created_at</text>
+  </g>
+
+  <g id="workspaces">
+    <rect class="box box-source" x="405" y="150" width="270" height="155"/>
+    <text class="name" x="540" y="180" text-anchor="middle">workspaces</text>
+    <text class="field" x="430" y="213">id PK</text>
+    <text class="field" x="430" y="237">name</text>
+    <text class="field" x="430" y="261">owner_user_id FK</text>
+    <text class="field" x="430" y="285">created_at</text>
+  </g>
+
+  <g id="recording_sessions">
+    <rect class="box box-source" x="740" y="150" width="270" height="180"/>
+    <text class="name" x="875" y="180" text-anchor="middle">recording_sessions</text>
+    <text class="field" x="765" y="213">id PK</text>
+    <text class="field" x="765" y="237">workspace_id FK</text>
+    <text class="field" x="765" y="261">user_id FK</text>
+    <text class="field" x="765" y="285">task_name</text>
+    <text class="field" x="765" y="309">status, started_at, ended_at</text>
+  </g>
+
+  <g id="workflow_specifications">
+    <rect class="box box-workflow" x="1075" y="150" width="305" height="230"/>
+    <text class="name" x="1227" y="180" text-anchor="middle">workflow_specifications</text>
+    <text class="field" x="1100" y="213">id PK</text>
+    <text class="field" x="1100" y="237">workspace_id FK</text>
+    <text class="field" x="1100" y="261">recording_session_id FK</text>
+    <text class="field" x="1100" y="285">title, status</text>
+    <text class="field" x="1100" y="309">trigger JSON</text>
+    <text class="field" x="1100" y="333">steps_json JSON</text>
+    <text class="field" x="1100" y="357">connection_refs, n8n_workflow_json</text>
+  </g>
+
+  <g id="rrweb_recordings">
+    <rect class="box box-source" x="70" y="430" width="270" height="180"/>
+    <text class="name" x="205" y="460" text-anchor="middle">rrweb_recordings</text>
+    <text class="field" x="95" y="493">id PK</text>
+    <text class="field" x="95" y="517">session_id FK unique</text>
+    <text class="field" x="95" y="541">rrweb_ref MinIO key</text>
+    <text class="field" x="95" y="565">event_count, duration_ms</text>
+    <text class="field" x="95" y="589">redaction_status</text>
+  </g>
+
+  <g id="screen_captures">
+    <rect class="box box-source" x="405" y="430" width="270" height="205"/>
+    <text class="name" x="540" y="460" text-anchor="middle">screen_captures</text>
+    <text class="field" x="430" y="493">id PK</text>
+    <text class="field" x="430" y="517">session_id FK</text>
+    <text class="field" x="430" y="541">phase_id FK nullable</text>
+    <text class="field" x="430" y="565">timestamp_ms, trigger</text>
+    <text class="field" x="430" y="589">page_url, image_ref</text>
+    <text class="field" x="430" y="613">redaction_json, edited_by_user_id</text>
+  </g>
+
+  <g id="recorded_events">
+    <rect class="box box-source" x="740" y="430" width="270" height="180"/>
+    <text class="name" x="875" y="460" text-anchor="middle">recorded_events</text>
+    <text class="field" x="765" y="493">id PK</text>
+    <text class="field" x="765" y="517">session_id FK</text>
+    <text class="field" x="765" y="541">event_type</text>
+    <text class="field" x="765" y="565">source_app</text>
+    <text class="field" x="765" y="589">normalized_payload, display_order</text>
+  </g>
+
+  <g id="goal_summaries">
+    <rect class="box box-workflow" x="1075" y="430" width="305" height="180"/>
+    <text class="name" x="1227" y="460" text-anchor="middle">goal_summaries</text>
+    <text class="field" x="1100" y="493">id PK</text>
+    <text class="field" x="1100" y="517">workflow_spec_id FK unique</text>
+    <text class="field" x="1100" y="541">summary_text</text>
+    <text class="field" x="1100" y="565">schedule, conditions, exceptions</text>
+    <text class="field" x="1100" y="589">approval_rules, output_destination</text>
+  </g>
+
+  <g id="business_phases">
+    <rect class="box box-workflow" x="70" y="700" width="270" height="180"/>
+    <text class="name" x="205" y="730" text-anchor="middle">business_phases</text>
+    <text class="field" x="95" y="763">id PK</text>
+    <text class="field" x="95" y="787">workflow_spec_id FK</text>
+    <text class="field" x="95" y="811">phase_name</text>
+    <text class="field" x="95" y="835">is_happy_path</text>
+    <text class="field" x="95" y="859">actions_json, display_order</text>
+  </g>
+
+  <g id="connections">
+    <rect class="box box-workflow" x="405" y="700" width="270" height="180"/>
+    <text class="name" x="540" y="730" text-anchor="middle">connections</text>
+    <text class="field" x="430" y="763">id PK</text>
+    <text class="field" x="430" y="787">workspace_id FK</text>
+    <text class="field" x="430" y="811">provider, capability</text>
+    <text class="field" x="430" y="835">credential_ref</text>
+    <text class="field" x="430" y="859">status, created_by_user_id</text>
+  </g>
+
+  <g id="test_runs">
+    <rect class="box box-runtime" x="740" y="700" width="270" height="180"/>
+    <text class="name" x="875" y="730" text-anchor="middle">test_runs</text>
+    <text class="field" x="765" y="763">id PK</text>
+    <text class="field" x="765" y="787">workflow_spec_id FK</text>
+    <text class="field" x="765" y="811">mode</text>
+    <text class="field" x="765" y="835">sample_input_ref MinIO key</text>
+    <text class="field" x="765" y="859">side_effect_preview, result_status</text>
+  </g>
+
+  <g id="approvals">
+    <rect class="box box-runtime" x="1075" y="700" width="305" height="180"/>
+    <text class="name" x="1227" y="730" text-anchor="middle">approvals</text>
+    <text class="field" x="1100" y="763">id PK</text>
+    <text class="field" x="1100" y="787">workflow_spec_id FK</text>
+    <text class="field" x="1100" y="811">test_run_id FK nullable</text>
+    <text class="field" x="1100" y="835">requested_by_user_id</text>
+    <text class="field" x="1100" y="859">approved_by_user_id, status</text>
+  </g>
+
+  <g id="executions">
+    <rect class="box box-runtime" x="405" y="965" width="270" height="170"/>
+    <text class="name" x="540" y="995" text-anchor="middle">executions</text>
+    <text class="field" x="430" y="1028">id PK</text>
+    <text class="field" x="430" y="1052">workflow_spec_id FK</text>
+    <text class="field" x="430" y="1076">trigger_type, status</text>
+    <text class="field" x="430" y="1100">output_summary</text>
+    <text class="field" x="430" y="1124">n8n_execution_ref, started_at</text>
+  </g>
+
+  <g id="audit_events">
+    <rect class="box box-audit" x="740" y="965" width="270" height="170"/>
+    <text class="name" x="875" y="995" text-anchor="middle">audit_events</text>
+    <text class="field" x="765" y="1028">id PK</text>
+    <text class="field" x="765" y="1052">workspace_id FK</text>
+    <text class="field" x="765" y="1076">actor_user_id FK nullable</text>
+    <text class="field" x="765" y="1100">workflow_spec_id FK nullable</text>
+    <text class="field" x="765" y="1124">event_type, payload</text>
+  </g>
+
+  <g id="minio">
+    <rect class="box-store" x="1075" y="965" width="420" height="220"/>
+    <text class="name" x="1285" y="995" text-anchor="middle">MinIO object storage</text>
+    <text class="field" x="1100" y="1032">rrweb/session-001/events.json</text>
+    <text class="field" x="1100" y="1058">screenshots/session-001/capture-*.png</text>
+    <text class="field" x="1100" y="1084">samples/test-run-001/daily-report.xlsx</text>
+    <text class="field" x="1100" y="1110">workflow exports / larger artifacts later</text>
+    <text class="note" x="1100" y="1148">Rule: database keeps metadata and refs;</text>
+    <text class="note" x="1100" y="1170">large replay files and binary files live here.</text>
+  </g>
+
+  <rect class="band" x="70" y="1235" width="1425" height="95"/>
+  <text class="name" x="95" y="1270">Main data flow</text>
+  <text class="field" x="95" y="1302">User records task -&gt; rrweb replay saved in MinIO -&gt; normalized events/phases generated -&gt; workflow spec created -&gt; safe test -&gt; approval -&gt; execution -&gt; audit trail.</text>
+
+  <path class="rel" d="M340 228 L405 228"/>
+  <text class="label" x="356" y="216">owns</text>
+
+  <path class="rel" d="M675 228 L740 228"/>
+  <text class="label" x="695" y="216">has</text>
+
+  <path class="rel" d="M875 330 L875 430"/>
+  <text class="label" x="887" y="382">produces</text>
+
+  <path class="rel" d="M805 330 C790 370 255 370 220 430"/>
+  <text class="label" x="405" y="360">stores replay metadata</text>
+
+  <path class="rel" d="M840 330 C815 385 560 385 550 430"/>
+  <text class="label" x="595" y="394">captures screens</text>
+
+  <path class="rel" d="M1010 235 L1075 235"/>
+  <text class="label" x="1025" y="223">builds</text>
+
+  <path class="rel" d="M1227 380 L1227 430"/>
+  <text class="label" x="1238" y="410">goal</text>
+
+  <path class="rel" d="M1135 380 C1010 635 310 630 220 700"/>
+  <text class="label" x="618" y="645">phases</text>
+
+  <path class="rel-dashed" d="M340 790 L405 790"/>
+  <text class="label" x="352" y="778">phase_id</text>
+
+  <path class="rel" d="M1075 290 C920 650 600 650 540 700"/>
+  <text class="label" x="725" y="665">uses refs</text>
+
+  <path class="rel" d="M1227 610 L1227 700"/>
+  <text class="label" x="1238" y="660">requires</text>
+
+  <path class="rel" d="M1075 790 L1010 790"/>
+  <text class="label" x="1022" y="778">after test</text>
+
+  <path class="rel" d="M875 880 C850 930 600 930 555 965"/>
+  <text class="label" x="660" y="925">activate</text>
+
+  <path class="rel" d="M875 880 L875 965"/>
+  <text class="label" x="887" y="925">logs</text>
+
+  <path class="rel-dashed" d="M340 540 C650 760 1040 890 1125 965"/>
+  <text class="label" x="610" y="725">rrweb_ref</text>
+
+  <path class="rel-dashed" d="M675 585 C820 760 1050 890 1160 965"/>
+  <text class="label" x="850" y="770">image_ref</text>
+
+  <path class="rel-dashed" d="M1010 835 C1060 875 1210 905 1260 965"/>
+  <text class="label" x="1070" y="900">sample_input_ref</text>
+
+  <path class="rel" d="M405 260 C250 360 210 390 205 430"/>
+  <text class="label" x="245" y="350">workspace scope</text>
+
+  <path class="rel" d="M405 280 C320 470 310 640 405 735"/>
+  <text class="label" x="298" y="640">workspace scope</text>
+</svg>
