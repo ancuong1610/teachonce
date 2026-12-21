@@ -12,7 +12,8 @@ for both the lab and the AI process. Do not remove the other container.
 
 Try the included inactive manual trigger and no-op:
 
-    docker exec n8n n8n import:workflow --input=/smoke.json
+    docker cp backend/tests/smoke.json n8n:/tmp/smoke.json
+    docker exec n8n n8n import:workflow --input=/tmp/smoke.json
     docker exec n8n n8n list:workflow --active=false
     docker exec -e N8N_RUNNERS_BROKER_PORT=5680 n8n n8n execute --id=TeachOnceSmoke01
 

@@ -10,7 +10,6 @@ services:
       N8N_COMMUNITY_PACKAGES_ENABLED: "false"
       N8N_BLOCK_ENV_ACCESS_IN_NODE: "true"
     volumes:
-      - ./backend/tests/smoke.json:/smoke.json:ro
       - lab_data:/home/node/.n8n
     network_mode: none
     healthcheck:
