@@ -1525,7 +1525,7 @@ def test_compiler_expressions_selected_by_source_field_and_cannot_be_supplied(tm
         "&& Number.isFinite(Number($json.internalDate)) "
         "? DateTime.fromMillis(Number($json.internalDate)).toFormat('yyyy-MM-dd HH:mm') : '' }}"
     )
-    assert render_compiler_field_expression("snippet") == "={{ $json.snippet }}"
+    assert render_compiler_field_expression("threadId") == "={{ $json.threadId }}"
 
     for expr in (from_expr, subject_expr, date_expr):
         assert is_compiler_field_expression(expr)
@@ -1593,7 +1593,11 @@ def test_compiler_expressions_selected_by_source_field_and_cannot_be_supplied(tm
         {"name": "Sender", "value": from_expr, "type": "string"},
         {"name": "Email Title", "value": subject_expr, "type": "string"},
         {"name": "Date Logged", "value": date_expr, "type": "string"},
-        {"name": "Preview", "value": "={{ $json.snippet }}", "type": "string"},
+        {
+            "name": "Preview",
+            "value": render_compiler_field_expression("snippet"),
+            "type": "string",
+        },
     ]
 
     # Modified compiler expression is rejected by parameter validation.
