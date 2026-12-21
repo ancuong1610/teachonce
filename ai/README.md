@@ -98,6 +98,60 @@ transport, RAG transport, and OAuth MCP transport are also deferred. Gmail,
 Google Sheets, HTTP Request, Code, and other external-side-effect nodes remain
 prohibited by policy v1.
 
+## Backend drafting entry module
+
+The back end calls `teachonce_ai.drafting` instead of invoking `PlanService` or
+the compiler directly. Set `OPENROUTER_API_KEY` and `TEACHONCE_PLAN_MODEL` in
+the process environment, then construct dependencies once per request or
+worker:
+
+```python
+from teachonce_ai.drafting import (
+    DraftResult,
+    answer_questions,
+    apply_trial_setup,
+    build_trial_workflow,
+    create_draft,
+    load_drafting_dependencies,
+    trial_requirements,
+)
+
+deps = load_drafting_dependencies(task="gmail-to-excel")
+draft = create_draft(packet, draft_id="draft_123", dependencies=deps)
+
+# Persist the JSON payload (never show workflowDraft to end users).
+stored = draft.model_dump(mode="json", by_alias=True)
+
+# Restore on the next request.
+restored = DraftResult.model_validate(stored)
+updated = answer_questions(restored, answers, packet=packet, dependencies=deps)
+
+# Inspect unresolved slots ([{key, app, kind, text}]) before trial setup, then compile.
+slots = trial_requirements(updated, deps)
+workflow_json = build_trial_workflow(
+    updated,
+    confirmation={"confirmed": True, "actorId": "user-1", "confirmedAt": "2026-12-21T20:00:00Z"},
+    dependencies=deps,
+)
+
+# Attach trial credential and resource IDs (never secrets); workflow stays inactive.
+ready_for_trial = apply_trial_setup(
+    workflow_json,
+    {
+        "gmailCredentialId": "<gmail-credential-id>",
+        "excelCredentialId": "<excel-credential-id>",
+        "workbookId": "<workbook-id>",
+        "worksheetId": "<worksheet-id>",
+        "labelId": "<gmail-label-id>",
+    },
+)
+```
+
+`DraftResult` round-trips cleanly through `model_dump(mode="json", by_alias=True)`
+and `DraftResult.model_validate(...)`. `answer_questions`,
+`build_trial_workflow`, and `apply_trial_setup` never call the model. Errors are
+raised as `DraftingError` with a fixed safe `code` and `message`.
+
 ## Changing a contract
 
 Update the Pydantic model, regenerate JSON Schema, update the golden fixtures, and run the full verification command. Compatible additions increment the minor version. Breaking changes increment the major version and require coordinated consumer migration.

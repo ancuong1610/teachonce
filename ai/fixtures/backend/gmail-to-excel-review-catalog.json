@@ -63,7 +63,7 @@
           {"parameterPath": "resource", "sourceKind": "constant", "constant": "worksheet"},
           {"parameterPath": "operation", "sourceKind": "constant", "constant": "append"},
           {"parameterPath": "dataMode", "sourceKind": "constant", "constant": "autoMap"},
-          {"parameterPath": "worksheet.value", "sourceKind": "config", "sourceField": "tabName"},
+          {"parameterPath": "worksheet.value", "sourceKind": "connection_slot", "sourceField": "tabName", "unresolvedAllowed": true},
           {"parameterPath": "workbook.value", "sourceKind": "connection_slot", "sourceField": "resourceRef", "unresolvedAllowed": true}
         ],
         "runtimeInputs": [{"name": "rows"}],

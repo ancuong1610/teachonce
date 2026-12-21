@@ -925,7 +925,7 @@ def test_excel_reference_packet_reaches_inactive_review_import(tmp_path):
         "resource": "worksheet",
         "operation": "append",
         "dataMode": "autoMap",
-        "worksheet": {"value": "Invoices"},
+        "worksheet": {"value": ""},
         "workbook": {"value": ""},
     }
     assert "onError" not in nodes_by_id["step_excel_append"]
