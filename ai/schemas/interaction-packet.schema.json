@@ -1,0 +1,584 @@
+{
+  "$defs": {
+    "ActionInput": {
+      "additionalProperties": false,
+      "properties": {
+        "capturePolicy": {
+          "title": "Capturepolicy",
+          "type": "string"
+        },
+        "classification": {
+          "$ref": "#/$defs/InputClassification"
+        },
+        "displayValue": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Displayvalue"
+        },
+        "structuredValue": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JsonValue"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tokenRef": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tokenref"
+        }
+      },
+      "required": [
+        "classification",
+        "capturePolicy"
+      ],
+      "title": "ActionInput",
+      "type": "object"
+    },
+    "ActionKind": {
+      "enum": [
+        "navigate",
+        "click",
+        "type",
+        "select",
+        "download",
+        "upload",
+        "submit",
+        "wait"
+      ],
+      "title": "ActionKind",
+      "type": "string"
+    },
+    "ActionResult": {
+      "additionalProperties": false,
+      "properties": {
+        "downloadRef": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Downloadref"
+        },
+        "pageTitleChanged": {
+          "title": "Pagetitlechanged",
+          "type": "boolean"
+        },
+        "urlChanged": {
+          "title": "Urlchanged",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "urlChanged",
+        "pageTitleChanged"
+      ],
+      "title": "ActionResult",
+      "type": "object"
+    },
+    "ActionTarget": {
+      "additionalProperties": false,
+      "properties": {
+        "accessibleName": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Accessiblename"
+        },
+        "role": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Role"
+        },
+        "selectorHints": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Selectorhints",
+          "type": "array"
+        },
+        "tagName": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tagname"
+        },
+        "visibleText": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Visibletext"
+        }
+      },
+      "title": "ActionTarget",
+      "type": "object"
+    },
+    "ApplicationContext": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "pageTitle": {
+          "title": "Pagetitle",
+          "type": "string"
+        },
+        "url": {
+          "format": "uri",
+          "maxLength": 2083,
+          "minLength": 1,
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "url",
+        "pageTitle"
+      ],
+      "title": "ApplicationContext",
+      "type": "object"
+    },
+    "Capture": {
+      "additionalProperties": false,
+      "properties": {
+        "accessRef": {
+          "title": "Accessref",
+          "type": "string"
+        },
+        "actionId": {
+          "title": "Actionid",
+          "type": "string"
+        },
+        "captureId": {
+          "title": "Captureid",
+          "type": "string"
+        },
+        "height": {
+          "exclusiveMinimum": 0,
+          "title": "Height",
+          "type": "integer"
+        },
+        "mimeType": {
+          "title": "Mimetype",
+          "type": "string"
+        },
+        "moment": {
+          "title": "Moment",
+          "type": "string"
+        },
+        "redactionStatus": {
+          "title": "Redactionstatus",
+          "type": "string"
+        },
+        "width": {
+          "exclusiveMinimum": 0,
+          "title": "Width",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "captureId",
+        "actionId",
+        "moment",
+        "mimeType",
+        "width",
+        "height",
+        "accessRef",
+        "redactionStatus"
+      ],
+      "title": "Capture",
+      "type": "object"
+    },
+    "InputClassification": {
+      "enum": [
+        "secret",
+        "sensitive",
+        "business_literal"
+      ],
+      "title": "InputClassification",
+      "type": "string"
+    },
+    "IntegrityStatus": {
+      "additionalProperties": false,
+      "properties": {
+        "actionCount": {
+          "minimum": 0,
+          "title": "Actioncount",
+          "type": "integer"
+        },
+        "allPhasesClosed": {
+          "title": "Allphasesclosed",
+          "type": "boolean"
+        },
+        "errors": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Errors",
+          "type": "array"
+        },
+        "phaseCount": {
+          "minimum": 0,
+          "title": "Phasecount",
+          "type": "integer"
+        },
+        "warnings": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "phaseCount",
+        "actionCount",
+        "allPhasesClosed",
+        "errors",
+        "warnings"
+      ],
+      "title": "IntegrityStatus",
+      "type": "object"
+    },
+    "JsonValue": {},
+    "NormalizedAction": {
+      "additionalProperties": false,
+      "properties": {
+        "actionId": {
+          "title": "Actionid",
+          "type": "string"
+        },
+        "application": {
+          "$ref": "#/$defs/ApplicationContext"
+        },
+        "confidence": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Confidence",
+          "type": "number"
+        },
+        "evidenceRefs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidencerefs",
+          "type": "array"
+        },
+        "input": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActionInput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "kind": {
+          "$ref": "#/$defs/ActionKind"
+        },
+        "observedAt": {
+          "format": "date-time",
+          "title": "Observedat",
+          "type": "string"
+        },
+        "phaseId": {
+          "title": "Phaseid",
+          "type": "string"
+        },
+        "phaseRevision": {
+          "minimum": 1,
+          "title": "Phaserevision",
+          "type": "integer"
+        },
+        "result": {
+          "$ref": "#/$defs/ActionResult"
+        },
+        "sequence": {
+          "minimum": 1,
+          "title": "Sequence",
+          "type": "integer"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActionTarget"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "warnings": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "actionId",
+        "phaseId",
+        "phaseRevision",
+        "sequence",
+        "observedAt",
+        "kind",
+        "application",
+        "result",
+        "evidenceRefs",
+        "confidence",
+        "warnings"
+      ],
+      "title": "NormalizedAction",
+      "type": "object"
+    },
+    "PhaseStatus": {
+      "enum": [
+        "active"
+      ],
+      "title": "PhaseStatus",
+      "type": "string"
+    },
+    "PrivacyStatus": {
+      "additionalProperties": false,
+      "properties": {
+        "allowedForAI": {
+          "title": "Allowedforai",
+          "type": "boolean"
+        },
+        "credentialsIncluded": {
+          "title": "Credentialsincluded",
+          "type": "boolean"
+        },
+        "reviewedByUser": {
+          "title": "Reviewedbyuser",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "reviewedByUser",
+        "credentialsIncluded",
+        "allowedForAI"
+      ],
+      "title": "PrivacyStatus",
+      "type": "object"
+    },
+    "RecordingPhase": {
+      "additionalProperties": false,
+      "properties": {
+        "phaseId": {
+          "title": "Phaseid",
+          "type": "string"
+        },
+        "replacesRevision": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Replacesrevision"
+        },
+        "revision": {
+          "minimum": 1,
+          "title": "Revision",
+          "type": "integer"
+        },
+        "segmentId": {
+          "title": "Segmentid",
+          "type": "string"
+        },
+        "sequence": {
+          "minimum": 1,
+          "title": "Sequence",
+          "type": "integer"
+        },
+        "status": {
+          "$ref": "#/$defs/PhaseStatus"
+        },
+        "userLabel": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Userlabel"
+        }
+      },
+      "required": [
+        "phaseId",
+        "revision",
+        "segmentId",
+        "sequence",
+        "status"
+      ],
+      "title": "RecordingPhase",
+      "type": "object"
+    },
+    "Session": {
+      "additionalProperties": false,
+      "properties": {
+        "finishedAt": {
+          "format": "date-time",
+          "title": "Finishedat",
+          "type": "string"
+        },
+        "locale": {
+          "title": "Locale",
+          "type": "string"
+        },
+        "sessionId": {
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "startedAt": {
+          "format": "date-time",
+          "title": "Startedat",
+          "type": "string"
+        },
+        "taskName": {
+          "title": "Taskname",
+          "type": "string"
+        },
+        "timezone": {
+          "title": "Timezone",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "taskName",
+        "locale",
+        "timezone",
+        "startedAt",
+        "finishedAt"
+      ],
+      "title": "Session",
+      "type": "object"
+    }
+  },
+  "$id": "https://teachonce.dev/schemas/1.0.0/interaction-packet.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "actions": {
+      "items": {
+        "$ref": "#/$defs/NormalizedAction"
+      },
+      "title": "Actions",
+      "type": "array"
+    },
+    "captures": {
+      "items": {
+        "$ref": "#/$defs/Capture"
+      },
+      "title": "Captures",
+      "type": "array"
+    },
+    "integrity": {
+      "$ref": "#/$defs/IntegrityStatus"
+    },
+    "packetId": {
+      "title": "Packetid",
+      "type": "string"
+    },
+    "privacy": {
+      "$ref": "#/$defs/PrivacyStatus"
+    },
+    "recordingPhases": {
+      "items": {
+        "$ref": "#/$defs/RecordingPhase"
+      },
+      "title": "Recordingphases",
+      "type": "array"
+    },
+    "schemaVersion": {
+      "pattern": "^1\\.[0-9]+\\.[0-9]+$",
+      "title": "Schemaversion",
+      "type": "string"
+    },
+    "session": {
+      "$ref": "#/$defs/Session"
+    },
+    "userAnnotations": {
+      "items": {
+        "$ref": "#/$defs/JsonValue"
+      },
+      "title": "Userannotations",
+      "type": "array"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "packetId",
+    "session",
+    "recordingPhases",
+    "actions",
+    "captures",
+    "userAnnotations",
+    "privacy",
+    "integrity"
+  ],
+  "title": "InteractionPacket",
+  "type": "object"
+}

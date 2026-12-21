@@ -1,0 +1,13 @@
+{
+  "schemaVersion": "1.0.0",
+  "questionId": "q_gmail_trigger_filter_001",
+  "key": "gmail_trigger_filter",
+  "prompt": "Which Gmail messages should start this workflow?",
+  "reason": "The recording shows a search but cannot prove the future trigger rule.",
+  "affects": ["trigger.config.filter"],
+  "answerType": "text",
+  "required": true,
+  "suggestedAnswer": "from:reports@example.com subject:\"Daily Orders\" has:attachment filename:csv",
+  "options": [],
+  "evidenceActionIds": ["act_002"]
+}

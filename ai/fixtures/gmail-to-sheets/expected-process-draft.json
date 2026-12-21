@@ -1,0 +1,105 @@
+{
+  "schemaVersion": "1.0.0",
+  "draftId": "draft_gmail_sheets_001",
+  "revision": 1,
+  "sourcePacket": {
+    "packetId": "pkt_gmail_sheets_001",
+    "schemaVersion": "1.0.0"
+  },
+  "goal": {
+    "statement": "Append unique rows from daily-orders.csv to the Orders sheet after approval.",
+    "confidence": 0.97,
+    "evidenceActionIds": ["act_006", "act_008", "act_010", "act_012"]
+  },
+  "businessPhases": [
+    {
+      "businessPhaseId": "bp_001",
+      "name": "Find email",
+      "sequence": 1,
+      "sourcePhaseRefs": [{"phaseId": "phase_001", "revision": 2}],
+      "evidenceActionIds": ["act_001", "act_002"],
+      "confidence": 0.99
+    },
+    {
+      "businessPhaseId": "bp_002",
+      "name": "Open email",
+      "sequence": 2,
+      "sourcePhaseRefs": [{"phaseId": "phase_002", "revision": 1}],
+      "evidenceActionIds": ["act_003", "act_004"],
+      "confidence": 0.98
+    },
+    {
+      "businessPhaseId": "bp_003",
+      "name": "Download attachment",
+      "sequence": 3,
+      "sourcePhaseRefs": [{"phaseId": "phase_003", "revision": 1}],
+      "evidenceActionIds": ["act_005", "act_006"],
+      "confidence": 0.99
+    },
+    {
+      "businessPhaseId": "bp_004",
+      "name": "Inspect CSV",
+      "sequence": 4,
+      "sourcePhaseRefs": [{"phaseId": "phase_004", "revision": 1}],
+      "evidenceActionIds": ["act_007", "act_008"],
+      "confidence": 0.97
+    },
+    {
+      "businessPhaseId": "bp_005",
+      "name": "Open target Sheet",
+      "sequence": 5,
+      "sourcePhaseRefs": [{"phaseId": "phase_005", "revision": 1}],
+      "evidenceActionIds": ["act_009", "act_010"],
+      "confidence": 0.99
+    },
+    {
+      "businessPhaseId": "bp_006",
+      "name": "Append rows",
+      "sequence": 6,
+      "sourcePhaseRefs": [{"phaseId": "phase_006", "revision": 1}],
+      "evidenceActionIds": ["act_011", "act_012"],
+      "confidence": 0.96
+    }
+  ],
+  "observedEntities": [
+    {
+      "attachmentName": "daily-orders.csv",
+      "columns": ["order_id", "customer_name", "amount"]
+    },
+    {
+      "spreadsheetRef": "sheet_daily_orders",
+      "sheetName": "Orders"
+    }
+  ],
+  "assumptions": [
+    {
+      "duplicateKey": "order_id",
+      "duplicateBehavior": "Skip duplicate rows within the file and rows already present in the Sheet"
+    },
+    {
+      "approval": "Required after preview and before append"
+    },
+    {
+      "errorBehavior": "Stop and notify workflow owner through TeachOnce runtime state"
+    },
+    {
+      "gmailConnectionRef": "conn_gmail_test",
+      "sheetsConnectionRef": "conn_sheets_test"
+    }
+  ],
+  "unknowns": [
+    {
+      "key": "gmail_trigger_filter",
+      "reason": "The recording shows a search but cannot prove the future trigger rule.",
+      "blocking": true,
+      "evidenceActionIds": ["act_002"]
+    }
+  ],
+  "unsupportedActions": [],
+  "riskFlags": [
+    {
+      "capability": "google_sheets.append_rows",
+      "mitigation": "Require approval after preview and before append"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "catalogVersion": "local-catalog-1",
+  "capabilities": [
+    {
+      "capabilityId": "n8n.manualTrigger",
+      "version": "1",
+      "risk": "control"
+    },
+    {
+      "capabilityId": "n8n.noOp",
+      "version": "1",
+      "risk": "transform"
+    }
+  ]
+}

@@ -1,0 +1,97 @@
+{
+  "irVersion": "1.0.0",
+  "workflowId": "wf_gmail_sheets_001",
+  "revision": 1,
+  "status": "confirmed",
+  "name": "Import daily orders",
+  "goal": "Append unique rows from daily-orders.csv to the Orders sheet after approval.",
+  "trigger": {
+    "capability": "gmail.email_received",
+    "connectionRef": "conn_gmail_test",
+    "config": {
+      "filter": "from:reports@example.com subject:\"Daily Orders\" has:attachment filename:csv"
+    }
+  },
+  "steps": [
+    {
+      "stepId": "step_001",
+      "capability": "gmail.get_attachment",
+      "dependsOn": [],
+      "connectionRef": "conn_gmail_test",
+      "config": {
+        "fileName": "daily-orders.csv"
+      },
+      "inputMapping": {
+        "messageId": "$trigger.messageId"
+      },
+      "evidenceActionIds": ["act_005", "act_006"]
+    },
+    {
+      "stepId": "step_002",
+      "capability": "table.parse",
+      "dependsOn": ["step_001"],
+      "connectionRef": null,
+      "config": {
+        "format": "csv",
+        "columns": ["order_id", "customer_name", "amount"]
+      },
+      "inputMapping": {
+        "file": "$step_001.attachment"
+      },
+      "evidenceActionIds": ["act_007", "act_008"]
+    },
+    {
+      "stepId": "step_003",
+      "capability": "table.remove_duplicates",
+      "dependsOn": ["step_002"],
+      "connectionRef": null,
+      "config": {
+        "key": "order_id",
+        "behavior": "Skip duplicate rows within the file and rows already present in the Sheet",
+        "spreadsheetRef": "sheet_daily_orders",
+        "sheetName": "Orders"
+      },
+      "inputMapping": {
+        "rows": "$step_002.rows"
+      },
+      "evidenceActionIds": ["act_008", "act_010"]
+    },
+    {
+      "stepId": "step_004",
+      "capability": "approval.request",
+      "dependsOn": ["step_003"],
+      "connectionRef": null,
+      "config": {
+        "timing": "after_preview_before_append",
+        "required": true
+      },
+      "inputMapping": {
+        "previewRows": "$step_003.rows"
+      },
+      "evidenceActionIds": ["act_012"]
+    },
+    {
+      "stepId": "step_005",
+      "capability": "google_sheets.append_rows",
+      "dependsOn": ["step_004"],
+      "connectionRef": "conn_sheets_test",
+      "config": {
+        "spreadsheetRef": "sheet_daily_orders",
+        "sheetName": "Orders"
+      },
+      "inputMapping": {
+        "rows": "$step_003.rows",
+        "approval": "$step_004.approved"
+      },
+      "evidenceActionIds": ["act_009", "act_010", "act_011", "act_012"]
+    }
+  ],
+  "errorPolicy": {
+    "default": "stop_and_notify_owner_via_teachonce_runtime_state"
+  },
+  "source": {
+    "packetId": "pkt_gmail_sheets_001",
+    "draftId": "draft_gmail_sheets_001",
+    "confirmedQuestionIds": ["q_gmail_trigger_filter_001"]
+  }
+}

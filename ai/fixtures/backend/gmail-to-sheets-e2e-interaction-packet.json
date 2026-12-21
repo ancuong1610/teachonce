@@ -1,0 +1,105 @@
+{
+  "schemaVersion": "1.0.0",
+  "packetId": "ai-packet-gmail-to-sheets-e2e-001",
+  "session": {
+    "sessionId": "gmail-to-sheets-e2e-001",
+    "workspaceId": "workspace-review",
+    "userId": "user-review",
+    "taskName": "Append CSV attachments from Gmail to vendor import sheet",
+    "locale": "en-US",
+    "timezone": "UTC",
+    "startedAt": "2026-09-13T09:00:00Z",
+    "endedAt": "2026-09-13T09:01:00Z",
+    "rrwebEventCount": 2
+  },
+  "privacy": {
+    "reviewedByUser": true,
+    "credentialsIncluded": false,
+    "allowedForAI": true
+  },
+  "goalHint": {
+    "summary": "Append each matching Gmail CSV attachment to the vendor import sheet for review.",
+    "userAnnotations": []
+  },
+  "availableConnections": [
+    {
+      "connectionId": "conn_gmail_review",
+      "provider": "gmail",
+      "capability": "read_email_attachments"
+    },
+    {
+      "connectionId": "conn_google_sheets_review",
+      "provider": "google_sheets",
+      "capability": "append_rows"
+    }
+  ],
+  "phases": [
+    {
+      "phaseId": "phase_gmail_to_sheets",
+      "label": "Receive vendor CSV and append it for review",
+      "sequence": 1,
+      "actionIds": [
+        "action_gmail_received",
+        "action_sheets_append"
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "kind": "navigate",
+      "application": "gmail.google.com",
+      "target": "Matching Gmail message with vendor CSV attachment",
+      "timestampMs": 1789280400000,
+      "sourceEventIndex": 0,
+      "input": {
+        "classification": "business_literal",
+        "displayValue": "connectionRef=conn_gmail_review; filterIntent=from:vendor@example.test subjectIncludes:Daily import hasAttachment:true; attachmentPolicy=mimeType:text/csv filenameSuffix:.csv maxAttachments:1; failurePolicy=manual_review",
+        "tokenRef": null,
+        "capturePolicy": "user_approved"
+      },
+      "result": {
+        "downloadRef": "evidence:gmail-message"
+      },
+      "evidenceRefs": [
+        "evt_gmail_message",
+        "evt_gmail_csv"
+      ],
+      "confidence": 1.0,
+      "actionId": "action_gmail_received",
+      "phaseId": "phase_gmail_to_sheets",
+      "sequence": 1
+    },
+    {
+      "kind": "submit",
+      "application": "sheets.google.com",
+      "target": "Append parsed CSV rows to vendor import sheet",
+      "timestampMs": 1789280460000,
+      "sourceEventIndex": 1,
+      "input": {
+        "classification": "business_literal",
+        "displayValue": "connectionRef=conn_google_sheets_review; resourceRef=sheets:vendor-import; tabName=Imports; columnMapping=vendor_name:Vendor,invoice_date:Invoice Date,amount:Amount; idempotencyKey=gmailMessageId; failurePolicy=manual_review",
+        "structuredValue": {
+          "columnMapping": {
+            "vendor_name": "Vendor",
+            "invoice_date": "Invoice Date",
+            "amount": "Amount"
+          }
+        },
+        "tokenRef": null,
+        "capturePolicy": "user_approved"
+      },
+      "result": {
+        "downloadRef": null
+      },
+      "evidenceRefs": [
+        "evt_gmail_csv",
+        "evt_sheets_append"
+      ],
+      "confidence": 1.0,
+      "actionId": "action_sheets_append",
+      "phaseId": "phase_gmail_to_sheets",
+      "sequence": 2
+    }
+  ],
+  "captures": []
+}

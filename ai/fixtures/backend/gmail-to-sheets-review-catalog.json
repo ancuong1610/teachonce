@@ -1,0 +1,103 @@
+{
+  "catalogVersion": "gmail-to-sheets-review-catalog-1",
+  "capabilities": [
+    {
+      "capabilityId": "gmail.email_received",
+      "version": "1",
+      "risk": "read",
+      "applications": ["gmail.google.com"],
+      "runtimeBindings": [{
+        "runtime": "n8n",
+        "nodeType": "n8n-nodes-base.gmailTrigger",
+        "allowedVersions": [1.4],
+        "runtimeOutputs": [{"name": "message"}, {"name": "attachment"}]
+      }]
+    },
+    {
+      "capabilityId": "gmail.get_attachment",
+      "version": "1",
+      "risk": "read",
+      "applications": ["gmail.google.com"],
+      "runtimeBindings": [{
+        "runtime": "n8n",
+        "nodeType": "n8n-nodes-base.gmail",
+        "allowedVersions": [2.2],
+        "runtimeInputs": [{"name": "message"}],
+        "runtimeOutputs": [{"name": "attachment"}]
+      }]
+    },
+    {
+      "capabilityId": "google_sheets.read_rows",
+      "version": "1",
+      "risk": "read",
+      "applications": ["sheets.google.com"],
+      "runtimeBindings": [{
+        "runtime": "n8n",
+        "nodeType": "n8n-nodes-base.googleSheets",
+        "allowedVersions": [4.7],
+        "parameterBindings": [
+          {"parameterPath": "resource", "sourceKind": "constant", "constant": "sheet"},
+          {"parameterPath": "operation", "sourceKind": "constant", "constant": "read"},
+          {"parameterPath": "sheetName.value", "sourceKind": "config", "sourceField": "tabName"},
+          {"parameterPath": "documentId.value", "sourceKind": "connection_slot", "sourceField": "resourceRef", "unresolvedAllowed": true}
+        ],
+        "runtimeOutputs": [{"name": "rows"}]
+      }]
+    },
+    {
+      "capabilityId": "n8n.extract_csv",
+      "version": "1",
+      "risk": "transform",
+      "applications": ["n8n.local"],
+      "runtimeBindings": [{
+        "runtime": "n8n",
+        "nodeType": "n8n-nodes-base.extractFromFile",
+        "allowedVersions": [1.1],
+        "runtimeInputs": [{"name": "attachment"}],
+        "runtimeOutputs": [{"name": "rows"}]
+      }]
+    },
+    {
+      "capabilityId": "google_sheets.append_rows",
+      "version": "1",
+      "risk": "write",
+      "applications": ["sheets.google.com"],
+      "runtimeBindings": [{
+        "runtime": "n8n",
+        "nodeType": "n8n-nodes-base.googleSheets",
+        "allowedVersions": [4.7],
+        "parameterBindings": [
+          {"parameterPath": "resource", "sourceKind": "constant", "constant": "sheet"},
+          {"parameterPath": "operation", "sourceKind": "constant", "constant": "append"},
+          {"parameterPath": "sheetName.value", "sourceKind": "config", "sourceField": "tabName"},
+          {"parameterPath": "columns.mappingMode", "sourceKind": "constant", "constant": "defineBelow"},
+          {"parameterPath": "columns.value", "sourceKind": "config", "sourceField": "columnMapping"},
+          {"parameterPath": "documentId.value", "sourceKind": "connection_slot", "sourceField": "resourceRef", "unresolvedAllowed": true}
+        ],
+        "runtimeInputs": [{"name": "rows"}]
+      }]
+    },
+    {
+      "capabilityId": "n8n.manualTrigger",
+      "version": "1",
+      "risk": "control",
+      "applications": ["n8n.local"],
+      "runtimeBindings": [{
+        "runtime": "n8n",
+        "nodeType": "n8n-nodes-base.manualTrigger",
+        "allowedVersions": [1]
+      }]
+    },
+    {
+      "capabilityId": "n8n.noOp",
+      "version": "1",
+      "risk": "transform",
+      "applications": ["n8n.local"],
+      "runtimeBindings": [{
+        "runtime": "n8n",
+        "nodeType": "n8n-nodes-base.noOp",
+        "allowedVersions": [1]
+      }]
+    }
+  ]
+}

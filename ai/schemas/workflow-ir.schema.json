@@ -1,0 +1,196 @@
+{
+  "$defs": {
+    "ErrorPolicy": {
+      "additionalProperties": false,
+      "properties": {
+        "default": {
+          "title": "Default",
+          "type": "string"
+        }
+      },
+      "required": [
+        "default"
+      ],
+      "title": "ErrorPolicy",
+      "type": "object"
+    },
+    "Trigger": {
+      "additionalProperties": false,
+      "properties": {
+        "capability": {
+          "title": "Capability",
+          "type": "string"
+        },
+        "config": {
+          "additionalProperties": true,
+          "title": "Config",
+          "type": "object"
+        },
+        "connectionRef": {
+          "pattern": "^conn_[A-Za-z0-9_-]+$",
+          "title": "Connectionref",
+          "type": "string"
+        }
+      },
+      "required": [
+        "capability",
+        "connectionRef",
+        "config"
+      ],
+      "title": "Trigger",
+      "type": "object"
+    },
+    "WorkflowSource": {
+      "additionalProperties": false,
+      "properties": {
+        "confirmedQuestionIds": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Confirmedquestionids",
+          "type": "array"
+        },
+        "draftId": {
+          "title": "Draftid",
+          "type": "string"
+        },
+        "packetId": {
+          "title": "Packetid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "packetId",
+        "draftId",
+        "confirmedQuestionIds"
+      ],
+      "title": "WorkflowSource",
+      "type": "object"
+    },
+    "WorkflowStep": {
+      "additionalProperties": false,
+      "properties": {
+        "capability": {
+          "title": "Capability",
+          "type": "string"
+        },
+        "config": {
+          "additionalProperties": true,
+          "title": "Config",
+          "type": "object"
+        },
+        "connectionRef": {
+          "anyOf": [
+            {
+              "pattern": "^conn_[A-Za-z0-9_-]+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Connectionref"
+        },
+        "dependsOn": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Dependson",
+          "type": "array"
+        },
+        "evidenceActionIds": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidenceactionids",
+          "type": "array"
+        },
+        "inputMapping": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Inputmapping",
+          "type": "object"
+        },
+        "stepId": {
+          "title": "Stepid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "stepId",
+        "capability",
+        "dependsOn",
+        "config",
+        "inputMapping",
+        "evidenceActionIds"
+      ],
+      "title": "WorkflowStep",
+      "type": "object"
+    }
+  },
+  "$id": "https://teachonce.dev/schemas/1.0.0/workflow-ir.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "errorPolicy": {
+      "$ref": "#/$defs/ErrorPolicy"
+    },
+    "goal": {
+      "title": "Goal",
+      "type": "string"
+    },
+    "irVersion": {
+      "pattern": "^1\\.[0-9]+\\.[0-9]+$",
+      "title": "Irversion",
+      "type": "string"
+    },
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "revision": {
+      "minimum": 1,
+      "title": "Revision",
+      "type": "integer"
+    },
+    "source": {
+      "$ref": "#/$defs/WorkflowSource"
+    },
+    "status": {
+      "const": "confirmed",
+      "title": "Status",
+      "type": "string"
+    },
+    "steps": {
+      "items": {
+        "$ref": "#/$defs/WorkflowStep"
+      },
+      "minItems": 1,
+      "title": "Steps",
+      "type": "array"
+    },
+    "trigger": {
+      "$ref": "#/$defs/Trigger"
+    },
+    "workflowId": {
+      "title": "Workflowid",
+      "type": "string"
+    }
+  },
+  "required": [
+    "irVersion",
+    "workflowId",
+    "revision",
+    "status",
+    "name",
+    "goal",
+    "trigger",
+    "steps",
+    "errorPolicy",
+    "source"
+  ],
+  "title": "WorkflowIR",
+  "type": "object"
+}

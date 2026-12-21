@@ -1,0 +1,21 @@
+{
+  "policyVersion": "gmail-to-sheets-review-policy-1",
+  "rules": [
+    {
+      "policyId": "policy_review_only",
+      "instruction": "Create only inactive review artifacts."
+    },
+    {
+      "policyId": "policy_connection_slots_only",
+      "instruction": "Keep credentials and resource IDs unresolved as connection slots; never emit their values."
+    },
+    {
+      "policyId": "policy_manual_review_failures",
+      "instruction": "Route attachment and append failures to manual review."
+    },
+    {
+      "policyId": "policy_technical_capability_review",
+      "instruction": "Require explicit review of inferred technical capabilities."
+    }
+  ]
+}

@@ -88,7 +88,6 @@ Approval
 Execution
 AuditEvent
 ```
-
 ## First supported integration path
 
 The hackathon should support one complete path:

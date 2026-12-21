@@ -1,0 +1,27 @@
+{
+  "catalogVersion": "catalog-only-review-catalog-1",
+  "capabilities": [
+    {
+      "capabilityId": "local.manual_start",
+      "version": "1",
+      "risk": "control",
+      "applications": ["n8n.local"],
+      "runtimeBindings": [{
+        "runtime": "n8n",
+        "nodeType": "n8n-nodes-base.manualTrigger",
+        "allowedVersions": [1]
+      }]
+    },
+    {
+      "capabilityId": "local.pass_through",
+      "version": "1",
+      "risk": "transform",
+      "applications": ["n8n.local"],
+      "runtimeBindings": [{
+        "runtime": "n8n",
+        "nodeType": "n8n-nodes-base.noOp",
+        "allowedVersions": [1]
+      }]
+    }
+  ]
+}

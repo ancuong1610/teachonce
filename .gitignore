@@ -35,3 +35,6 @@ htmlcov/
 *.log
 *.local
 scripts/out/
+
+.superpowers/
+.worktrees/

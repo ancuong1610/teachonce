@@ -1,0 +1,16 @@
+{
+  "catalogVersion": "chat-to-transform-review-catalog-1",
+  "capabilities": [
+    {
+      "capabilityId": "chat.message_received",
+      "version": "1",
+      "risk": "read",
+      "applications": ["chat.example.com"],
+      "runtimeBindings": [{
+        "runtime": "n8n",
+        "nodeType": "n8n-nodes-base.exampleTrigger",
+        "allowedVersions": [1]
+      }]
+    }
+  ]
+}
