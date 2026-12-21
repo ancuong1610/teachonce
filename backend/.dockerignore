@@ -1,0 +1,7 @@
+*
+!app/
+!app/**
+!pyproject.toml
+!poetry.lock
+**/__pycache__/
+**/*.pyc

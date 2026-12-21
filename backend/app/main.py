@@ -1,7 +1,68 @@
-from fastapi import FastAPI
+from uuid import uuid4
 
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from pymongo.errors import PyMongoError
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import UploadFile
+
+from app.recordings import RecordedSession, save_recording
+
+MAX_BYTES = 32 * 1024 * 1024
 app = FastAPI()
+app.add_middleware(
+    CORSMiddleware,
+    allow_origin_regex=r"chrome-extension://[a-p]{32}",
+    allow_methods=["POST"],
+    allow_headers=["Content-Type"],
+)
+
 
 @app.get("/")
 def read_root():
     return {"message": "Hello World"}
+
+
+async def read_upload(request: Request) -> bytes:
+    media = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if media == "multipart/form-data":
+        length = request.headers.get("content-length", "")
+        if not length.isdecimal():
+            raise HTTPException(411, "File upload requires Content-Length")
+        if int(length) > MAX_BYTES + 65536:
+            raise HTTPException(413, "Recording too large")
+        async with request.form(max_files=1, max_fields=0) as form:
+            file = form.get("file")
+            if not isinstance(file, UploadFile):
+                raise HTTPException(422, "Missing recording file")
+            raw = await file.read(MAX_BYTES + 1)
+            if len(raw) > MAX_BYTES:
+                raise HTTPException(413, "Recording too large")
+            return raw
+    if media != "application/json":
+        raise HTTPException(415, "Expected JSON or multipart file")
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > MAX_BYTES:
+            raise HTTPException(413, "Recording too large")
+        body.extend(chunk)
+    return bytes(body)
+
+
+def ingest(raw: bytes):
+    try:
+        RecordedSession.model_validate_json(raw)
+    except ValueError:
+        # Never include validation details containing recording data.
+        raise HTTPException(422, "Invalid RecordedSession") from None
+    recording_id = uuid4().hex
+    try:
+        save_recording(recording_id, raw)
+    except PyMongoError:
+        raise HTTPException(503, "Recording storage unavailable") from None
+    return {"recordingId": recording_id}
+
+
+@app.post("/api/v1/recordings", status_code=201)
+async def upload_recording(request: Request):
+    return await run_in_threadpool(ingest, await read_upload(request))

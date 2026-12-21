@@ -1,45 +1,36 @@
-# TeachOnce Backend
+# TeachOnce backend
 
-The backend will receive privacy-reviewed rrweb sessions, validate them, persist approved events, and expose them to the workflow-understanding service.
+Start from the repository root with Docker Compose 2.24 or newer:
 
-No backend framework has been selected yet. This directory is intentionally kept separate so the team can choose the backend stack without coupling it to the Vite frontend prototype.
+    docker compose -p teachonce-github up -d --build
 
-## Initial responsibility
+The local development API listens on http://127.0.0.1:8000. Use synthetic
+sessions only. There is no account authentication. Chrome extension origins
+are allowed for uploads. CORS does not authenticate a caller.
 
-The first backend endpoint should accept only sanitized rrweb events after the user has completed the Privacy Review step.
+## Upload a RecordedSession
 
-Proposed request:
+Send the JSON from SessionRecorder.stop() with its default privacy settings.
+Both forms below return HTTP 201 and a server-generated recordingId.
 
-```http
-POST /api/recording-sessions
-Content-Type: application/json
-```
+    curl -H "Content-Type: application/json" --data-binary @session.json http://127.0.0.1:8000/api/v1/recordings
+    curl -F "file=@session.json" http://127.0.0.1:8000/api/v1/recordings
 
-```json
-{
-  "sessionId": "session_123",
-  "privacyReview": {
-    "approved": true,
-    "approvedAt": "2026-08-28T20:00:00Z"
-  },
-  "events": []
-}
-```
+The 32 MiB limit applies to the JSON, including screenshot thumbnails.
+Multipart uploads require Content-Length. Invalid sessions return 422,
+oversized uploads 413 and storage failures 503. Keep the local file on error.
 
-The backend must reject a session when `privacyReview.approved` is not `true`.
+MongoDB GridFS stores the original bytes under teachonce.recordings.files
+and teachonce.recordings.chunks. This avoids MongoDB's single-document size
+limit. Protect the volume as sensitive data. Upload does not imply consent to
+send data to AI. Never log request bodies or commit recordings.
 
-## Development Documentation
+## Development
 
-- [Docker Development](docs/development/docker.md)
-- [GitLab CI](docs/development/ci.md)
-- [MongoDB and MinIO](docs/development/storage.md)
-- [Backend Setup](docs/development/setup.md)
+From backend/ with Python 3.12:
 
-## Security boundary
+    poetry install --no-root --with dev
+    poetry run pytest -q
 
-- The frontend records and masks browser events.
-- The user reviews what was captured.
-- The backend receives only the approved, sanitized event stream.
-- Credentials and raw secrets must never be included in rrweb events.
-- Raw recordings must not be sent directly to an LLM.
-
+See [local storage](docs/development/storage.md) for the development services.
+Use the same Compose project name for subsequent commands.
