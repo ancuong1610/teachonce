@@ -1,10 +1,13 @@
 import { Replayer, type eventWithTime } from "rrweb";
 
-import type { CensorRegion, RecordedSession } from "../types";
+import type { CaptureFrameMetadata, CensorRegion, RecordedSession, RecordingStream } from "../types";
 import {
   aspectRatiosMatch,
+  cleanMultiStreamSession,
   cleanRecordedSession,
   computeMaskDrops,
+  computeMultiStreamMaskDrops,
+  extractCleanedMultiStreamRecording,
   extractCleanedRecording,
   findViewportAtTimestamp,
   hasSnapshotAtOrBefore,
@@ -315,4 +318,57 @@ export function cleanRecordedSessionInBrowser(
     getImageSize,
     inspectMaskedControls: inspectMaskedControlsAtCapture,
   });
+}
+
+export async function computeVisibleLabelsMultiStreamInBrowser(
+  session: Pick<RecordedSession, "captures">,
+  streams: RecordingStream[],
+  captureMetaById: Record<string, CaptureFrameMetadata>,
+  redactionsByCaptureId: Record<string, CensorRegion[]>,
+  customEvents?: unknown[],
+): Promise<string[]> {
+  const initial = extractCleanedMultiStreamRecording(streams, { customEvents });
+  const maskDrops = await computeMultiStreamMaskDrops(
+    session,
+    streams,
+    initial.streams,
+    redactionsByCaptureId,
+    captureMetaById,
+    {
+      getImageSize,
+      inspectMaskedControls: inspectMaskedControlsAtCapture,
+    },
+  );
+  const filtered = extractCleanedMultiStreamRecording(streams, {
+    droppedControlsByStream: maskDrops.droppedControlsByStream,
+    droppedPagesByStream: maskDrops.droppedPagesByStream,
+    customEvents,
+  });
+  return filtered.labels;
+}
+
+export function cleanMultiStreamSessionInBrowser(
+  session: RecordedSession,
+  streams: RecordingStream[],
+  captureMetaById: Record<string, CaptureFrameMetadata>,
+  redactionsByCaptureId: Record<string, CensorRegion[]>,
+  options: {
+    taskDescription?: string;
+    reviewedAt: number;
+    removedLabels?: Iterable<string>;
+    customEvents?: unknown[];
+  },
+): Promise<RecordedSession> {
+  return cleanMultiStreamSession(
+    session,
+    streams,
+    captureMetaById,
+    redactionsByCaptureId,
+    options,
+    {
+      processImage: processCaptureImage,
+      getImageSize,
+      inspectMaskedControls: inspectMaskedControlsAtCapture,
+    },
+  );
 }

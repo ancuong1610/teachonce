@@ -11,10 +11,11 @@ import {
 import {
   ENABLED_STORAGE_KEY,
   NOTICE_STORAGE_KEY,
+  SAVED_SESSION_ID_KEY,
   SEND_STATE_STORAGE_KEY,
-  SESSION_STORAGE_KEY,
   STATE_STORAGE_KEY,
 } from "../config";
+import { listCaptures } from "../recordingDb";
 import { IDLE_SEND_STATE, type SendState } from "../sendFlow";
 import { normalizeStaleSendingState } from "../sessionStorage";
 
@@ -172,36 +173,38 @@ export function SidePanel() {
   const [, setTick] = useState(0);
 
   useEffect(() => {
-    const applySession = (raw: unknown) => {
-      const s = raw as
-        | { id?: string; captures?: Array<{ phaseId: string; thumb: string }> }
-        | undefined;
-      if (!s?.id) {
+    const loadThumbs = async (id: string | null) => {
+      if (!id) {
         setHasSession(false);
         setSessionId(null);
         setSessionThumbsByPhase({});
         return;
       }
       setHasSession(true);
-      setSessionId(s.id);
-      const map: Record<string, string[]> = {};
-      for (const c of s.captures ?? []) {
-        (map[c.phaseId] ??= []).push(c.thumb);
+      setSessionId(id);
+      try {
+        const captures = await listCaptures(id);
+        const map: Record<string, string[]> = {};
+        for (const c of captures) {
+          (map[c.phaseId] ??= []).push(c.thumb);
+        }
+        setSessionThumbsByPhase(map);
+      } catch {
+        setSessionThumbsByPhase({});
       }
-      setSessionThumbsByPhase(map);
     };
 
     void chrome.storage.local
       .get([
         STATE_STORAGE_KEY,
-        SESSION_STORAGE_KEY,
+        SAVED_SESSION_ID_KEY,
         ENABLED_STORAGE_KEY,
         SEND_STATE_STORAGE_KEY,
         NOTICE_STORAGE_KEY,
       ])
       .then((v) => {
         setState((v[STATE_STORAGE_KEY] as RecorderState) ?? IDLE);
-        applySession(v[SESSION_STORAGE_KEY]);
+        void loadThumbs((v[SAVED_SESSION_ID_KEY] as string | undefined) ?? null);
         setEnabled(v[ENABLED_STORAGE_KEY] !== false);
         setNotice((v[NOTICE_STORAGE_KEY] as string) ?? null);
         const storedSend = (v[SEND_STATE_STORAGE_KEY] as SendState) ?? IDLE_SEND_STATE;
@@ -222,8 +225,8 @@ export function SidePanel() {
         setState(
           (changes[STATE_STORAGE_KEY].newValue as RecorderState) ?? IDLE,
         );
-      if (changes[SESSION_STORAGE_KEY])
-        applySession(changes[SESSION_STORAGE_KEY].newValue);
+      if (changes[SAVED_SESSION_ID_KEY])
+        void loadThumbs((changes[SAVED_SESSION_ID_KEY].newValue as string | undefined) ?? null);
       if (changes[ENABLED_STORAGE_KEY])
         setEnabled(changes[ENABLED_STORAGE_KEY].newValue !== false);
       if (changes[NOTICE_STORAGE_KEY])
@@ -374,14 +377,14 @@ export function SidePanel() {
   const openReview = useCallback(async () => {
     setError(null);
     try {
-      const store = await chrome.storage.local.get(SESSION_STORAGE_KEY);
-      const session = store[SESSION_STORAGE_KEY] as { id?: string } | undefined;
-      if (!session?.id) {
+      const store = await chrome.storage.local.get(SAVED_SESSION_ID_KEY);
+      const id = store[SAVED_SESSION_ID_KEY] as string | undefined;
+      if (!id) {
         setError("No recorded session found in the browser. Record a task first.");
         return;
       }
       const reviewUrl = chrome.runtime.getURL(
-        `src/review/index.html?session=${encodeURIComponent(session.id)}`,
+        `src/review/index.html?session=${encodeURIComponent(id)}`,
       );
       await chrome.tabs.create({ url: reviewUrl });
     } catch (e) {
@@ -496,6 +499,11 @@ export function SidePanel() {
         {error && !spec.banner && (
           <p className="sp__error">
             <Icon name="info" size={13} /> {error}
+          </p>
+        )}
+        {state.hosts && state.hosts.length > 0 && (
+          <p className="sp__note" data-testid="included-sites">
+            Sites included: {state.hosts.join(", ")}
           </p>
         )}
 

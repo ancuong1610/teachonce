@@ -7,8 +7,8 @@ export const BACKEND_URL = "http://localhost:8000";
 /** Origin form of DASHBOARD_URL, for content-script origin checks. */
 export const DASHBOARD_ORIGIN = new URL(DASHBOARD_URL).origin;
 
-/** Storage key holding the most recent raw recorded session (extension-only). */
-export const SESSION_STORAGE_KEY = "teachonce:last-session";
+/** Storage key holding the id of the most recent saved recording in IndexedDB. */
+export const SAVED_SESSION_ID_KEY = "teachonce:saved-session-id";
 
 /** Storage key holding the cleaned recording ready to upload/download. */
 export const CLEANED_SESSION_STORAGE_KEY = "teachonce:cleaned-session";
@@ -19,11 +19,8 @@ export const STATE_STORAGE_KEY = "teachonce:recorder-state";
 /** Storage key holding the current/last send status and outcome. */
 export const SEND_STATE_STORAGE_KEY = "teachonce:send-state";
 
-/** Storage key holding a one-line notice for the side panel (e.g. tab closed/navigated). */
+/** Storage key holding a one-line notice for the side panel (e.g. limit reached). */
 export const NOTICE_STORAGE_KEY = "teachonce:recorder-notice";
-
-/** Session storage key holding the tab ID currently being recorded. */
-export const RECORDING_TAB_SESSION_KEY = "teachonce:recording-tab-id";
 
 /** Storage key holding the on/off switch for the in-page recorder overlay. */
 export const ENABLED_STORAGE_KEY = "teachonce:enabled";

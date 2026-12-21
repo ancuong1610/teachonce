@@ -147,6 +147,32 @@ export interface RecorderState {
   /** id of the phase currently being recorded into. */
   activePhaseId: string | null;
   workflowName: string;
+  /** Unique host names of documents included in this recording. */
+  hosts?: string[];
+}
+
+export interface RecordingStreamMeta {
+  streamId: string;
+  tabId: number;
+  frameId: number;
+  /** Top-page origin (`scheme://host[:port]`). */
+  topOrigin: string;
+  /** Host name of topOrigin, shown in the side panel. */
+  host: string;
+  /** True if the user made a trusted click or input in this document. */
+  interacted: boolean;
+  startedAt: number;
+}
+
+export interface RecordingStream {
+  meta: RecordingStreamMeta;
+  events: unknown[];
+}
+
+export interface CaptureFrameMetadata {
+  tabId: number;
+  /** Top-frame viewport dimensions at capture time, if known. */
+  viewport?: { width: number; height: number } | null;
 }
 
 /** A phase boundary the user marked with "Phase Cut" during recording. */
@@ -249,14 +275,26 @@ export type ExtensionMessage =
   | { type: "TEACHONCE_PHASE_CUT" }
   | { type: "TEACHONCE_CAPTURE" }
   | { type: "TEACHONCE_RENAME_PHASE"; id: string; title: string }
-  | { type: "TEACHONCE_RERECORD"; phaseId: string }
-  | { type: "TEACHONCE_CANCEL_RERECORD" }
-  | { type: "TEACHONCE_STATE"; state: RecorderState }
-  | { type: "TEACHONCE_SESSION"; session: RecordedSession }
   | { type: "TEACHONCE_UPLOAD_SESSION"; sessionId: string }
   | { type: "TEACHONCE_QUERY_STATE" }
-  | { type: "TEACHONCE_PING_RECORDER" }
-  | { type: "TEACHONCE_DOWNLOAD_UNSAVED"; session: RecordedSession; filename?: string }
+  | { type: "TEACHONCE_QUERY_RECORDING" }
+  | {
+      type: "TEACHONCE_RECORDING_STARTED";
+      recordingId: string;
+      workflowName: string;
+      startedAt: number;
+    }
+  | { type: "TEACHONCE_RECORDING_STOPPED"; recordingId: string }
+  | {
+      type: "TEACHONCE_STREAM_BATCH";
+      recordingId: string;
+      streamId: string;
+      seq: number;
+      events: unknown[];
+      interacted: boolean;
+      topOrigin: string;
+      startedAt: number;
+    }
   | { type: "TEACHONCE_DISCARD_RECORDING"; sessionId: string }
   /** Success toast 136:723 — a sentence the overlay shows and then drops. */
   | { type: "TEACHONCE_TOAST"; text: string };

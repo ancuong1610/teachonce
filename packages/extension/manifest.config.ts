@@ -26,7 +26,14 @@ export default defineManifest({
       matches: ["<all_urls>"],
       js: ["src/content/main.tsx"],
       run_at: "document_idle",
-      all_frames: false,
+      all_frames: true,
+      // Chrome MV3 supports match_origin_as_fallback; @crxjs types omit it.
+      match_origin_as_fallback: true,
+    } as {
+      matches: string[];
+      js: string[];
+      run_at: "document_idle";
+      all_frames: boolean;
     },
   ],
   permissions: [
@@ -38,6 +45,7 @@ export default defineManifest({
     "downloads",
     "sidePanel",
     "offscreen",
+    "alarms",
   ],
   host_permissions: ["<all_urls>"],
 });

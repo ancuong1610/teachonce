@@ -7,13 +7,15 @@ import {
   MAX_TASK_DESCRIPTION_LENGTH,
   StatusPill,
   TextAreaField,
-  cleanRecordedSessionInBrowser,
-  computeVisibleLabelsInBrowser,
+  cleanMultiStreamSessionInBrowser,
+  computeVisibleLabelsMultiStreamInBrowser,
+  type CaptureFrameMetadata,
   type CaptureMarker,
   type CensorRegion,
   type ExtensionMessage,
   type InspectorMode,
   type RecordedSession,
+  type RecordingStream,
   type SendState,
 } from "@teachonce/shared";
 
@@ -21,8 +23,8 @@ import {
   CLEANED_SESSION_STORAGE_KEY,
   DASHBOARD_URL,
   SEND_STATE_STORAGE_KEY,
-  SESSION_STORAGE_KEY,
 } from "../config";
+import { loadRawRecording } from "../recordingDb";
 import { IDLE_SEND_STATE } from "../sendFlow";
 import { normalizeStaleSendingState } from "../sessionStorage";
 import {
@@ -67,6 +69,9 @@ export function ReviewPage() {
     sessionIdParam ? "loading" : "empty",
   );
   const [session, setSession] = useState<RecordedSession | null>(null);
+  const [streams, setStreams] = useState<RecordingStream[]>([]);
+  const [captureMetaById, setCaptureMetaById] = useState<Record<string, CaptureFrameMetadata>>({});
+  const [customEvents, setCustomEvents] = useState<unknown[]>([]);
   const [taskDescription, setTaskDescription] = useState("");
   const [redactions, setRedactions] = useState<Record<string, CensorRegion[]>>({});
   const [availableLabels, setAvailableLabels] = useState<string[]>([]);
@@ -102,11 +107,12 @@ export function ReviewPage() {
     setLoadStatus("loading");
     setCleanError(null);
 
-    void chrome.storage.local
-      .get([SESSION_STORAGE_KEY, SEND_STATE_STORAGE_KEY])
-      .then((store) => {
+    void Promise.all([
+      loadRawRecording(sessionIdParam),
+      chrome.storage.local.get(SEND_STATE_STORAGE_KEY),
+    ])
+      .then(([loaded, store]) => {
         if (cancelled) return;
-        const storedSession = store[SESSION_STORAGE_KEY] as RecordedSession | undefined;
         const storedSend = store[SEND_STATE_STORAGE_KEY] as SendState | undefined;
 
         if (storedSend && matchesSession(storedSend, sessionIdParam)) {
@@ -121,14 +127,20 @@ export function ReviewPage() {
           setSendState(IDLE_SEND_STATE);
         }
 
-        if (!storedSession || storedSession.id !== sessionIdParam) {
+        if (!loaded || loaded.session.id !== sessionIdParam) {
           setSession(null);
+          setStreams([]);
+          setCaptureMetaById({});
+          setCustomEvents([]);
           setLoadStatus("empty");
           return;
         }
 
-        setSession(storedSession);
-        setTaskDescription(storedSession.review?.taskDescription ?? "");
+        setSession(loaded.session);
+        setStreams(loaded.streams);
+        setCaptureMetaById(loaded.captureMetaById);
+        setCustomEvents(loaded.recording.customEvents ?? []);
+        setTaskDescription(loaded.session.review?.taskDescription ?? "");
         setLoadStatus("ready");
       })
       .catch((e: unknown) => {
@@ -201,7 +213,13 @@ export function ReviewPage() {
       return;
     }
     let cancelled = false;
-    void computeVisibleLabelsInBrowser(session, redactions)
+    void computeVisibleLabelsMultiStreamInBrowser(
+      session,
+      streams,
+      captureMetaById,
+      redactions,
+      customEvents,
+    )
       .then((labels) => {
         if (!cancelled) setAvailableLabels(labels);
       })
@@ -211,7 +229,7 @@ export function ReviewPage() {
     return () => {
       cancelled = true;
     };
-  }, [session, redactions]);
+  }, [session, streams, captureMetaById, redactions, customEvents]);
 
   const visibleLabels = useMemo(
     () => availableLabels.filter((label) => !removedLabels.has(label)),
@@ -275,11 +293,18 @@ export function ReviewPage() {
 
     let cleaned: RecordedSession;
     try {
-      cleaned = await cleanRecordedSessionInBrowser(session, redactions, {
-        taskDescription,
-        reviewedAt: Date.now(),
-        removedLabels,
-      });
+      cleaned = await cleanMultiStreamSessionInBrowser(
+        session,
+        streams,
+        captureMetaById,
+        redactions,
+        {
+          taskDescription,
+          reviewedAt: Date.now(),
+          removedLabels,
+          customEvents,
+        },
+      );
       const jsonSize = new Blob([JSON.stringify(cleaned)]).size;
       if (jsonSize > MAX_UPLOAD_JSON_BYTES) {
         if (mountedRef.current) {

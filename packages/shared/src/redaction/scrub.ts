@@ -1,4 +1,11 @@
-import type { CensorRegion, RecordedSession, SessionReview } from "../types";
+import type {
+  CaptureFrameMetadata,
+  CensorRegion,
+  RecordedSession,
+  RecordingStream,
+  RecordingStreamMeta,
+  SessionReview,
+} from "../types";
 import { computeControlLabel, getRole, isControlNode, isPasswordNode } from "./labelRules";
 import {
   PageTree,
@@ -440,6 +447,434 @@ export async function cleanRecordedSession(
     droppedControls: maskDrops.droppedControls,
     droppedPages: maskDrops.droppedPages,
     removedLabels: new Set(options.removedLabels ?? []),
+  });
+
+  const captures = [];
+  for (const capture of session.captures) {
+    const regions = (redactionsByCaptureId[capture.id] ?? []).filter((r) => r.w > 0 && r.h > 0);
+    captures.push({ ...capture, thumb: await deps.processImage(capture.thumb, regions) });
+  }
+
+  const trimmed = options.taskDescription?.trim();
+  const review: SessionReview = {
+    approved: true,
+    allowedForAI: true,
+    reviewedAt: options.reviewedAt,
+    ...(trimmed ? { taskDescription: trimmed.slice(0, maxDesc) } : {}),
+  };
+
+  return {
+    id: session.id,
+    version: session.version,
+    workflowName: session.workflowName,
+    href: toOrigin(session.href),
+    startedAt: session.startedAt,
+    endedAt: session.endedAt,
+    events: extracted.events,
+    phases: session.phases.map((p) => ({ id: p.id, at: p.at, title: p.title })),
+    captures,
+    privacy: { ...session.privacy },
+    review,
+  };
+}
+
+export interface MultiStreamExtractOptions {
+  droppedControlsByStream?: Map<string, Set<string>>;
+  droppedPagesByStream?: Map<string, Set<number>>;
+  removedLabels?: Set<string>;
+  /** Authoritative background-level teachonce-* custom events (phase-cut, capture). */
+  customEvents?: unknown[];
+}
+
+export interface MultiStreamExtractResult {
+  events: unknown[];
+  streams: Array<{
+    meta: RecordingStreamMeta;
+    pages: PageRecord[];
+  }>;
+  labels: string[];
+}
+
+type MergedItem =
+  | {
+      kind: "interaction";
+      streamIdx: number;
+      pageIndex: number;
+      timestamp: number;
+      order: number;
+      topOrigin: string;
+      viewport: ViewportSize | null;
+      controls: InteractedControl[];
+      event: Record<string, unknown>;
+    }
+  | {
+      kind: "custom";
+      timestamp: number;
+      order: number;
+      event: Record<string, unknown>;
+    };
+
+function sanitizeCustomEvent(ev: unknown): Record<string, unknown> | null {
+  if (!isRecord(ev) || !isRecord(ev.data)) return null;
+  if (ev.type !== RRWEB_EVENT_CUSTOM) return null;
+  if (typeof ev.timestamp !== "number" || !Number.isFinite(ev.timestamp)) return null;
+  const tag = ev.data.tag;
+  if (typeof tag !== "string" || !tag.startsWith("teachonce-")) return null;
+  const rawPayload = isRecord(ev.data.payload) ? ev.data.payload : {};
+  const payload: Record<string, unknown> = {};
+  if (typeof rawPayload.id === "string") payload.id = rawPayload.id;
+  if (typeof rawPayload.phaseId === "string") payload.phaseId = rawPayload.phaseId;
+  if (tag === "teachonce-phase-cut" && typeof rawPayload.title === "string") {
+    payload.title = rawPayload.title;
+  }
+  return {
+    type: RRWEB_EVENT_CUSTOM,
+    timestamp: ev.timestamp,
+    data: { tag, payload },
+  };
+}
+
+/**
+ * Cleans each stream independently with `extractCleanedRecording`, merges them
+ * by timestamp into a single flat event list, writes a fresh Meta + flat
+ * FullSnapshot whenever the active document changes, uses the top page origin
+ * for every frame Meta href, and assigns globally unique node ids across the
+ * whole output (preserving `-1` for clicks/inputs outside a control).
+ */
+export function extractCleanedMultiStreamRecording(
+  streams: RecordingStream[],
+  options: MultiStreamExtractOptions = {},
+): MultiStreamExtractResult {
+  const droppedControlsByStream = options.droppedControlsByStream ?? new Map<string, Set<string>>();
+  const droppedPagesByStream = options.droppedPagesByStream ?? new Map<string, Set<number>>();
+  const removedLabels = options.removedLabels ?? new Set<string>();
+
+  const perStreamMeta: Array<{ meta: RecordingStreamMeta; pages: PageRecord[] }> = [];
+  const items: MergedItem[] = [];
+  const labelSet = new Set<string>();
+  let globalOrder = 0;
+
+  for (let streamIdx = 0; streamIdx < streams.length; streamIdx += 1) {
+    const stream = streams[streamIdx];
+    const topOrigin = toOrigin(stream.meta.topOrigin);
+    const extracted = extractCleanedRecording(stream.events, {
+      droppedControls: droppedControlsByStream.get(stream.meta.streamId),
+      droppedPages: droppedPagesByStream.get(stream.meta.streamId),
+      removedLabels,
+    });
+    perStreamMeta.push({ meta: stream.meta, pages: extracted.pages });
+    for (const label of extracted.labels) labelSet.add(label);
+
+    let pageIdx = -1;
+    let lastMetaAdvancedPage = false;
+    let activeViewport: ViewportSize | null = null;
+    let activeControls: InteractedControl[] = [];
+
+    for (const rawEv of extracted.events) {
+      if (!isRecord(rawEv) || !isRecord(rawEv.data)) continue;
+      const t = rawEv.timestamp;
+      if (typeof t !== "number" || !Number.isFinite(t)) continue;
+
+      if (rawEv.type === RRWEB_EVENT_META) {
+        pageIdx += 1;
+        lastMetaAdvancedPage = true;
+        const page = extracted.pages[pageIdx];
+        activeControls = page?.controls ?? [];
+        activeViewport = readViewport(rawEv.data) ?? page?.viewport ?? null;
+        continue;
+      }
+
+      if (rawEv.type === RRWEB_EVENT_FULL_SNAPSHOT) {
+        if (!lastMetaAdvancedPage) {
+          pageIdx += 1;
+        }
+        lastMetaAdvancedPage = false;
+        const page = extracted.pages[pageIdx];
+        activeControls = page?.controls ?? [];
+        if (!activeViewport && page?.viewport) activeViewport = page.viewport;
+        continue;
+      }
+
+      if (rawEv.type === RRWEB_EVENT_CUSTOM) {
+        if (options.customEvents === undefined) {
+          const cleanCustom = sanitizeCustomEvent(rawEv);
+          if (cleanCustom) {
+            items.push({
+              kind: "custom",
+              timestamp: t,
+              order: globalOrder++,
+              event: cleanCustom,
+            });
+          }
+        }
+        continue;
+      }
+
+      if (rawEv.type === RRWEB_EVENT_INCREMENTAL) {
+        if (pageIdx < 0) {
+          pageIdx = 0;
+          activeControls = extracted.pages[0]?.controls ?? [];
+          if (!activeViewport) activeViewport = extracted.pages[0]?.viewport ?? null;
+        }
+        lastMetaAdvancedPage = false;
+        items.push({
+          kind: "interaction",
+          streamIdx,
+          pageIndex: pageIdx,
+          timestamp: t,
+          order: globalOrder++,
+          topOrigin,
+          viewport: activeViewport ? { ...activeViewport } : null,
+          controls: activeControls,
+          event: rawEv,
+        });
+      }
+    }
+  }
+
+  if (options.customEvents !== undefined) {
+    for (const ev of options.customEvents) {
+      const cleanCustom = sanitizeCustomEvent(ev);
+      if (cleanCustom) {
+        items.push({
+          kind: "custom",
+          timestamp: cleanCustom.timestamp as number,
+          order: globalOrder++,
+          event: cleanCustom,
+        });
+      }
+    }
+  }
+
+  items.sort((a, b) => a.timestamp - b.timestamp || a.order - b.order);
+
+  const outputEvents: unknown[] = [];
+  let activeDocKey: string | null = null;
+  let activeIdMap = new Map<number, number>();
+  let nextGlobalId = 1;
+
+  for (const item of items) {
+    if (item.kind === "custom") {
+      outputEvents.push(item.event);
+      continue;
+    }
+
+    const docKey = `${item.streamIdx}:${item.pageIndex}`;
+    if (docKey !== activeDocKey) {
+      activeDocKey = docKey;
+      activeIdMap = new Map<number, number>();
+      const docId = nextGlobalId++;
+      const childNodes = item.controls.map((c) => {
+        const gid = nextGlobalId++;
+        activeIdMap.set(c.id, gid);
+        const attributes: Record<string, string> = {};
+        if (c.type) attributes.type = c.type;
+        if (c.role) attributes.role = c.role;
+        if (c.label) attributes["aria-label"] = c.label;
+        return {
+          id: gid,
+          type: RRWEB_NODE_ELEMENT,
+          tagName: c.tagName,
+          attributes,
+          childNodes: [],
+        };
+      });
+
+      outputEvents.push({
+        type: RRWEB_EVENT_META,
+        timestamp: item.timestamp,
+        data: {
+          href: item.topOrigin,
+          ...(item.viewport ?? {}),
+        },
+      });
+      outputEvents.push({
+        type: RRWEB_EVENT_FULL_SNAPSHOT,
+        timestamp: item.timestamp,
+        data: {
+          node: {
+            id: docId,
+            type: RRWEB_NODE_DOCUMENT,
+            childNodes,
+          },
+        },
+      });
+    }
+
+    const data = item.event.data as Record<string, unknown>;
+    const rawId = typeof data.id === "number" ? data.id : OUTSIDE_CONTROL_ID;
+    const mappedId =
+      rawId === OUTSIDE_CONTROL_ID
+        ? OUTSIDE_CONTROL_ID
+        : (activeIdMap.get(rawId) ?? OUTSIDE_CONTROL_ID);
+
+    outputEvents.push({
+      ...item.event,
+      data: {
+        ...data,
+        id: mappedId,
+      },
+    });
+  }
+
+  return {
+    events: outputEvents,
+    streams: perStreamMeta,
+    labels: [...labelSet],
+  };
+}
+
+function addToMapSet<K, V>(map: Map<K, Set<V>>, key: K, value: V): void {
+  let set = map.get(key);
+  if (!set) {
+    set = new Set<V>();
+    map.set(key, set);
+  }
+  set.add(value);
+}
+
+/**
+ * Computes per-stream mask drops for captures across tabs and frames.
+ * A screenshot only affects streams from the same tab.
+ * If a screenshot of a tab has at least one mask, every control inside an
+ * embedded frame (frameId !== 0) of that tab loses its label for the whole
+ * recording. Top-page controls (frameId === 0) keep the existing mask rule.
+ */
+export async function computeMultiStreamMaskDrops(
+  session: Pick<RecordedSession, "captures">,
+  streams: RecordingStream[],
+  streamPages: Array<{ meta: RecordingStreamMeta; pages: PageRecord[] }>,
+  redactionsByCaptureId: Record<string, CensorRegion[]>,
+  captureMetaById: Record<string, CaptureFrameMetadata>,
+  deps: Pick<CleanSessionDeps, "getImageSize" | "inspectMaskedControls">,
+): Promise<{
+  droppedControlsByStream: Map<string, Set<string>>;
+  droppedPagesByStream: Map<string, Set<number>>;
+}> {
+  const droppedControlsByStream = new Map<string, Set<string>>();
+  const droppedPagesByStream = new Map<string, Set<number>>();
+
+  const streamById = new Map<string, RecordingStream>();
+  for (const s of streams) streamById.set(s.meta.streamId, s);
+
+  for (const capture of session.captures) {
+    const regions = (redactionsByCaptureId[capture.id] ?? []).filter((r) => r.w > 0 && r.h > 0);
+    if (regions.length === 0) continue;
+
+    const capMeta = captureMetaById[capture.id];
+    if (!capMeta) {
+      // Unknown tab for this screenshot — fail closed on all active pages at capture time
+      // and on every embedded frame page for the whole recording.
+      for (const entry of streamPages) {
+        if (entry.meta.frameId !== 0) {
+          for (let p = 0; p < entry.pages.length; p += 1) {
+            addToMapSet(droppedPagesByStream, entry.meta.streamId, p);
+          }
+          continue;
+        }
+        const pageIndex = findPageIndexAtTimestamp(entry.pages, capture.at);
+        if (pageIndex !== null) {
+          addToMapSet(droppedPagesByStream, entry.meta.streamId, pageIndex);
+        }
+      }
+      continue;
+    }
+
+    const tabEntries = streamPages.filter((e) => e.meta.tabId === capMeta.tabId);
+    if (tabEntries.length === 0) continue;
+
+    // Embedded frame rule: if a screenshot of this tab has at least one mask,
+    // every control inside an embedded frame of this tab loses its label for
+    // the whole recording.
+    for (const entry of tabEntries) {
+      if (entry.meta.frameId !== 0) {
+        for (let p = 0; p < entry.pages.length; p += 1) {
+          addToMapSet(droppedPagesByStream, entry.meta.streamId, p);
+        }
+      }
+    }
+
+    // Top-page rule: pick the latest top-frame stream started at or before capture.at
+    // and apply the existing mask inspection rule.
+    let topEntry: { meta: RecordingStreamMeta; pages: PageRecord[] } | undefined;
+    for (const entry of tabEntries) {
+      if (entry.meta.frameId !== 0) continue;
+      if (entry.meta.startedAt > capture.at) continue;
+      if (!topEntry || entry.meta.startedAt >= topEntry.meta.startedAt) {
+        topEntry = entry;
+      }
+    }
+    if (!topEntry) continue;
+
+    const pageIndex = findPageIndexAtTimestamp(topEntry.pages, capture.at);
+    if (pageIndex === null) continue;
+    const page = topEntry.pages[pageIndex];
+    if (!page || page.controls.length === 0) continue;
+
+    const stream = streamById.get(topEntry.meta.streamId);
+    if (!stream) {
+      addToMapSet(droppedPagesByStream, topEntry.meta.streamId, pageIndex);
+      continue;
+    }
+
+    const imageSize = await deps.getImageSize(capture.thumb).catch(() => null);
+    try {
+      const result = await deps.inspectMaskedControls(
+        stream.events,
+        page,
+        capture.at,
+        regions,
+        imageSize,
+      );
+      if (result.dropAll) {
+        addToMapSet(droppedPagesByStream, topEntry.meta.streamId, pageIndex);
+      } else {
+        for (const origId of result.droppedOriginalIds) {
+          addToMapSet(droppedControlsByStream, topEntry.meta.streamId, `${pageIndex}:${origId}`);
+        }
+      }
+    } catch {
+      addToMapSet(droppedPagesByStream, topEntry.meta.streamId, pageIndex);
+    }
+  }
+
+  return { droppedControlsByStream, droppedPagesByStream };
+}
+
+/**
+ * Cleans a multi-stream recording into the standard `RecordedSession` upload format.
+ */
+export async function cleanMultiStreamSession(
+  session: RecordedSession,
+  streams: RecordingStream[],
+  captureMetaById: Record<string, CaptureFrameMetadata>,
+  redactionsByCaptureId: Record<string, CensorRegion[]>,
+  options: {
+    taskDescription?: string;
+    reviewedAt: number;
+    maxDescriptionLength?: number;
+    removedLabels?: Iterable<string>;
+    customEvents?: unknown[];
+  },
+  deps: CleanSessionDeps,
+): Promise<RecordedSession> {
+  const maxDesc = options.maxDescriptionLength ?? 1000;
+  const initial = extractCleanedMultiStreamRecording(streams, {
+    customEvents: options.customEvents,
+  });
+  const maskDrops = await computeMultiStreamMaskDrops(
+    session,
+    streams,
+    initial.streams,
+    redactionsByCaptureId,
+    captureMetaById,
+    deps,
+  );
+  const extracted = extractCleanedMultiStreamRecording(streams, {
+    droppedControlsByStream: maskDrops.droppedControlsByStream,
+    droppedPagesByStream: maskDrops.droppedPagesByStream,
+    removedLabels: new Set(options.removedLabels ?? []),
+    customEvents: options.customEvents,
   });
 
   const captures = [];

@@ -1,7 +1,12 @@
-import type {
-  ExtensionMessage,
-  RecordedSession,
-  RecorderState,
+import {
+  PRIVACY_DEFAULTS,
+  RRWEB_EVENT_CUSTOM,
+  toOrigin,
+  type ExtensionMessage,
+  type LivePhase,
+  type PhaseMarker,
+  type RecordedSession,
+  type RecorderState,
 } from "@teachonce/shared";
 
 import {
@@ -10,99 +15,33 @@ import {
   DASHBOARD_URL,
   ENABLED_STORAGE_KEY,
   NOTICE_STORAGE_KEY,
-  RECORDING_TAB_SESSION_KEY,
+  SAVED_SESSION_ID_KEY,
   SEND_STATE_STORAGE_KEY,
-  SESSION_STORAGE_KEY,
   STATE_STORAGE_KEY,
 } from "./config";
-import { IDLE_SEND_STATE, runSendFlow, type SendState } from "./sendFlow";
 import {
-  buildPhasesFromSession,
-  clearSessionsAfterUploadInStorage,
-  discardSessionFromStorage,
-  normalizeStaleSendingState,
-  rebuildStateFromStorage,
-  saveNewSessionToStorage,
-} from "./sessionStorage";
+  MAX_RECORDING_DURATION_MS,
+  addCapture,
+  appendStreamBatch,
+  createRecording,
+  deleteOtherRecordings,
+  deleteRecording,
+  getActiveRecording,
+  getLatestStoppedRecording,
+  listCaptures,
+  listStreamMetas,
+  pruneNonInteractedStreams,
+  updateRecording,
+  type StoredRecording,
+} from "./recordingDb";
+import { IDLE_SEND_STATE, runSendFlow, type SendState } from "./sendFlow";
+import { normalizeStaleSendingState } from "./sessionStorage";
 import { errorMessage, uploadRecording } from "./upload";
 
-/** Tab currently being recorded, if any (mirrored in chrome.storage.session). */
-let recordingTabId: number | null = null;
-let recordingTabIdLoaded = false;
-let recordingTabIdLoadPromise: Promise<number | null> | null = null;
-/** Last known recorder status, derived from storage after a service worker restart. */
-let lastRecorderStatus: RecorderState["status"] | null = null;
-let statusInitPromise: Promise<RecorderState["status"]> | null = null;
-/** Monotonic counter incremented when a recording starts, stops, or resets. */
-let recordingEpoch = 0;
-/** Monotonic counter incremented on each navigation/load event for the recording tab. */
-let navCheckSeq = 0;
-/** Count of active startRecording calls, so an in-flight start cannot be reset by onUpdated. */
-let startsInFlight = 0;
-/** Guard against overlapping send flows. */
-let sendInFlight: Promise<SendState> | null = null;
-
-async function getLastRecorderStatus(): Promise<RecorderState["status"]> {
-  if (lastRecorderStatus !== null) return lastRecorderStatus;
-  if (!statusInitPromise) {
-    statusInitPromise = chrome.storage.local
-      .get(STATE_STORAGE_KEY)
-      .then((store): RecorderState["status"] => {
-        const stored = store[STATE_STORAGE_KEY] as RecorderState | undefined;
-        // Only populate from storage if nothing updated it while we were awaiting.
-        if (lastRecorderStatus === null) {
-          lastRecorderStatus = stored?.status ?? "idle";
-        }
-        return lastRecorderStatus;
-      })
-      .catch((): RecorderState["status"] => "idle")
-      .finally(() => {
-        statusInitPromise = null;
-      });
-  }
-  return statusInitPromise;
-}
-
-function getRecordingTabId(): Promise<number | null> {
-  if (recordingTabIdLoaded) return Promise.resolve(recordingTabId);
-  if (!recordingTabIdLoadPromise) {
-    recordingTabIdLoadPromise = chrome.storage.session
-      .get(RECORDING_TAB_SESSION_KEY)
-      .then((store): number | null => {
-        // Only populate from storage if setRecordingTabId did not run while reading.
-        if (!recordingTabIdLoaded) {
-          const id = store[RECORDING_TAB_SESSION_KEY];
-          recordingTabId = typeof id === "number" ? id : null;
-          recordingTabIdLoaded = true;
-        }
-        return recordingTabId;
-      })
-      .catch((): number | null => recordingTabId)
-      .finally(() => {
-        recordingTabIdLoadPromise = null;
-      });
-  }
-  return recordingTabIdLoadPromise;
-}
-
-async function setRecordingTabId(tabId: number | null): Promise<void> {
-  recordingTabId = tabId;
-  recordingTabIdLoaded = true;
-  try {
-    if (tabId === null) {
-      await chrome.storage.session.remove(RECORDING_TAB_SESSION_KEY);
-    } else {
-      await chrome.storage.session.set({ [RECORDING_TAB_SESSION_KEY]: tabId });
-    }
-  } catch {
-    /* ignore session storage errors */
-  }
-}
-
-void getRecordingTabId();
-void getLastRecorderStatus();
-
 const OFFSCREEN_PATH = "src/offscreen/index.html";
+const RECORDABLE = /^https?:/i;
+const STOP_FLUSH_TIMEOUT_MS = 3_000;
+const DURATION_ALARM_NAME = "teachonce-duration-limit";
 
 const IDLE_STATE: RecorderState = {
   status: "idle",
@@ -115,13 +54,141 @@ const IDLE_STATE: RecorderState = {
   phases: [],
   activePhaseId: null,
   workflowName: "Untitled task",
+  hosts: [],
 };
 
-/**
- * On service worker startup, any leftover "sending" state can never finish,
- * so turn it into "failed" with retry.
- */
-async function recoverStaleSending(): Promise<void> {
+const uid = () =>
+  typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID().slice(0, 12)
+    : Math.random().toString(36).slice(2, 14);
+
+/** Known (tabId, frameId) pairs that participated in each active recording. */
+const knownFrames = new Map<string, Map<string, { tabId: number; frameId: number }>>();
+
+/** Guard against overlapping start, stop, or send flows. */
+let startInFlight: Promise<{ ok: boolean; error?: string; recordingId?: string }> | null = null;
+let sendInFlight: Promise<SendState> | null = null;
+let stopInFlight: Promise<{ ok: boolean; error?: string; recordingId?: string }> | null = null;
+
+function recordKnownFrame(recordingId: string, tabId: number, frameId: number): void {
+  let frames = knownFrames.get(recordingId);
+  if (!frames) {
+    frames = new Map();
+    knownFrames.set(recordingId, frames);
+  }
+  frames.set(`${tabId}:${frameId}`, { tabId, frameId });
+}
+
+function originToHost(origin: string): string {
+  if (!origin) return "";
+  try {
+    return new URL(origin).hostname;
+  } catch {
+    return "";
+  }
+}
+
+function buildSlimPhases(
+  phases: PhaseMarker[],
+  captureCounts: Map<string, number>,
+  endAt: number,
+): LivePhase[] {
+  return phases.map((p, i) => {
+    const next = phases[i + 1]?.at ?? endAt;
+    return {
+      id: p.id,
+      index: i + 1,
+      title: p.title,
+      captureCount: captureCounts.get(p.id) ?? 0,
+      durationMs: Math.max(0, next - p.at),
+      thumbs: [],
+    };
+  });
+}
+
+async function buildStateFromRecording(rec: StoredRecording): Promise<RecorderState> {
+  const [captures, streams] = await Promise.all([
+    listCaptures(rec.id),
+    listStreamMetas(rec.id),
+  ]);
+  const counts = new Map<string, number>();
+  for (const c of captures) {
+    counts.set(c.phaseId, (counts.get(c.phaseId) ?? 0) + 1);
+  }
+  const hosts = [...new Set(streams.filter((s) => s.interacted && s.host).map((s) => s.host))].sort();
+  const endAt = rec.endedAt ?? Date.now();
+  return {
+    status: rec.status === "recording" ? "recording" : "idle",
+    eventCount: rec.eventCount,
+    phaseCount: rec.phases.length,
+    captureCount: captures.length,
+    startedAt: rec.status === "recording" ? rec.startedAt : null,
+    countdownValue: 0,
+    countdownLabel: "",
+    phases: buildSlimPhases(rec.phases, counts, endAt),
+    activePhaseId: rec.status === "recording" ? (rec.phases[rec.phases.length - 1]?.id ?? null) : null,
+    workflowName: rec.workflowName,
+    hosts,
+  };
+}
+
+async function mirrorState(state: RecorderState): Promise<void> {
+  await chrome.storage.local.set({ [STATE_STORAGE_KEY]: state });
+}
+
+async function syncStateFromDb(): Promise<RecorderState> {
+  const active = await getActiveRecording();
+  if (active) {
+    const st = await buildStateFromRecording(active);
+    await mirrorState(st);
+    ensureDurationWatch(active.startedAt);
+    return st;
+  }
+  stopDurationWatch();
+  const stopped = await getLatestStoppedRecording();
+  if (stopped) {
+    const st = await buildStateFromRecording(stopped);
+    await chrome.storage.local.set({
+      [STATE_STORAGE_KEY]: st,
+      [SAVED_SESSION_ID_KEY]: stopped.id,
+    });
+    return st;
+  }
+  await mirrorState(IDLE_STATE);
+  return IDLE_STATE;
+}
+
+function ensureDurationWatch(startedAt: number): void {
+  const when = Math.max(Date.now() + 1_000, startedAt + MAX_RECORDING_DURATION_MS);
+  void chrome.alarms?.create(DURATION_ALARM_NAME, { when });
+}
+
+function stopDurationWatch(): void {
+  void chrome.alarms?.clear(DURATION_ALARM_NAME);
+}
+
+chrome.alarms?.onAlarm?.addListener((alarm) => {
+  if (alarm.name !== DURATION_ALARM_NAME) return;
+  void (async () => {
+    const active = await getActiveRecording();
+    if (!active) {
+      stopDurationWatch();
+      return;
+    }
+    if (Date.now() - active.startedAt >= MAX_RECORDING_DURATION_MS) {
+      await stopRecording("duration_limit");
+    } else {
+      ensureDurationWatch(active.startedAt);
+    }
+  })();
+});
+
+async function recoverOnStartup(): Promise<void> {
+  try {
+    await chrome.storage.local.remove("teachonce:last-session");
+  } catch {
+    /* ignore legacy cleanup errors */
+  }
   try {
     const store = await chrome.storage.local.get(SEND_STATE_STORAGE_KEY);
     const current = store[SEND_STATE_STORAGE_KEY] as SendState | undefined;
@@ -132,110 +199,26 @@ async function recoverStaleSending(): Promise<void> {
   } catch {
     /* ignore startup read errors */
   }
-}
-void recoverStaleSending();
-
-async function resetRecordingForTabEvent(baseReason: string): Promise<void> {
-  recordingEpoch += 1;
-  navCheckSeq += 1;
-  await setRecordingTabId(null);
-  lastRecorderStatus = "idle";
-  await rebuildStateFromStorage(chrome.storage.local, IDLE_STATE, {
-    notice: (hasSession) =>
-      hasSession
-        ? `${baseReason} This is your earlier recording.`
-        : `${baseReason} Start a new recording when ready.`,
-  });
-}
-
-async function verifyRecorderAliveAfterLoad(tabId: number): Promise<void> {
-  if (startsInFlight > 0) return;
-  const myCheckSeq = ++navCheckSeq;
-  const myEpoch = recordingEpoch;
-
-  const stillValid = async (): Promise<boolean> => {
-    if (myCheckSeq !== navCheckSeq) return false;
-    if (myEpoch !== recordingEpoch) return false;
-    if (startsInFlight > 0) return false;
-    const activeTabId = await getRecordingTabId();
-    if (activeTabId !== tabId) return false;
-    try {
-      const tab = await chrome.tabs.get(tabId);
-      if (tab.status !== "complete") return false;
-    } catch {
-      // Tab closed; onRemoved handles cleanup.
-      return false;
-    }
-    return true;
-  };
-
-  if (!(await stillValid())) return;
-
-  let live = false;
   try {
-    const res = (await chrome.tabs.sendMessage(tabId, {
-      type: "TEACHONCE_PING_RECORDER",
-    } satisfies ExtensionMessage)) as { live?: boolean } | undefined;
-    live = res?.live === true;
+    await syncStateFromDb();
   } catch {
-    // No content script responded on a tab that has finished loading.
-    live = false;
+    /* ignore startup db errors */
   }
-
-  if (live) return;
-  if (!(await stillValid())) return;
-
-  await resetRecordingForTabEvent(
-    "The recorded page reloaded or changed, so recording stopped.",
-  );
 }
-
-chrome.tabs.onRemoved.addListener((tabId) => {
-  void getRecordingTabId().then((activeTabId) => {
-    if (activeTabId !== null && tabId === activeTabId) {
-      void resetRecordingForTabEvent(
-        "The recorded tab was closed, so recording stopped.",
-      );
-    }
-  });
-});
-
-chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-  // Never stop a recording on an address change alone (hash / pushState).
-  if (changeInfo.status !== "loading" && changeInfo.status !== "complete") return;
-  void getRecordingTabId().then((activeTabId) => {
-    if (activeTabId === null || tabId !== activeTabId) return;
-    if (changeInfo.status === "loading") {
-      // Invalidate any in-flight liveness check from an earlier load.
-      navCheckSeq += 1;
-      return;
-    }
-    void verifyRecorderAliveAfterLoad(tabId);
-  });
-});
+void recoverOnStartup();
 
 chrome.runtime.onInstalled.addListener(() => {
-  void chrome.storage.local.set({ [STATE_STORAGE_KEY]: IDLE_STATE });
-  // The overlay is opt-out, not opt-in: default it on without clobbering a
-  // choice the user already made.
   void chrome.storage.local.get(ENABLED_STORAGE_KEY).then((v) => {
-    if (v[ENABLED_STORAGE_KEY] === undefined)
+    if (v[ENABLED_STORAGE_KEY] === undefined) {
       void chrome.storage.local.set({ [ENABLED_STORAGE_KEY]: true });
+    }
   });
-  // Clicking the toolbar icon opens the side panel (there is no popup).
   void chrome.sidePanel
     ?.setPanelBehavior?.({ openPanelOnActionClick: true })
     .catch(() => undefined);
-  // Also fires when an unpacked extension is reloaded.
   void injectIntoOpenTabs();
 });
 
-/**
- * Chrome only runs content scripts on pages loaded after install. Tabs already
- * open when the extension is installed, updated or reloaded get no toolbar —
- * or keep a dead one from the old version — until they are reloaded, which is
- * exactly where a person first tries it. Put a live one in every open page.
- */
 async function injectIntoOpenTabs(): Promise<void> {
   const files = chrome.runtime.getManifest().content_scripts?.[0]?.js ?? [];
   if (!files.length) return;
@@ -247,201 +230,29 @@ async function injectIntoOpenTabs(): Promise<void> {
       t.id == null
         ? undefined
         : chrome.scripting
-            .executeScript({ target: { tabId: t.id }, files })
-            .catch(() => undefined), // pages Chrome protects, e.g. the Web Store
+            .executeScript({ target: { tabId: t.id, allFrames: true }, files })
+            .catch(() => undefined),
     ),
   );
 }
 
-chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
-  const msg = raw as ExtensionMessage;
+async function broadcastToAllTabs(msg: ExtensionMessage): Promise<void> {
+  const tabs = await chrome.tabs
+    .query({ url: ["http://*/*", "https://*/*"] })
+    .catch(() => [] as chrome.tabs.Tab[]);
+  await Promise.all(
+    tabs.map((t) =>
+      t.id == null
+        ? undefined
+        : chrome.tabs.sendMessage(t.id, msg).catch(() => undefined),
+    ),
+  );
+}
 
-  switch (msg.type) {
-    case "TEACHONCE_START": {
-      startRecording(msg.workflowName).then(sendResponse, (e: unknown) =>
-        sendResponse({ ok: false, error: errorMessage(e) }),
-      );
-      return true; // async response
-    }
-
-    case "TEACHONCE_RENAME_PHASE": {
-      void Promise.all([getRecordingTabId(), getLastRecorderStatus()]).then(
-        ([activeTabId, status]) => {
-          if (activeTabId !== null && status !== "idle") {
-            forwardToRecordingTab(msg).then(sendResponse, () =>
-              sendResponse({ ok: false }),
-            );
-          } else {
-            renameStoredPhase(msg.id, msg.title).then(sendResponse, (e: unknown) =>
-              sendResponse({ ok: false, error: errorMessage(e) }),
-            );
-          }
-        },
-      );
-      return true;
-    }
-
-    case "TEACHONCE_STOP":
-    case "TEACHONCE_PHASE_CUT":
-    case "TEACHONCE_CAPTURE":
-    case "TEACHONCE_RERECORD":
-    case "TEACHONCE_CANCEL_RERECORD": {
-      forwardToRecordingTab(msg).then(sendResponse, () => sendResponse({ ok: false }));
-      return true;
-    }
-
-    case "TEACHONCE_DISCARD_RECORDING": {
-      discardRecording(msg.sessionId).then(sendResponse, (e: unknown) =>
-        sendResponse({ ok: false, error: errorMessage(e) }),
-      );
-      return true;
-    }
-
-    case "TEACHONCE_DOWNLOAD_UNSAVED": {
-      const filename =
-        typeof msg.filename === "string" && msg.filename.length > 0
-          ? msg.filename
-          : `teachonce-unsaved-NOT-REDACTED-${msg.session.id}.json`;
-      downloadSessionViaOffscreen(msg.session, filename).then(
-        () => sendResponse({ ok: true, filename }),
-        (e: unknown) => sendResponse({ ok: false, error: errorMessage(e) }),
-      );
-      return true;
-    }
-
-    case "TEACHONCE_UPLOAD_SESSION": {
-      startSendFlow(msg.sessionId).then(sendResponse, (e: unknown) =>
-        sendResponse({
-          phase: "failed",
-          sessionId: msg.sessionId,
-          error: errorMessage(e),
-        } satisfies SendState),
-      );
-      return true; // async response
-    }
-
-    case "TEACHONCE_QUERY_STATE": {
-      void chrome.storage.local
-        .get(STATE_STORAGE_KEY)
-        .then((v) => sendResponse(v[STATE_STORAGE_KEY] ?? IDLE_STATE));
-      return true;
-    }
-
-    case "TEACHONCE_STATE": {
-      // From the content script — mirror into storage for the side panel.
-      // Never duplicate screenshot thumbnails in STATE_STORAGE_KEY; the side
-      // panel reads thumbnails straight from SESSION_STORAGE_KEY.
-      const nextState = msg.state;
-      const senderTabId = sender.tab?.id;
-      const applyState = (prevStatus: RecorderState["status"]) => {
-        lastRecorderStatus = nextState.status;
-        const slimState: RecorderState = {
-          ...nextState,
-          phases: nextState.phases.map((p) => ({ ...p, thumbs: [] })),
-        };
-        const updates: Record<string, unknown> = {
-          [STATE_STORAGE_KEY]: slimState,
-        };
-        // Clear previous send outcome and tab notice when a new recording starts.
-        if (prevStatus === "idle" && nextState.status !== "idle") {
-          recordingEpoch += 1;
-          updates[SEND_STATE_STORAGE_KEY] = IDLE_SEND_STATE;
-          void chrome.storage.local.remove(NOTICE_STORAGE_KEY);
-        }
-        void chrome.storage.local.set(updates);
-        if (nextState.status !== "idle") {
-          void setRecordingTabId(senderTabId ?? recordingTabId);
-        }
-      };
-      if (lastRecorderStatus !== null) {
-        applyState(lastRecorderStatus);
-      } else {
-        const stateEpoch = recordingEpoch;
-        void getLastRecorderStatus().then((prevStatus) => {
-          if (stateEpoch !== recordingEpoch) return;
-          applyState(prevStatus);
-        });
-      }
-      return false;
-    }
-
-    case "TEACHONCE_SESSION": {
-      recordingEpoch += 1;
-      navCheckSeq += 1;
-      void setRecordingTabId(null);
-      lastRecorderStatus = "idle";
-      const s = msg.session;
-      const phases = buildPhasesFromSession(s);
-      saveNewSession(s, phases).then(
-        () => sendResponse({ ok: true }),
-        async (e: unknown) => {
-          await rebuildStateFromStorage(chrome.storage.local, IDLE_STATE, {
-            notice: (hasSession) =>
-              hasSession
-                ? "Your new recording could not be saved. This is your earlier recording."
-                : "Your new recording could not be saved.",
-          }).catch(() => undefined);
-          sendResponse({ ok: false, error: errorMessage(e) });
-        },
-      );
-      return true; // async response — content script always gets an answer
-    }
-
-    default:
-      return false;
+async function findActiveTab(senderTab?: chrome.tabs.Tab): Promise<chrome.tabs.Tab | undefined> {
+  if (senderTab?.id != null && senderTab.url && RECORDABLE.test(senderTab.url)) {
+    return senderTab;
   }
-});
-
-/**
- * The content script asks the background to grab a screenshot it cannot take
- * itself.
- *
- * `captureVisibleTab` photographs whichever tab is *visible* in the window — not
- * the tab that asked. If the recorded tab has been backgrounded (the user
- * switched tabs, or another window took focus) the shot would silently be of
- * someone else's page, so refuse instead of capturing the wrong thing.
- */
-chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
-  if ((raw as { type?: string })?.type !== "TEACHONCE_CAPTURE_SHOT") return false;
-  const tabId = sender.tab?.id;
-  const windowId = sender.tab?.windowId;
-  if (tabId == null || windowId == null) {
-    sendResponse({ dataUrl: null, error: "No tab to capture." });
-    return true;
-  }
-  chrome.tabs
-    .get(tabId)
-    .then((tab) => {
-      if (!tab.active)
-        throw new Error(
-          "The recorded tab is not in front — bring it back to capture this step.",
-        );
-      return chrome.windows.get(windowId).then((win) => {
-        if (win.focused === false)
-          throw new Error(
-            "The recorded window is not focused — click it and capture again.",
-          );
-        return chrome.tabs.captureVisibleTab(windowId, { format: "jpeg", quality: 55 });
-      });
-    })
-    .then((dataUrl) => sendResponse({ dataUrl }))
-    .catch((e: Error) => sendResponse({ dataUrl: null, error: e.message }));
-  return true;
-});
-
-/* ------------------------------------------------------------------ */
-
-const RECORDABLE = /^https?:/i;
-
-/**
- * The web page tab to record.
- *
- * A service worker has no "current window", so `currentWindow: true` can
- * legitimately return nothing — try `lastFocusedWindow` first. And the active
- * tab is not always recordable (a chrome:// page, or the side panel rendered as
- * a tab in tests), so fall back to the most recently used http(s) tab.
- */
-async function findActiveTab(): Promise<chrome.tabs.Tab | undefined> {
   const recordable = (tabs: chrome.tabs.Tab[]) =>
     tabs.filter((t) => t.id != null && t.url && RECORDABLE.test(t.url));
 
@@ -466,196 +277,342 @@ async function findActiveTab(): Promise<chrome.tabs.Tab | undefined> {
   return undefined;
 }
 
-/**
- * Content scripts are only injected when a page loads. A tab that was already
- * open when the extension was installed or reloaded has none, so inject the
- * declared content script on demand before giving up.
- */
-async function ensureContentScript(tabId: number): Promise<void> {
-  const files = chrome.runtime.getManifest().content_scripts?.[0]?.js ?? [];
-  if (!files.length) throw new Error("No content script declared in the manifest.");
-  await chrome.scripting.executeScript({ target: { tabId }, files });
-}
+async function stopFramesAndWait(recordingId: string): Promise<number> {
+  const targets = new Map<string, { tabId: number; frameId: number }>();
 
-/**
- * The injected script loads a module, reads storage and mounts React before it
- * listens, so the first message can arrive too early. A fixed 350ms wait lost
- * that race on heavier pages; retry for up to ~3s instead.
- */
-async function sendWhenReady(tabId: number, msg: ExtensionMessage): Promise<void> {
-  let last: unknown;
-  for (let i = 0; i < 12; i++) {
-    try {
-      await chrome.tabs.sendMessage(tabId, msg);
-      return;
-    } catch (e) {
-      last = e;
-      await new Promise((r) => setTimeout(r, 250));
+  const tracked = knownFrames.get(recordingId);
+  if (tracked) {
+    for (const [k, v] of tracked) targets.set(k, v);
+  }
+
+  const metas = await listStreamMetas(recordingId).catch(() => []);
+  for (const m of metas) {
+    targets.set(`${m.tabId}:${m.frameId}`, { tabId: m.tabId, frameId: m.frameId });
+  }
+
+  const openTabs = await chrome.tabs
+    .query({ url: ["http://*/*", "https://*/*"] })
+    .catch(() => [] as chrome.tabs.Tab[]);
+  for (const t of openTabs) {
+    if (t.id != null) {
+      const key = `${t.id}:0`;
+      if (!targets.has(key)) targets.set(key, { tabId: t.id, frameId: 0 });
     }
   }
-  throw last;
+
+  const msg: ExtensionMessage = {
+    type: "TEACHONCE_RECORDING_STOPPED",
+    recordingId,
+  };
+
+  if (targets.size === 0) return 0;
+
+  let unanswered = 0;
+  const pending = [...targets.values()].map(({ tabId, frameId }) => {
+    let answered = false;
+    const req = chrome.tabs
+      .sendMessage(tabId, msg, { frameId })
+      .then(() => {
+        answered = true;
+      })
+      .catch(() => {
+        // Tab or frame navigated away / closed; its pagehide already flushed.
+        answered = true;
+      });
+    return { req, isAnswered: () => answered };
+  });
+
+  await Promise.race([
+    Promise.all(pending.map((p) => p.req)),
+    new Promise<void>((resolve) => setTimeout(resolve, STOP_FLUSH_TIMEOUT_MS)),
+  ]);
+
+  for (const p of pending) {
+    if (!p.isAnswered()) unanswered += 1;
+  }
+  return unanswered;
 }
 
 async function startRecording(
   workflowName?: string,
-): Promise<{ ok: boolean; error?: string }> {
-  const tab = await findActiveTab();
-  if (!tab?.id) {
-    return {
-      ok: false,
-      error:
-        "Open a normal http(s) page in the active tab first — Chrome pages and the Web Store can't be recorded.",
+): Promise<{ ok: boolean; error?: string; recordingId?: string }> {
+  if (startInFlight) return startInFlight;
+  startInFlight = (async () => {
+    const existing = await getActiveRecording();
+    if (existing) {
+      return { ok: true, recordingId: existing.id };
+    }
+
+    const startedAt = Date.now();
+    const recordingId = uid();
+    const rec: StoredRecording = {
+      id: recordingId,
+      version: "1.0",
+      workflowName: workflowName?.trim() || "Untitled task",
+      href: "",
+      status: "recording",
+      startedAt,
+      endedAt: null,
+      phases: [{ id: uid(), at: startedAt, title: "Open the first screen" }],
+      customEvents: [],
+      rawBytes: 0,
+      eventCount: 0,
+      batchWarnings: [],
+      privacy: { ...PRIVACY_DEFAULTS },
     };
-  }
 
-  startsInFlight += 1;
-  recordingEpoch += 1;
-  navCheckSeq += 1;
-  await setRecordingTabId(tab.id);
-  const msg = { type: "TEACHONCE_START", workflowName } satisfies ExtensionMessage;
+    await createRecording(rec);
+    ensureDurationWatch(startedAt);
 
-  try {
-    try {
-      await chrome.tabs.sendMessage(tab.id, msg);
+    await chrome.storage.local.remove(NOTICE_STORAGE_KEY);
+    await chrome.storage.local.set({
+      [SEND_STATE_STORAGE_KEY]: IDLE_SEND_STATE,
+      [STATE_STORAGE_KEY]: await buildStateFromRecording(rec),
+    });
+
+    // Ensure open tabs have the content script in all frames, then notify them.
+    await injectIntoOpenTabs();
+    await broadcastToAllTabs({
+      type: "TEACHONCE_RECORDING_STARTED",
+      recordingId,
+      workflowName: rec.workflowName,
+      startedAt,
+    });
+
+    return { ok: true, recordingId };
+  })().finally(() => {
+    startInFlight = null;
+  });
+  return startInFlight;
+}
+
+async function stopRecording(
+  stopReason?: "duration_limit" | "size_limit",
+): Promise<{ ok: boolean; error?: string; recordingId?: string }> {
+  if (stopInFlight) return stopInFlight;
+  stopInFlight = (async () => {
+    const active = await getActiveRecording();
+    if (!active) {
+      await syncStateFromDb();
+      return { ok: false, error: "No recording is running." };
+    }
+
+    stopDurationWatch();
+    const endedAt = Date.now();
+
+    // Ask every known frame of every tab to flush its final batch and reply.
+    // Wait at most 3 seconds.
+    const unansweredFrames = await stopFramesAndWait(active.id);
+    knownFrames.delete(active.id);
+
+    // Mark stopped after flush wait so final batches are accepted.
+    const updated = await updateRecording(active.id, (rec) => {
+      rec.status = "stopped";
+      rec.endedAt = endedAt;
+      if (stopReason) rec.stopReason = stopReason;
+      return rec;
+    });
+    const finalRec = updated ?? { ...active, status: "stopped" as const, endedAt, stopReason };
+
+    // Drop streams with no trusted user click/input without reading their batches.
+    const hosts = await pruneNonInteractedStreams(finalRec.id);
+    // Delete any older raw recordings now that this new recording is saved.
+    await deleteOtherRecordings(finalRec.id);
+
+    const state = await buildStateFromRecording(finalRec);
+    state.status = "idle";
+    state.startedAt = null;
+    state.activePhaseId = null;
+    state.hosts = hosts;
+
+    await chrome.storage.local.remove(CLEANED_SESSION_STORAGE_KEY);
+    const updates: Record<string, unknown> = {
+      [SAVED_SESSION_ID_KEY]: finalRec.id,
+      [STATE_STORAGE_KEY]: state,
+      [SEND_STATE_STORAGE_KEY]: IDLE_SEND_STATE,
+    };
+
+    const noticeParts: string[] = [];
+    if (stopReason === "duration_limit") {
+      noticeParts.push(
+        "Recording reached the 60-minute limit and stopped. What was recorded is saved.",
+      );
+    } else if (stopReason === "size_limit") {
+      noticeParts.push(
+        "Recording reached the 200 MB limit and stopped. What was recorded is saved.",
+      );
+    }
+    if (unansweredFrames > 0) {
+      noticeParts.push(
+        `${unansweredFrames} frame${unansweredFrames === 1 ? "" : "s"} did not answer before stopping — the very last events may be missing.`,
+      );
+    }
+    if (noticeParts.length > 0) {
+      updates[NOTICE_STORAGE_KEY] = noticeParts.join(" ");
+    } else {
       await chrome.storage.local.remove(NOTICE_STORAGE_KEY);
-      await chrome.storage.local.set({ [SEND_STATE_STORAGE_KEY]: IDLE_SEND_STATE });
-      return { ok: true };
-    } catch {
-      // Not injected yet — inject, then retry once.
     }
 
-    try {
-      await ensureContentScript(tab.id);
-      await sendWhenReady(tab.id, msg);
-      await chrome.storage.local.remove(NOTICE_STORAGE_KEY);
-      await chrome.storage.local.set({ [SEND_STATE_STORAGE_KEY]: IDLE_SEND_STATE });
-      return { ok: true };
-    } catch (e) {
-      await setRecordingTabId(null);
-      await rebuildStateFromStorage(chrome.storage.local, IDLE_STATE);
-      return {
-        ok: false,
-        error: `Could not attach to “${tab.title ?? tab.url}”. Reload that tab and try again. (${
-          e instanceof Error ? e.message : String(e)
-        })`,
-      };
-    }
-  } finally {
-    startsInFlight -= 1;
-  }
+    await chrome.storage.local.set(updates);
+    return { ok: true, recordingId: finalRec.id };
+  })().finally(() => {
+    stopInFlight = null;
+  });
+  return stopInFlight;
 }
 
-async function forwardToRecordingTab(
-  msg: ExtensionMessage,
-): Promise<{ ok: boolean; error?: string }> {
-  const activeTabId = await getRecordingTabId();
-  const tabId = activeTabId ?? (await findActiveTab())?.id;
-  if (tabId == null) {
-    if (msg.type === "TEACHONCE_STOP") {
-      await resetRecordingForTabEvent(
-        "No live recorder was found to stop.",
-      );
-    }
-    return { ok: false, error: "No tab is being recorded." };
-  }
-  try {
-    const res = (await chrome.tabs.sendMessage(tabId, msg)) as
-      | { live?: boolean }
-      | undefined;
-    if (msg.type === "TEACHONCE_STOP" && res?.live !== true) {
-      await resetRecordingForTabEvent(
-        "No recording was running in this tab.",
-      );
-      return { ok: false, error: "No recording was running in this tab." };
-    }
-    return { ok: true };
-  } catch (e) {
-    if (msg.type === "TEACHONCE_STOP") {
-      await resetRecordingForTabEvent(
-        "Could not reach the recorder to stop.",
-      );
-    }
-    return { ok: false, error: errorMessage(e) };
-  }
+async function handlePhaseCut(): Promise<{ ok: boolean; error?: string }> {
+  const active = await getActiveRecording();
+  if (!active) return { ok: false, error: "No recording is running." };
+
+  const at = Date.now();
+  const marker: PhaseMarker = {
+    id: uid(),
+    at,
+    title: `Phase ${active.phases.length + 1}`,
+  };
+  const updated = await updateRecording(active.id, (rec) => {
+    rec.phases.push(marker);
+    rec.customEvents.push({
+      type: RRWEB_EVENT_CUSTOM,
+      timestamp: at,
+      data: { tag: "teachonce-phase-cut", payload: { id: marker.id, title: marker.title } },
+    });
+    return rec;
+  });
+  if (!updated) return { ok: false, error: "No recording is running." };
+
+  await mirrorState(await buildStateFromRecording(updated));
+  return { ok: true };
 }
 
-/* ------------------------------------------------------------------ */
-
-async function saveNewSession(
-  session: RecordedSession,
-  phases: RecorderState["phases"],
-): Promise<void> {
-  await saveNewSessionToStorage(
-    chrome.storage.local,
-    session,
-    phases,
-    IDLE_STATE,
-  );
-  await chrome.storage.local.remove(NOTICE_STORAGE_KEY);
-}
-
-async function renameStoredPhase(
+async function handleRenamePhase(
   phaseId: string,
   title: string,
 ): Promise<{ ok: boolean; error?: string }> {
   const trimmed = title.trim();
   if (!trimmed) return { ok: false, error: "Phase title cannot be empty." };
-  const store = await chrome.storage.local.get([
-    SESSION_STORAGE_KEY,
-    STATE_STORAGE_KEY,
-  ]);
-  const session = store[SESSION_STORAGE_KEY] as RecordedSession | undefined;
-  const state = (store[STATE_STORAGE_KEY] as RecorderState | undefined) ?? IDLE_STATE;
 
-  if (!session) {
-    return { ok: false, error: "No saved recording to rename." };
-  }
+  const active = await getActiveRecording();
+  const target = active ?? (await getLatestStoppedRecording());
+  if (!target) return { ok: false, error: "No recording to rename." };
 
-  const nextPhases = session.phases.map((p) =>
-    p.id === phaseId ? { ...p, title: trimmed } : p,
-  );
-  const nextSession: RecordedSession = { ...session, phases: nextPhases };
-  const nextState: RecorderState = {
-    ...state,
-    phases: state.phases.map((p) =>
-      p.id === phaseId ? { ...p, title: trimmed } : p,
-    ),
-  };
-
-  await chrome.storage.local.set({
-    [SESSION_STORAGE_KEY]: nextSession,
-    [STATE_STORAGE_KEY]: nextState,
+  const updated = await updateRecording(target.id, (rec) => {
+    rec.phases = rec.phases.map((p) => (p.id === phaseId ? { ...p, title: trimmed } : p));
+    return rec;
   });
+  if (!updated) return { ok: false, error: "No recording to rename." };
+
+  await mirrorState(await buildStateFromRecording(updated));
   return { ok: true };
 }
 
-async function discardRecording(
-  sessionId: string,
-): Promise<{ ok: boolean; error?: string }> {
-  const [activeTabId, status] = await Promise.all([
-    getRecordingTabId(),
-    getLastRecorderStatus(),
-  ]);
-  if (activeTabId !== null || status !== "idle") {
-    return {
-      ok: false,
-      error: "Stop the current recording before discarding.",
-    };
+async function captureVisibleForTab(
+  tabId: number,
+  windowId: number,
+): Promise<{ dataUrl: string; viewport: { width: number; height: number } | null }> {
+  const tab = await chrome.tabs.get(tabId);
+  if (!tab.active) {
+    throw new Error("The recorded tab is not in front — bring it back to capture this step.");
   }
-  const result = await discardSessionFromStorage(
-    chrome.storage.local,
-    sessionId,
-    IDLE_STATE,
-  );
-  if (!result.deleted) {
-    return {
-      ok: false,
-      error:
-        result.reason === "running"
-          ? "Stop the current recording before discarding."
-          : "No matching recording found to discard.",
-    };
+  const win = await chrome.windows.get(windowId);
+  if (win.focused === false) {
+    throw new Error("The recorded window is not focused — click it and capture again.");
   }
+  const dataUrl = await chrome.tabs.captureVisibleTab(windowId, { format: "jpeg", quality: 55 });
+  const viewport =
+    typeof tab.width === "number" &&
+    tab.width > 0 &&
+    typeof tab.height === "number" &&
+    tab.height > 0
+      ? { width: tab.width, height: tab.height }
+      : null;
+  return { dataUrl, viewport };
+}
+
+async function saveCapture(
+  rec: StoredRecording,
+  tabId: number,
+  dataUrl: string,
+  viewport: { width: number; height: number } | null,
+): Promise<string> {
+  const at = Date.now();
+  const captureId = uid();
+  const currentPhase = rec.phases[rec.phases.length - 1];
+  const phaseId = currentPhase?.id ?? "";
+
+  await addCapture({
+    id: captureId,
+    recordingId: rec.id,
+    at,
+    phaseId,
+    thumb: dataUrl,
+    meta: {
+      tabId,
+      viewport,
+    },
+  });
+
+  const updated = await updateRecording(rec.id, (r) => {
+    r.customEvents.push({
+      type: RRWEB_EVENT_CUSTOM,
+      timestamp: at,
+      data: { tag: "teachonce-capture", payload: { id: captureId, phaseId } },
+    });
+    return r;
+  });
+  if (updated) {
+    await mirrorState(await buildStateFromRecording(updated));
+  }
+
+  return captureId;
+}
+
+async function handleCapture(
+  senderTab?: chrome.tabs.Tab,
+): Promise<{ ok: boolean; error?: string; captureId?: string }> {
+  const active = await getActiveRecording();
+  if (!active) return { ok: false, error: "No recording is running." };
+
+  const tab = await findActiveTab(senderTab);
+  if (!tab?.id || tab.windowId == null) {
+    return { ok: false, error: "No tab to capture." };
+  }
+
+  try {
+    const { dataUrl, viewport } = await captureVisibleForTab(tab.id, tab.windowId);
+    const captureId = await saveCapture(active, tab.id, dataUrl, viewport);
+    return { ok: true, captureId };
+  } catch (e) {
+    return { ok: false, error: errorMessage(e) };
+  }
+}
+
+async function discardRecording(sessionId: string): Promise<{ ok: boolean; error?: string }> {
+  const active = await getActiveRecording();
+  if (active) {
+    return { ok: false, error: "Stop the current recording before discarding." };
+  }
+
+  const store = await chrome.storage.local.get([SAVED_SESSION_ID_KEY, CLEANED_SESSION_STORAGE_KEY]);
+  const savedId = store[SAVED_SESSION_ID_KEY] as string | undefined;
+  if (!sessionId || savedId !== sessionId) {
+    return { ok: false, error: "No matching recording found to discard." };
+  }
+
+  await deleteRecording(sessionId);
+
+  const cleaned = store[CLEANED_SESSION_STORAGE_KEY] as RecordedSession | undefined;
+  const toRemove = [SAVED_SESSION_ID_KEY];
+  if (!cleaned || cleaned.id === sessionId) {
+    toRemove.push(CLEANED_SESSION_STORAGE_KEY);
+  }
+  await chrome.storage.local.remove(toRemove);
+  await chrome.storage.local.remove(NOTICE_STORAGE_KEY);
+  await chrome.storage.local.set({
+    [SEND_STATE_STORAGE_KEY]: IDLE_SEND_STATE,
+    [STATE_STORAGE_KEY]: IDLE_STATE,
+  });
   return { ok: true };
 }
 
@@ -668,11 +625,26 @@ function startSendFlow(expectedSessionId: string): Promise<SendState> {
       return store[CLEANED_SESSION_STORAGE_KEY] as RecordedSession | undefined;
     },
     clearSessionsAfterUpload: async (uploadedSessionId) => {
-      await clearSessionsAfterUploadInStorage(
-        chrome.storage.local,
-        uploadedSessionId,
-        IDLE_STATE,
-      );
+      await deleteRecording(uploadedSessionId);
+      const store = await chrome.storage.local.get([
+        SAVED_SESSION_ID_KEY,
+        CLEANED_SESSION_STORAGE_KEY,
+      ]);
+      const savedId = store[SAVED_SESSION_ID_KEY] as string | undefined;
+      const cleaned = store[CLEANED_SESSION_STORAGE_KEY] as RecordedSession | undefined;
+      const toRemove: string[] = [];
+      if (!cleaned || cleaned.id === uploadedSessionId) {
+        toRemove.push(CLEANED_SESSION_STORAGE_KEY);
+      }
+      if (!savedId || savedId === uploadedSessionId) {
+        toRemove.push(SAVED_SESSION_ID_KEY);
+      }
+      if (toRemove.length > 0) {
+        await chrome.storage.local.remove(toRemove);
+      }
+      if (!savedId || savedId === uploadedSessionId) {
+        await mirrorState(IDLE_STATE);
+      }
     },
     saveState: async (state) => {
       await chrome.storage.local.set({ [SEND_STATE_STORAGE_KEY]: state });
@@ -694,28 +666,188 @@ function startSendFlow(expectedSessionId: string): Promise<SendState> {
   return p;
 }
 
-// Allow the extension review page to download the cleaned recording via offscreen Blob URL.
-chrome.runtime.onMessage.addListener((raw, _sender, sendResponse) => {
-  const msg = raw as { type?: string; filename?: string } | undefined;
-  if (msg?.type !== "TEACHONCE_DOWNLOAD_CLEANED") return false;
-  chrome.storage.local
-    .get(CLEANED_SESSION_STORAGE_KEY)
-    .then(async (store) => {
-      const cleaned = store[CLEANED_SESSION_STORAGE_KEY] as RecordedSession | undefined;
-      if (!cleaned) {
-        throw new Error("No cleaned recording found in storage.");
+chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
+  const msg = raw as ExtensionMessage | { type?: string; filename?: string };
+  if (!msg || typeof msg.type !== "string") return false;
+
+  switch (msg.type) {
+    case "TEACHONCE_START": {
+      startRecording((msg as { workflowName?: string }).workflowName).then(
+        sendResponse,
+        (e: unknown) => sendResponse({ ok: false, error: errorMessage(e) }),
+      );
+      return true;
+    }
+
+    case "TEACHONCE_STOP": {
+      stopRecording().then(sendResponse, (e: unknown) =>
+        sendResponse({ ok: false, error: errorMessage(e) }),
+      );
+      return true;
+    }
+
+    case "TEACHONCE_PHASE_CUT": {
+      handlePhaseCut().then(sendResponse, (e: unknown) =>
+        sendResponse({ ok: false, error: errorMessage(e) }),
+      );
+      return true;
+    }
+
+    case "TEACHONCE_CAPTURE": {
+      handleCapture(sender.tab).then(sendResponse, (e: unknown) =>
+        sendResponse({ ok: false, error: errorMessage(e) }),
+      );
+      return true;
+    }
+
+    case "TEACHONCE_RENAME_PHASE": {
+      const m = msg as Extract<ExtensionMessage, { type: "TEACHONCE_RENAME_PHASE" }>;
+      handleRenamePhase(m.id, m.title).then(sendResponse, (e: unknown) =>
+        sendResponse({ ok: false, error: errorMessage(e) }),
+      );
+      return true;
+    }
+
+    case "TEACHONCE_QUERY_STATE": {
+      syncStateFromDb().then(sendResponse, () => sendResponse(IDLE_STATE));
+      return true;
+    }
+
+    case "TEACHONCE_QUERY_RECORDING": {
+      getActiveRecording().then(
+        (rec) => {
+          if (!rec) {
+            sendResponse({ active: false });
+          } else {
+            if (sender.tab?.id != null) {
+              recordKnownFrame(rec.id, sender.tab.id, sender.frameId ?? 0);
+            }
+            sendResponse({
+              active: true,
+              recordingId: rec.id,
+              workflowName: rec.workflowName,
+              startedAt: rec.startedAt,
+            });
+          }
+        },
+        () => sendResponse({ active: false }),
+      );
+      return true;
+    }
+
+    case "TEACHONCE_STREAM_BATCH": {
+      const m = msg as Extract<ExtensionMessage, { type: "TEACHONCE_STREAM_BATCH" }>;
+      const tabId = sender.tab?.id;
+      const frameId = sender.frameId ?? 0;
+      if (tabId == null) {
+        sendResponse({ accepted: false, status: "ignored" });
+        return false;
       }
-      const filename =
-        typeof msg.filename === "string" && msg.filename.length > 0
-          ? msg.filename
-          : `teachonce-recording-${cleaned.id}.json`;
-      await downloadSessionViaOffscreen(cleaned, filename);
-      sendResponse({ ok: true, filename });
-    })
-    .catch((e: unknown) => {
-      sendResponse({ ok: false, error: errorMessage(e) });
-    });
-  return true;
+      recordKnownFrame(m.recordingId, tabId, frameId);
+      // Always prefer the tab's top-page origin (sender.tab.url) so cross-origin
+      // iframes never leak their own origin into Meta.href.
+      const tabOrigin = sender.tab?.url ? toOrigin(sender.tab.url) : "";
+      const topOrigin = tabOrigin || (frameId === 0 ? toOrigin(m.topOrigin) : "");
+      const host = originToHost(topOrigin);
+
+      appendStreamBatch({
+        recordingId: m.recordingId,
+        streamId: m.streamId,
+        tabId,
+        frameId,
+        topOrigin,
+        host,
+        seq: m.seq,
+        events: Array.isArray(m.events) ? m.events : [],
+        interacted: Boolean(m.interacted),
+        startedAt: typeof m.startedAt === "number" ? m.startedAt : Date.now(),
+      }).then(
+        async (res) => {
+          if (res.warning) {
+            console.warn("[TeachOnce] Stream batch sequence warning:", res.warning);
+          }
+          if (res.hitDurationLimit) {
+            await stopRecording("duration_limit");
+          } else if (res.hitSizeLimit) {
+            await stopRecording("size_limit");
+          } else if (res.accepted) {
+            const active = await getActiveRecording();
+            if (active) {
+              const st = await buildStateFromRecording(active);
+              await mirrorState(st);
+            }
+          }
+          sendResponse({ accepted: res.accepted, status: res.status });
+        },
+        (e: unknown) => {
+          console.warn("[TeachOnce] Failed to store stream batch:", errorMessage(e));
+          sendResponse({ accepted: false, status: "ignored" });
+        },
+      );
+      return true;
+    }
+
+    case "TEACHONCE_CAPTURE_SHOT": {
+      const tabId = sender.tab?.id;
+      const windowId = sender.tab?.windowId;
+      if (tabId == null || windowId == null) {
+        sendResponse({ dataUrl: null, error: "No tab to capture." });
+        return true;
+      }
+      (async () => {
+        const active = await getActiveRecording();
+        const { dataUrl, viewport } = await captureVisibleForTab(tabId, windowId);
+        if (active) {
+          await saveCapture(active, tabId, dataUrl, viewport);
+        }
+        return { dataUrl };
+      })().then(sendResponse, (e: unknown) =>
+        sendResponse({ dataUrl: null, error: errorMessage(e) }),
+      );
+      return true;
+    }
+
+    case "TEACHONCE_DISCARD_RECORDING": {
+      const m = msg as Extract<ExtensionMessage, { type: "TEACHONCE_DISCARD_RECORDING" }>;
+      discardRecording(m.sessionId).then(sendResponse, (e: unknown) =>
+        sendResponse({ ok: false, error: errorMessage(e) }),
+      );
+      return true;
+    }
+
+    case "TEACHONCE_UPLOAD_SESSION": {
+      const m = msg as Extract<ExtensionMessage, { type: "TEACHONCE_UPLOAD_SESSION" }>;
+      startSendFlow(m.sessionId).then(sendResponse, (e: unknown) =>
+        sendResponse({
+          phase: "failed",
+          sessionId: m.sessionId,
+          error: errorMessage(e),
+        } satisfies SendState),
+      );
+      return true;
+    }
+
+    case "TEACHONCE_DOWNLOAD_CLEANED": {
+      const filenameArg = (msg as { filename?: string }).filename;
+      chrome.storage.local
+        .get(CLEANED_SESSION_STORAGE_KEY)
+        .then(async (store) => {
+          const cleaned = store[CLEANED_SESSION_STORAGE_KEY] as RecordedSession | undefined;
+          if (!cleaned) throw new Error("No cleaned recording found in storage.");
+          const filename =
+            typeof filenameArg === "string" && filenameArg.length > 0
+              ? filenameArg
+              : `teachonce-recording-${cleaned.id}.json`;
+          await downloadSessionViaOffscreen(cleaned, filename);
+          sendResponse({ ok: true, filename });
+        })
+        .catch((e: unknown) => sendResponse({ ok: false, error: errorMessage(e) }));
+      return true;
+    }
+
+    default:
+      return false;
+  }
 });
 
 async function ensureOffscreenDocument(): Promise<void> {
@@ -764,19 +896,15 @@ function waitForDownload(downloadId: number): Promise<void> {
 
     chrome.downloads.onChanged.addListener(onChanged);
 
-    // Handle the rare case where the download finished before the listener attached.
     void chrome.downloads.search({ id: downloadId }).then(
       (items) => {
         const item = items[0];
         if (!item) return;
-        if (item.state === "complete") {
-          finish();
-        } else if (item.state === "interrupted") {
+        if (item.state === "complete") finish();
+        else if (item.state === "interrupted") {
           finish(
             new Error(
-              item.error
-                ? `Download interrupted: ${item.error}`
-                : "Download was interrupted.",
+              item.error ? `Download interrupted: ${item.error}` : "Download was interrupted.",
             ),
           );
         }

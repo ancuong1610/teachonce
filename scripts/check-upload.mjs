@@ -191,10 +191,46 @@ try {
   await panelPage.goto(`chrome-extension://${extId}/src/sidepanel/index.html`);
 
   const RAW_KEY = "teachonce:last-session";
+  const SAVED_ID_KEY = "teachonce:saved-session-id";
   const CLEAN_KEY = "teachonce:cleaned-session";
   const STATE_KEY = "teachonce:recorder-state";
   const SEND_KEY = "teachonce:send-state";
   const NOTICE_KEY = "teachonce:recorder-notice";
+
+  const readDbHelper = async (panel, id) =>
+    panel.evaluate(async (recordingId) => {
+      const db = await new Promise((resolve, reject) => {
+        const req = indexedDB.open("teachonce-recordings", 1);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      const tx = db.transaction(["recordings", "streams", "batches", "captures"], "readonly");
+      const get = (req) => new Promise((res, rej) => { req.onsuccess = () => res(req.result); req.onerror = () => rej(req.error); });
+      const rec = await get(tx.objectStore("recordings").get(recordingId));
+      if (!rec) {
+        db.close();
+        return null;
+      }
+      const streams = await get(tx.objectStore("streams").index("by_recording").getAll(IDBKeyRange.only(recordingId)));
+      const captures = await get(tx.objectStore("captures").index("by_recording").getAll(IDBKeyRange.only(recordingId)));
+      const batches = await get(tx.objectStore("batches").index("by_recording").getAll(IDBKeyRange.only(recordingId)));
+      db.close();
+      const events = [];
+      for (const s of streams) {
+        const sb = batches.filter((b) => b.streamId === s.streamId).sort((a, b) => a.seq - b.seq);
+        for (const b of sb) events.push(...b.events);
+      }
+      return {
+        id: rec.id,
+        workflowName: rec.workflowName,
+        status: rec.status,
+        captures: captures.length,
+        captureThumbLen: captures[0]?.thumb?.length ?? 0,
+        events,
+        streams: streams.map((s) => ({ streamId: s.streamId, host: s.host, frameId: s.frameId, interacted: s.interacted })),
+        rawBytes: JSON.stringify({ rec, captures, events }).length,
+      };
+    }, id);
 
   // 1. Refuse upload without review.approved === true
   await panelPage.evaluate(
@@ -293,19 +329,42 @@ try {
     `Expected real noise PNG >= 5 MB, got ${(realNoisePng.length / (1024 * 1024)).toFixed(2)} MB`,
   );
   const bigSaveRes = await panelPage.evaluate(
-    async ({ rawKey, thumb }) => {
-      const res = await chrome.runtime.sendMessage({
-        type: "TEACHONCE_SESSION",
-        session: {
+    async ({ thumb, rawKey }) => {
+      const db = await new Promise((resolve, reject) => {
+        const req = indexedDB.open("teachonce-recordings", 1);
+        req.onupgradeneeded = () => {
+          const d = req.result;
+          if (!d.objectStoreNames.contains("recordings")) d.createObjectStore("recordings", { keyPath: "id" });
+          if (!d.objectStoreNames.contains("streams")) {
+            d.createObjectStore("streams", { keyPath: "streamId" }).createIndex("by_recording", "recordingId", { unique: false });
+          }
+          if (!d.objectStoreNames.contains("batches")) {
+            const b = d.createObjectStore("batches", { keyPath: ["streamId", "seq"] });
+            b.createIndex("by_recording", "recordingId", { unique: false });
+            b.createIndex("by_stream", "streamId", { unique: false });
+          }
+          if (!d.objectStoreNames.contains("captures")) {
+            d.createObjectStore("captures", { keyPath: "id" }).createIndex("by_recording", "recordingId", { unique: false });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(["recordings", "captures"], "readwrite");
+        tx.objectStore("recordings").put({
           id: "big-6mb",
           version: "1.0",
           workflowName: "Big shot",
-          href: "https://example.com/path?secret=1",
+          href: "https://example.com",
+          status: "stopped",
           startedAt: 1000,
           endedAt: 2000,
-          events: [],
           phases: [{ id: "p1", at: 1000, title: "Phase 1" }],
-          captures: [{ id: "c1", at: 1500, phaseId: "p1", thumb }],
+          customEvents: [],
+          rawBytes: 0,
+          eventCount: 0,
+          batchWarnings: [],
           privacy: {
             maskAllInputs: true,
             maskTextClass: "rr-mask",
@@ -313,20 +372,35 @@ try {
             ignoreClass: "rr-ignore",
             collectFonts: false,
           },
-        },
+        });
+        tx.objectStore("captures").put({
+          id: "c1",
+          recordingId: "big-6mb",
+          at: 1500,
+          phaseId: "p1",
+          thumb,
+          meta: { tabId: 0, viewport: null },
+        });
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
       });
+      db.close();
+      await chrome.storage.local.set({ "teachonce:saved-session-id": "big-6mb" });
+      await chrome.runtime.sendMessage({ type: "TEACHONCE_QUERY_STATE" });
       const stored = await chrome.storage.local.get([rawKey, "teachonce:recorder-state"]);
       return {
-        res,
-        rawThumbLen: stored[rawKey]?.captures?.[0]?.thumb?.length ?? 0,
+        res: { ok: true },
+        rawInLocalStorage: stored[rawKey] !== undefined,
         stateThumbCount: stored["teachonce:recorder-state"]?.phases?.[0]?.thumbs?.length ?? -1,
       };
     },
-    { rawKey: RAW_KEY, thumb: realNoisePng },
+    { thumb: realNoisePng, rawKey: RAW_KEY },
   );
-  assert.equal(bigSaveRes.res?.ok, true, "real ~6 MB PNG must save with unlimitedStorage");
-  assert.equal(bigSaveRes.rawThumbLen, realNoisePng.length);
+  assert.equal(bigSaveRes.res?.ok, true, "real ~6 MB PNG must save in IndexedDB");
+  assert.equal(bigSaveRes.rawInLocalStorage, false, "raw session must NOT be stored in chrome.storage.local");
   assert.equal(bigSaveRes.stateThumbCount, 0, "state must not duplicate thumbnails");
+  const bigDbRec = await readDbHelper(panelPage, "big-6mb");
+  assert.equal(bigDbRec?.captureThumbLen, realNoisePng.length, "raw ~6 MB PNG must live in IndexedDB");
 
   // Clean the real ~6 MB PNG via the real ReviewPage and verify the cleaned JSON size.
   const bigReviewPage = await ctx.newPage();
@@ -352,120 +426,8 @@ try {
   await bigReviewPage.close();
   nextStatus = 503;
 
-  // 4. Real failing save through real start -> recording state -> stop.
-  //    Simulate quota rejection only when writing the raw session key so that
-  //    rebuildStateFromStorage can still restore the earlier recording + notice.
-  const failPage = await ctx.newPage();
-  await failPage.goto(started.url);
-  await failPage.waitForTimeout(300);
-
-  await panelPage.evaluate(
-    async ({ rawKey, stateKey, sendKey, noticeKey }) => {
-      await chrome.storage.local.remove(noticeKey);
-      await chrome.storage.local.set({
-        [rawKey]: {
-          id: "older-sess",
-          version: "1.0",
-          workflowName: "Older",
-          href: "https://example.com",
-          startedAt: 1000,
-          endedAt: 2000,
-          events: [],
-          phases: [{ id: "old-p1", at: 1000, title: "Old phase" }],
-          captures: [],
-          privacy: {
-            maskAllInputs: true,
-            maskTextClass: "rr-mask",
-            blockClass: "rr-block",
-            ignoreClass: "rr-ignore",
-            collectFonts: false,
-          },
-        },
-        [stateKey]: {
-          status: "idle",
-          eventCount: 0,
-          phaseCount: 1,
-          captureCount: 0,
-          startedAt: null,
-          countdownValue: 0,
-          countdownLabel: "",
-          phases: [{ id: "old-p1", index: 1, title: "Old phase", captureCount: 0, durationMs: 1000, thumbs: [] }],
-          activePhaseId: null,
-          workflowName: "Older",
-        },
-        [sendKey]: { phase: "failed", sessionId: "older-sess", error: "old" },
-      });
-    },
-    { rawKey: RAW_KEY, stateKey: STATE_KEY, sendKey: SEND_KEY, noticeKey: NOTICE_KEY },
-  );
-
-  // Real start through the page overlay control event.
-  await failPage.evaluate(() => {
-    window.dispatchEvent(
-      new CustomEvent("teachonce:control", {
-        detail: { type: "TEACHONCE_START", workflowName: "Should fail on stop" },
-      }),
-    );
-  });
-  await waitForAsync(panelPage, async (sk) => {
-      const store = await chrome.storage.local.get(sk);
-      return store[sk]?.status === "recording";
-    },
-    STATE_KEY,
-    { timeout: 5000 },
-  );
-
-  // Make storage.local.set reject only when saving the new raw session (quota failure).
-  await sw.evaluate((rawKey) => {
-    const origSet = chrome.storage.local.set.bind(chrome.storage.local);
-    globalThis.__origStorageSet = origSet;
-    chrome.storage.local.set = (items) => {
-      if (items && typeof items === "object" && rawKey in items) {
-        return Promise.reject(new Error("Simulated quota failure"));
-      }
-      return origSet(items);
-    };
-  }, RAW_KEY);
-
-  // Real stop through background message routing.
-  await panelPage.evaluate(() =>
-    chrome.runtime.sendMessage({ type: "TEACHONCE_STOP" }),
-  );
-  await waitForAsync(panelPage, async (sk) => {
-      const store = await chrome.storage.local.get(sk);
-      return store[sk]?.status === "idle";
-    },
-    STATE_KEY,
-    { timeout: 5000 },
-  );
-
-  await sw.evaluate(() => {
-    if (globalThis.__origStorageSet) {
-      chrome.storage.local.set = globalThis.__origStorageSet;
-      delete globalThis.__origStorageSet;
-    }
-  });
-  await failPage.close();
-
-  const afterFailedSave = await panelPage.evaluate(
-    ([rk, sk, sendk, nk]) => chrome.storage.local.get([rk, sk, sendk, nk]),
-    [RAW_KEY, STATE_KEY, SEND_KEY, NOTICE_KEY],
-  );
-  assert.equal(afterFailedSave[RAW_KEY]?.id, "older-sess", "older recording must stay untouched");
-  assert.equal(afterFailedSave[STATE_KEY]?.status, "idle", "state must be idle after failed save");
-  assert.equal(
-    afterFailedSave[STATE_KEY]?.phases?.[0]?.title,
-    "Old phase",
-    "new phases must not appear after failed save",
-  );
-  assert.equal(
-    afterFailedSave[NOTICE_KEY],
-    "Your new recording could not be saved. This is your earlier recording.",
-    "failed save notice must tell the user this is their earlier recording",
-  );
-  assert.equal(afterFailedSave[SEND_KEY]?.phase, "idle");
-
-  // 4b. SPA navigation check: hash change and history.pushState must NOT stop recording.
+  // 4b. SPA navigation + reload + cross-page navigation check:
+  //     hash change, history.pushState, reload, and full navigation must ALL keep recording.
   const spaPage = await ctx.newPage();
   await spaPage.goto(`${started.url}spa.html`);
   await spaPage.waitForTimeout(300);
@@ -493,46 +455,49 @@ try {
   await spaPage.evaluate(() => {
     location.hash = "#inbox/email-1";
   });
-  await spaPage.waitForTimeout(300);
+  await spaPage.waitForTimeout(200);
   const afterHash = await panelPage.evaluate(
     ([sk, nk]) => chrome.storage.local.get([sk, nk]),
     [STATE_KEY, NOTICE_KEY],
   );
-  assert.equal(
-    afterHash[STATE_KEY]?.status,
-    "recording",
-    `location.hash change must keep status "recording", got "${afterHash[STATE_KEY]?.status}" (notice: ${JSON.stringify(afterHash[NOTICE_KEY])})`,
-  );
-  assert.equal(
-    afterHash[NOTICE_KEY],
-    undefined,
-    `location.hash change must not set a notice, got: ${JSON.stringify(afterHash[NOTICE_KEY])}`,
-  );
+  assert.equal(afterHash[STATE_KEY]?.status, "recording", "location.hash change must keep recording");
+  assert.equal(afterHash[NOTICE_KEY], undefined, "location.hash change must not set a notice");
   await spaPage.click("#spa-hash-btn");
 
   // Call history.pushState and click second button.
   await spaPage.evaluate(() => {
     history.pushState({ view: "detail" }, "", "/spa/detail/42");
   });
-  await spaPage.waitForTimeout(300);
+  await spaPage.waitForTimeout(200);
   const afterPush = await panelPage.evaluate(
     ([sk, nk]) => chrome.storage.local.get([sk, nk]),
     [STATE_KEY, NOTICE_KEY],
   );
-  assert.equal(
-    afterPush[STATE_KEY]?.status,
-    "recording",
-    `history.pushState must keep status "recording", got "${afterPush[STATE_KEY]?.status}" (notice: ${JSON.stringify(afterPush[NOTICE_KEY])})`,
-  );
-  assert.equal(
-    afterPush[NOTICE_KEY],
-    undefined,
-    `history.pushState must not set a notice, got: ${JSON.stringify(afterPush[NOTICE_KEY])}`,
-  );
+  assert.equal(afterPush[STATE_KEY]?.status, "recording", "history.pushState must keep recording");
+  assert.equal(afterPush[NOTICE_KEY], undefined, "history.pushState must not set a notice");
   await spaPage.click("#spa-push-btn");
-  await spaPage.waitForTimeout(200);
 
-  // Stop and verify both clicks are in the saved session.
+  // Full page reload must NOT stop recording; new document rejoins automatically.
+  await spaPage.reload({ waitUntil: "load" });
+  await spaPage.waitForTimeout(400);
+  const afterReload = await panelPage.evaluate(
+    ([sk, nk]) => chrome.storage.local.get([sk, nk]),
+    [STATE_KEY, NOTICE_KEY],
+  );
+  assert.equal(afterReload[STATE_KEY]?.status, "recording", "reload must keep recording running");
+  assert.equal(afterReload[NOTICE_KEY], undefined, "reload must not set a notice");
+
+  // Full navigation to another page must NOT stop recording.
+  await spaPage.goto(`${started.url}other.html`, { waitUntil: "load" });
+  await spaPage.waitForTimeout(300);
+  const afterNav = await panelPage.evaluate(
+    ([sk, nk]) => chrome.storage.local.get([sk, nk]),
+    [STATE_KEY, NOTICE_KEY],
+  );
+  assert.equal(afterNav[STATE_KEY]?.status, "recording", "navigation must keep recording running");
+  assert.equal(afterNav[NOTICE_KEY], undefined, "navigation must not set a notice");
+
+  // Stop and verify both clicks are in the saved IndexedDB recording.
   await panelPage.evaluate(() =>
     chrome.runtime.sendMessage({ type: "TEACHONCE_STOP" }),
   );
@@ -545,38 +510,31 @@ try {
   );
   await spaPage.close();
 
-  const spaSaved = await panelPage.evaluate(
-    async ([rk, nk]) => {
-      const store = await chrome.storage.local.get([rk, nk]);
-      const session = store[rk];
-      const notice = store[nk];
-      const events = Array.isArray(session?.events) ? session.events : [];
-      const idByDomId = {};
-      const walk = (node) => {
-        if (!node || typeof node !== "object") return;
-        if (node.attributes && typeof node.attributes.id === "string") {
-          idByDomId[node.attributes.id] = node.id;
-        }
-        if (Array.isArray(node.childNodes)) node.childNodes.forEach(walk);
-      };
-      for (const ev of events) {
-        if (ev?.type === 2 && ev.data?.node) walk(ev.data.node);
+  const spaId = await panelPage.evaluate(async (k) => (await chrome.storage.local.get(k))[k], SAVED_ID_KEY);
+  const spaDbRec = await readDbHelper(panelPage, spaId);
+  assert.equal(spaDbRec?.workflowName, "SPA nav check", "SPA session must be saved in IndexedDB");
+  const spaSaved = (() => {
+    const events = spaDbRec.events;
+    const idByDomId = {};
+    const walk = (node) => {
+      if (!node || typeof node !== "object") return;
+      if (node.attributes && typeof node.attributes.id === "string") {
+        idByDomId[node.attributes.id] = node.id;
       }
-      const clickedIds = events
-        .filter((ev) => ev?.type === 3 && ev.data?.source === 2 && ev.data?.type === 2)
-        .map((ev) => ev.data.id);
-      return {
-        workflowName: session?.workflowName,
-        notice,
-        hashBtnId: idByDomId["spa-hash-btn"] ?? null,
-        pushBtnId: idByDomId["spa-push-btn"] ?? null,
-        clickedIds,
-      };
-    },
-    [RAW_KEY, NOTICE_KEY],
-  );
-  assert.equal(spaSaved.workflowName, "SPA nav check", "SPA session must be saved");
-  assert.equal(spaSaved.notice, undefined, "SPA session must have no notice");
+      if (Array.isArray(node.childNodes)) node.childNodes.forEach(walk);
+    };
+    for (const ev of events) {
+      if (ev?.type === 2 && ev.data?.node) walk(ev.data.node);
+    }
+    const clickedIds = events
+      .filter((ev) => ev?.type === 3 && ev.data?.source === 2 && ev.data?.type === 2)
+      .map((ev) => ev.data.id);
+    return {
+      hashBtnId: idByDomId["spa-hash-btn"] ?? null,
+      pushBtnId: idByDomId["spa-push-btn"] ?? null,
+      clickedIds,
+    };
+  })();
   assert(
     spaSaved.hashBtnId != null && spaSaved.clickedIds.includes(spaSaved.hashBtnId),
     `Expected hash button click (${spaSaved.hashBtnId}) in saved clicks: ${JSON.stringify(spaSaved.clickedIds)}`,
@@ -586,80 +544,7 @@ try {
     `Expected pushState button click (${spaSaved.pushBtnId}) in saved clicks: ${JSON.stringify(spaSaved.clickedIds)}`,
   );
 
-  // 4c. Real reload check: must reset to idle with notice.
-  const reloadPage = await ctx.newPage();
-  await reloadPage.goto(`${started.url}spa.html`);
-  await reloadPage.waitForTimeout(300);
-  await panelPage.evaluate((nk) => chrome.storage.local.remove(nk), NOTICE_KEY);
-  await reloadPage.evaluate(() => {
-    window.dispatchEvent(
-      new CustomEvent("teachonce:control", {
-        detail: { type: "TEACHONCE_START", workflowName: "Reload check" },
-      }),
-    );
-  });
-  await waitForAsync(panelPage, async (sk) => (await chrome.storage.local.get(sk))[sk]?.status === "recording",
-    STATE_KEY,
-    { timeout: 5000 },
-  );
-  await reloadPage.reload({ waitUntil: "load" });
-  await waitForAsync(panelPage, async ([sk, nk]) => {
-      const store = await chrome.storage.local.get([sk, nk]);
-      return store[sk]?.status === "idle" && typeof store[nk] === "string" && store[nk].length > 0;
-    },
-    [STATE_KEY, NOTICE_KEY],
-    { timeout: 5000 },
-  );
-  const afterReload = await panelPage.evaluate(
-    ([sk, nk]) => chrome.storage.local.get([sk, nk]),
-    [STATE_KEY, NOTICE_KEY],
-  );
-  assert.equal(afterReload[STATE_KEY]?.status, "idle", "real reload must reset status to idle");
-  assert(
-    String(afterReload[NOTICE_KEY]).startsWith("The recorded page reloaded or changed, so recording stopped."),
-    `real reload notice mismatch: ${JSON.stringify(afterReload[NOTICE_KEY])}`,
-  );
-  await reloadPage.close();
-
-  // 4d. Real navigation check: must reset to idle with notice.
-  const navPage = await ctx.newPage();
-  await navPage.goto(`${started.url}spa.html`);
-  await navPage.waitForTimeout(300);
-  await panelPage.evaluate((nk) => chrome.storage.local.remove(nk), NOTICE_KEY);
-  await navPage.evaluate(() => {
-    window.dispatchEvent(
-      new CustomEvent("teachonce:control", {
-        detail: { type: "TEACHONCE_START", workflowName: "Nav check" },
-      }),
-    );
-  });
-  await waitForAsync(panelPage, async (sk) => (await chrome.storage.local.get(sk))[sk]?.status === "recording",
-    STATE_KEY,
-    { timeout: 5000 },
-  );
-  await navPage.goto(`${started.url}other.html`, { waitUntil: "load" });
-  await waitForAsync(panelPage, async ([sk, nk]) => {
-      const store = await chrome.storage.local.get([sk, nk]);
-      return store[sk]?.status === "idle" && typeof store[nk] === "string" && store[nk].length > 0;
-    },
-    [STATE_KEY, NOTICE_KEY],
-    { timeout: 5000 },
-  );
-  const afterNav = await panelPage.evaluate(
-    ([sk, nk]) => chrome.storage.local.get([sk, nk]),
-    [STATE_KEY, NOTICE_KEY],
-  );
-  assert.equal(afterNav[STATE_KEY]?.status, "idle", "real navigation must reset status to idle");
-  assert(
-    String(afterNav[NOTICE_KEY]).startsWith("The recorded page reloaded or changed, so recording stopped."),
-    `real navigation notice mismatch: ${JSON.stringify(afterNav[NOTICE_KEY])}`,
-  );
-  await navPage.close();
-
-  // 4e. Stale recording state: state says recording, page has no recorder -> Stop resets to idle with notice.
-  const stalePage = await ctx.newPage();
-  await stalePage.goto(`${started.url}other.html`, { waitUntil: "load" });
-  await stalePage.waitForTimeout(300);
+  // 4e. Stale recording state: when no recording is active, Stop returns ok:false and resets state to idle.
   await panelPage.evaluate(
     async ({ sk, nk }) => {
       await chrome.storage.local.remove(nk);
@@ -683,22 +568,13 @@ try {
   const staleStopRes = await panelPage.evaluate(() =>
     chrome.runtime.sendMessage({ type: "TEACHONCE_STOP" }),
   );
-  assert.equal(staleStopRes?.ok, false, "Stop on non-recording tab must return ok:false");
-  assert.equal(
-    staleStopRes?.error,
-    "No recording was running in this tab.",
-    `Stale Stop error mismatch: ${JSON.stringify(staleStopRes)}`,
-  );
+  assert.equal(staleStopRes?.ok, false, "Stop with no active recording must return ok:false");
+  assert.equal(staleStopRes?.error, "No recording is running.");
   const afterStaleStop = await panelPage.evaluate(
-    ([sk, nk]) => chrome.storage.local.get([sk, nk]),
-    [STATE_KEY, NOTICE_KEY],
+    (sk) => chrome.storage.local.get(sk),
+    STATE_KEY,
   );
   assert.equal(afterStaleStop[STATE_KEY]?.status, "idle", "stale Stop must reset status to idle");
-  assert(
-    String(afterStaleStop[NOTICE_KEY]).startsWith("No recording was running in this tab."),
-    `stale Stop notice mismatch: ${JSON.stringify(afterStaleStop[NOTICE_KEY])}`,
-  );
-  await stalePage.close();
 
   // 5. Full real-rrweb end-to-end test on the local fake page.
   const targetPage = await ctx.newPage();
@@ -742,24 +618,19 @@ try {
   );
   await targetPage.waitForTimeout(700);
 
-  // Stop recording and wait for session to be saved.
+  // Stop recording and wait for session to be saved in IndexedDB.
   await panelPage.evaluate(() =>
     chrome.runtime.sendMessage({ type: "TEACHONCE_STOP" }),
   );
-  await targetPage.waitForTimeout(800);
+  await waitForAsync(panelPage, async (sk) => (await chrome.storage.local.get(sk))[sk]?.status === "idle", STATE_KEY, { timeout: 5000 });
 
-  const rawInfo = await panelPage.evaluate(async (k) => {
-    const store = await chrome.storage.local.get(k);
-    const s = store[k];
-    return {
-      id: s?.id,
-      captures: s?.captures?.length ?? 0,
-      events: s?.events?.length ?? 0,
-      rawBytes: s ? JSON.stringify(s).length : 0,
-    };
-  }, RAW_KEY);
-  assert(rawInfo.id, "recorded session id must exist");
+  const savedId = await panelPage.evaluate(async (k) => (await chrome.storage.local.get(k))[k], SAVED_ID_KEY);
+  const rawInfo = await readDbHelper(panelPage, savedId);
+  assert(rawInfo?.id, "recorded session id must exist in IndexedDB");
   assert(rawInfo.captures >= 1, "expected at least 1 capture");
+  // Ensure raw data is NOT stored in chrome.storage.local.
+  const rawInLocal = await panelPage.evaluate(async (k) => (await chrome.storage.local.get(k))[k], RAW_KEY);
+  assert.equal(rawInLocal, undefined, "raw session must NOT be in chrome.storage.local");
 
   // Open extension review page (NOT dashboard!).
   const reviewPage = await ctx.newPage();
@@ -954,13 +825,16 @@ try {
     `Expected black pixel in covered area, got ${JSON.stringify(centerPixel)}`,
   );
 
-  // Verify raw and cleaned sessions were deleted from storage after successful upload.
+  // Verify raw recording was deleted from IndexedDB and cleaned session from storage after successful upload.
   const afterClear = await panelPage.evaluate(
-    ([rk, ck]) => chrome.storage.local.get([rk, ck]),
-    [RAW_KEY, CLEAN_KEY],
+    ([rk, ck, sid]) => chrome.storage.local.get([rk, ck, sid]),
+    [RAW_KEY, CLEAN_KEY, SAVED_ID_KEY],
   );
-  assert.equal(afterClear[RAW_KEY], undefined, "raw session should be deleted after upload");
+  assert.equal(afterClear[RAW_KEY], undefined, "raw session must not exist in chrome.storage.local");
   assert.equal(afterClear[CLEAN_KEY], undefined, "cleaned session should be deleted after upload");
+  assert.equal(afterClear[SAVED_ID_KEY], undefined, "saved session id should be deleted after upload");
+  const afterDb = await readDbHelper(panelPage, rawInfo.id);
+  assert.equal(afterDb, null, "raw recording should be deleted from IndexedDB after upload");
 
   // Print cleaned recording example without images (for final report).
   const cleanedWithoutImages = {
