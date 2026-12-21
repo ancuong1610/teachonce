@@ -205,7 +205,8 @@ class LocalN8nCatalog:
 
     def check_expressions(self, candidate_json: str) -> ExpressionCheckResult:
         try:
-            found = expressions(json.loads(candidate_json))
+            candidate = json.loads(candidate_json)
+            found = expressions(candidate)
             issues = ["Expression runtime validation unavailable"] if found else []
         except ValueError:
             found, issues = [], ["Invalid candidate JSON"]
