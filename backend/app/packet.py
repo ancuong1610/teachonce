@@ -191,7 +191,8 @@ def control(nodes, key, allowed, typing):
         return "", False, False, "element"
     node_key, node, tag, role = nearest
     target = label(node.attrs.get("aria-label"), "") if allowed else ""
-    if allowed and not target and not editable:
+    no_text = tag in ("form", "a") or role in ("link", "option")
+    if allowed and not target and not editable and not no_text:
         target = label(descendant_text(nodes, node_key), "")
     input_type = node.attrs.get("type")
     input_type = input_type.lower() if isinstance(input_type, str) else ""
@@ -231,25 +232,27 @@ def interactions(session, allowed):
             cut_phases.add(phase_index[cut_id])
     for index, event in ordered:
         cut_id = phase_cut_id(event)
-        if cut_id is not None and pos + 1 < len(session.phases) and cut_id == session.phases[pos + 1].id:
-            pos += 1
-            previous_input = None
-            cut_at = event.timestamp
+        if cut_id is not None:
+            target_pos = phase_index.get(cut_id)
+            if target_pos is not None and target_pos > pos:
+                pos = target_pos
+                previous_input = None
+                cut_at = event.timestamp
             continue
         while (
             pos + 1 < len(session.phases)
             and (pos + 1) not in cut_phases
-            and event.timestamp >= session.phases[pos + 1].at
+            and (cut_at is None or event.timestamp > cut_at)
             and (
-                cut_at is None
-                or event.timestamp > cut_at
-                or session.phases[pos + 1].at > session.phases[pos].at
+                event.timestamp > session.phases[pos + 1].at
+                or (
+                    event.timestamp == session.phases[pos + 1].at
+                    and session.phases[pos + 1].at > session.phases[pos].at
+                )
             )
         ):
             pos += 1
             previous_input = None
-            if pos + 1 < len(session.phases) and session.phases[pos + 1].at == session.phases[pos].at:
-                break
         data = event.data
         if event.type == 4:  # Meta
             nodes.clear()

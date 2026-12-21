@@ -263,7 +263,7 @@ def test_nested_controls_and_editable_descendants_are_excluded_and_limits_apply(
     )
     assert [a["target"] for a in data["actions"]] == [
         "Save draft",
-        "Cancel",
+        "a",
         "button",
         "Open",
         "pass word",
@@ -336,9 +336,23 @@ def test_radio_and_aria_roles_controls_and_input_suppression():
         ("click", "Option A"),
         ("click", "Agree"),
         ("click", "Monthly"),
-        ("click", "EUR"),
+        ("click", "option"),
         ("click", "combobox"),
     ]
+
+
+def test_form_a_link_and_option_never_read_descendant_text():
+    nodes = [
+        element(1, "form", [element(2, "span", [text_node(3, "Secret form")])]),
+        element(4, "a", [element(5, "span", [text_node(6, "Invoice subject")])]),
+        element(7, "div", [element(8, "span", [text_node(9, "Email subject")])], role="link"),
+        element(10, "div", [element(11, "span", [text_node(12, "Account EUR")])], role="option"),
+    ]
+    data = packet(nodes, [click(2), click(5), click(8), click(11)])
+    assert [a["target"] for a in data["actions"]] == ["form", "a", "link", "option"]
+    dumped = json.dumps(data)
+    for secret in ("Secret form", "Invoice subject", "Email subject", "Account EUR"):
+        assert secret not in dumped
 
 
 def test_equal_phase_timestamps_do_not_skip_phase():
@@ -370,4 +384,72 @@ def test_equal_phase_timestamps_do_not_skip_phase():
         "captures": [],
     }
     data = build_packet(RecordedSession.model_validate(session), "c" * 32)
+    assert [a["phaseId"] for a in data["actions"]] == ["p1", "p2", "p2"]
+
+
+def test_phase_cut_skips_middle_phase_without_cut():
+    session = {
+        "id": "skip",
+        "version": "1.0",
+        "workflowName": "Skip middle",
+        "href": "https://mail.google.com/",
+        "startedAt": 1000,
+        "endedAt": 3000,
+        "privacy": {
+            "maskAllInputs": True,
+            "maskTextClass": "rr-mask",
+            "blockClass": "rr-block",
+            "ignoreClass": "rr-ignore",
+            "collectFonts": False,
+        },
+        "review": {"approved": True, "allowedForAI": True, "reviewedAt": 4000},
+        "phases": [
+            {"id": "p1", "at": 999, "title": "First"},
+            {"id": "p2", "at": 1500, "title": "Middle"},
+            {"id": "p3", "at": 2000, "title": "Third"},
+        ],
+        "events": [
+            {"type": 3, "timestamp": 1200, "data": click(1)},
+            {
+                "type": 5,
+                "timestamp": 2000,
+                "data": {"tag": "teachonce-phase-cut", "payload": {"id": "p3"}},
+            },
+            {"type": 3, "timestamp": 2000, "data": click(2)},
+        ],
+        "captures": [],
+    }
+    data = build_packet(RecordedSession.model_validate(session), "d" * 32)
+    assert [a["phaseId"] for a in data["actions"]] == ["p1", "p3"]
+
+
+def test_shared_timestamp_event_after_t_moves_past_all_phases_at_t():
+    session = {
+        "id": "shared_after",
+        "version": "1.0",
+        "workflowName": "Shared timestamp after",
+        "href": "https://mail.google.com/",
+        "startedAt": 1000,
+        "endedAt": 3000,
+        "privacy": {
+            "maskAllInputs": True,
+            "maskTextClass": "rr-mask",
+            "blockClass": "rr-block",
+            "ignoreClass": "rr-ignore",
+            "collectFonts": False,
+        },
+        "review": {"approved": True, "allowedForAI": True, "reviewedAt": 4000},
+        "phases": [
+            {"id": "p1", "at": 999, "title": "First"},
+            {"id": "p2", "at": 1500, "title": "Second"},
+            {"id": "p3", "at": 1500, "title": "Third"},
+        ],
+        "events": [
+            {"type": 3, "timestamp": 1200, "data": click(1)},
+            {"type": 3, "timestamp": 1500, "data": click(2)},
+            {"type": 3, "timestamp": 2000, "data": click(3)},
+        ],
+        "captures": [],
+    }
+    data = build_packet(RecordedSession.model_validate(session), "e" * 32)
     assert [a["phaseId"] for a in data["actions"]] == ["p1", "p2", "p3"]
