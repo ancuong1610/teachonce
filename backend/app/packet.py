@@ -18,7 +18,19 @@ APPLICATIONS = {
     "www.microsoft365.com",
 }
 TAGS = {"a", "button", "input", "select", "textarea", "form"}
-ROLES = {"button", "link", "menuitem", "tab", "textbox", "gridcell", "columnheader"}
+ROLES = {
+    "button",
+    "link",
+    "menuitem",
+    "tab",
+    "textbox",
+    "gridcell",
+    "columnheader",
+    "checkbox",
+    "radio",
+    "option",
+    "combobox",
+}
 UNSAFE = re.compile(
     r"password|passphrase|\bpin\b|secret|token|api[ _-]?key|private[ _-]?key|bearer|authorization|"
     r"gh[pousr]_|github_pat_|xox[baprs]-|sk-|AIza|[\w-]{24}|[^\w ,()'.!?-]|[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}",
@@ -56,10 +68,23 @@ class Node:
     children: dict = field(default_factory=dict)
 
 
-def index_nodes(nodes, root, parent=None):
-    pending = [(root, parent)]
+def insert_child(parent_node, key, next_id=None):
+    parent_node.children.pop(key, None)
+    if type(next_id) is int and next_id in parent_node.children:
+        children = {}
+        for child_id in parent_node.children:
+            if child_id == next_id:
+                children[key] = None
+            children[child_id] = None
+        parent_node.children = children
+    else:
+        parent_node.children[key] = None
+
+
+def index_nodes(nodes, root, parent=None, next_id=None):
+    pending = [(root, parent, next_id)]
     while pending:
-        item, parent = pending.pop()
+        item, parent, before = pending.pop()
         if not isinstance(item, dict):
             continue
         key = item.get("id")
@@ -72,10 +97,10 @@ def index_nodes(nodes, root, parent=None):
                 label(item.get("textContent"), "") if item.get("type") == 3 else "",
             )
             if parent in nodes:
-                nodes[parent].children[key] = None
+                insert_child(nodes[parent], key, before)
         else:
             key = None
-        pending.extend((child, key) for child in reversed(entries(item, "childNodes")))
+        pending.extend((child, key, None) for child in reversed(entries(item, "childNodes")))
 
 
 def mutate(nodes, data):
@@ -89,7 +114,13 @@ def mutate(nodes, data):
             pending.extend(node.children)
     for item in entries(data, "adds"):
         parent = item.get("parentId")
-        index_nodes(nodes, item.get("node"), parent if type(parent) is int else None)
+        next_id = item.get("nextId")
+        index_nodes(
+            nodes,
+            item.get("node"),
+            parent if type(parent) is int else None,
+            next_id if type(next_id) is int else None,
+        )
     for item in entries(data, "attributes"):
         key, attrs = item.get("id"), item.get("attributes")
         if type(key) is int and key in nodes and isinstance(attrs, dict):
@@ -100,34 +131,76 @@ def mutate(nodes, data):
             nodes[key].text = label(item.get("value"), "")
 
 
+def node_role(node):
+    role = node.attrs.get("role")
+    if isinstance(role, str):
+        role = role.lower()
+        if role in ROLES:
+            return role
+    return ""
+
+
+def node_tag(node):
+    tag = node.tag.lower()
+    return tag if tag in TAGS else ""
+
+
+def is_editable(node, tag=None, role=None):
+    tag = node_tag(node) if tag is None else tag
+    role = node_role(node) if role is None else role
+    return (
+        tag in ("input", "select", "textarea")
+        or role in ("textbox", "gridcell", "combobox")
+        or node.attrs.get("contenteditable") not in (None, False, "false")
+    )
+
+
+def descendant_text(nodes, root_id):
+    parts = []
+    seen = {root_id}
+    pending = list(reversed(list(nodes[root_id].children)))
+    while pending:
+        key = pending.pop()
+        if key in seen or key not in nodes:
+            continue
+        seen.add(key)
+        node = nodes[key]
+        if node_tag(node) or node_role(node) or is_editable(node):
+            continue
+        if node.text:
+            parts.append(node.text)
+        pending.extend(reversed(list(node.children)))
+    return " ".join(parts)
+
+
 def control(nodes, key, allowed, typing):
-    # A click may land on an icon inside a button. Never use descendant page text.
+    # A click may land on an icon inside a button.
     nearest = None
     seen = set()
     editable = typing
     while key in nodes and key not in seen:
         seen.add(key)
         node = nodes[key]
-        attrs = node.attrs
-        role = attrs.get("role")
-        role = role if isinstance(role, str) and role in ROLES else ""
-        tag = node.tag if node.tag in TAGS else ""
-        editable |= (
-            tag in ("input", "select", "textarea")
-            or role in ("textbox", "gridcell")
-            or attrs.get("contenteditable") not in (None, False, "false")
-        )
+        role = node_role(node)
+        tag = node_tag(node)
+        editable |= is_editable(node, tag, role)
         if (tag or role) and nearest is None:
-            nearest = (node, tag, role)
+            nearest = (key, node, tag, role)
         key = node.parent
     if nearest is None:
-        return "", False, "element"
-    node, tag, role = nearest
+        return "", False, False, "element"
+    node_key, node, tag, role = nearest
     target = label(node.attrs.get("aria-label"), "") if allowed else ""
     if allowed and not target and not editable:
-        text = " ".join(nodes[i].text for i in node.children if i in nodes and nodes[i].text)
-        target = label(text, "")
-    return tag, node.attrs.get("type") == "submit", target or tag or role
+        target = label(descendant_text(nodes, node_key), "")
+    input_type = node.attrs.get("type")
+    input_type = input_type.lower() if isinstance(input_type, str) else ""
+    submit = input_type == "submit"
+    checkable = (tag == "input" and input_type in ("checkbox", "radio")) or role in (
+        "checkbox",
+        "radio",
+    )
+    return tag, submit, checkable, target or tag or role
 
 
 def entries(data, key):
@@ -135,15 +208,48 @@ def entries(data, key):
     return [x for x in items if isinstance(x, dict)] if isinstance(items, list) else []
 
 
+def phase_cut_id(event):
+    if event.type != 5 or event.data.get("tag") != "teachonce-phase-cut":
+        return None
+    payload = event.data.get("payload")
+    phase_id = payload.get("id") if isinstance(payload, dict) else None
+    return phase_id if isinstance(phase_id, str) else None
+
+
 def interactions(session, allowed):
     host = application(session.href)
     nodes = {}
     pos = 0
     previous_input = None
-    for index, event in sorted(enumerate(session.events), key=lambda pair: pair[1].timestamp):
-        while pos + 1 < len(session.phases) and event.timestamp >= session.phases[pos + 1].at:
+    cut_at = None
+    ordered = sorted(enumerate(session.events), key=lambda pair: pair[1].timestamp)
+    phase_index = {phase.id: i for i, phase in enumerate(session.phases)}
+    cut_phases = set()
+    for _, event in ordered:
+        cut_id = phase_cut_id(event)
+        if cut_id in phase_index:
+            cut_phases.add(phase_index[cut_id])
+    for index, event in ordered:
+        cut_id = phase_cut_id(event)
+        if cut_id is not None and pos + 1 < len(session.phases) and cut_id == session.phases[pos + 1].id:
             pos += 1
             previous_input = None
+            cut_at = event.timestamp
+            continue
+        while (
+            pos + 1 < len(session.phases)
+            and (pos + 1) not in cut_phases
+            and event.timestamp >= session.phases[pos + 1].at
+            and (
+                cut_at is None
+                or event.timestamp > cut_at
+                or session.phases[pos + 1].at > session.phases[pos].at
+            )
+        ):
+            pos += 1
+            previous_input = None
+            if pos + 1 < len(session.phases) and session.phases[pos + 1].at == session.phases[pos].at:
+                break
         data = event.data
         if event.type == 4:  # Meta
             nodes.clear()
@@ -164,12 +270,12 @@ def interactions(session, allowed):
                 continue
             if type(node_id) is not int or source not in (2, 5):
                 continue
-            tag, submit, target = control(nodes, node_id, allowed, source == 5)
+            tag, submit, checkable, target = control(nodes, node_id, allowed, source == 5)
             if source == 2 and data.get("type") == 2:  # MouseInteraction.Click
                 previous_input = None
                 kind = "submit" if submit and tag in ("input", "button") else "click"
             elif source == 5:  # Input
-                if previous_input == node_id:
+                if checkable or previous_input == node_id:
                     continue
                 previous_input = node_id
                 kind = "select" if tag == "select" else "type"

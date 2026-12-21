@@ -195,3 +195,36 @@ def test_phase_cut_keeps_repeated_input(session):
     ]
     packet = adapt_backend_packet(build_packet(RecordedSession.model_validate(session), "a" * 32))
     assert [a.phase_id for a in packet.actions] == ["first", "next"]
+
+
+def test_corrupted_stored_recording_hides_content(monkeypatch, caplog):
+    import logging
+
+    sentinel = "SECRET_STORED_PAYLOAD_98765"
+    db = Mock()
+    db.get.return_value.read.return_value = f'{{"broken": "{sentinel}"'.encode()
+    monkeypatch.setattr("app.main.recordings", lambda: db)
+    key = "a" * 32
+    with caplog.at_level(logging.DEBUG):
+        response = client.get(f"{url}/{key}/packet")
+    assert response.status_code == 500
+    assert response.json() == {"detail": "Stored recording is invalid"}
+    assert sentinel not in response.text
+    assert sentinel not in caplog.text
+
+
+def test_build_packet_value_error_hides_content(session, monkeypatch, caplog):
+    import logging
+
+    sentinel = "SECRET_PACKET_ERROR_98765"
+    db = Mock()
+    db.get.return_value.read.return_value = json.dumps(session).encode()
+    monkeypatch.setattr("app.main.recordings", lambda: db)
+    monkeypatch.setattr("app.main.build_packet", Mock(side_effect=ValueError(sentinel)))
+    key = "a" * 32
+    with caplog.at_level(logging.DEBUG):
+        response = client.get(f"{url}/{key}/packet")
+    assert response.status_code == 500
+    assert response.json() == {"detail": "Stored recording is invalid"}
+    assert sentinel not in response.text
+    assert sentinel not in caplog.text

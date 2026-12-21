@@ -88,4 +88,8 @@ def recording_packet(recording_id: UUID):
         raise HTTPException(404, "Recording not found") from None
     except PyMongoError:
         raise HTTPException(503, "Recording storage unavailable") from None
-    return build_packet(RecordedSession.model_validate_json(raw), recording_id.hex)
+    try:
+        session = RecordedSession.model_validate_json(raw)
+        return build_packet(session, recording_id.hex)
+    except ValueError:
+        raise HTTPException(500, "Stored recording is invalid") from None

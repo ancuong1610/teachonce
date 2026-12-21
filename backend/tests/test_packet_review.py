@@ -139,3 +139,235 @@ def test_controls_nested_in_gridcell_do_not_leak_data():
     parent["childNodes"].append(control(2, "a", "Hidden"))
     data = packet([parent], [click(2)])
     assert data["actions"][0]["target"] == "a"
+
+
+def text_node(key, value):
+    return {"id": key, "type": 3, "textContent": value}
+
+
+def element(key, tag, children=(), **attrs):
+    return {"id": key, "tagName": tag, "attributes": attrs, "childNodes": list(children)}
+
+
+def test_realistic_rrweb_fixture_nested_span_submit_checkbox_and_same_ms_phase_cut():
+    session = {
+        "id": "rec_1",
+        "version": "1.0",
+        "workflowName": "Approve invoice",
+        "href": "https://mail.google.com/",
+        "startedAt": 1000,
+        "endedAt": 3000,
+        "privacy": {
+            "maskAllInputs": True,
+            "maskTextClass": "rr-mask",
+            "blockClass": "rr-block",
+            "ignoreClass": "rr-ignore",
+            "collectFonts": False,
+        },
+        "review": {
+            "approved": True,
+            "allowedForAI": True,
+            "taskDescription": "Check and send",
+            "reviewedAt": 4000,
+        },
+        "phases": [
+            {"id": "first", "at": 999, "title": "Select"},
+            {"id": "second", "at": 1200, "title": "Send"},
+        ],
+        "events": [
+            {
+                "type": 2,
+                "timestamp": 1100,
+                "data": {
+                    "node": {
+                        "id": 1,
+                        "type": 0,
+                        "childNodes": [
+                            element(
+                                2,
+                                "form",
+                                [
+                                    element(3, "input", type="CheckBox", **{"aria-label": "Approve"}),
+                                    element(
+                                        4,
+                                        "button",
+                                        [element(5, "span", [text_node(6, "Send")])],
+                                        type="SUBMIT",
+                                    ),
+                                ],
+                            )
+                        ],
+                    }
+                },
+            },
+            # Click checkbox + rrweb Input event with isChecked in same ms as phase cut
+            {"type": 3, "timestamp": 1200, "data": click(3)},
+            {"type": 3, "timestamp": 1200, "data": {"source": 5, "id": 3, "isChecked": True}},
+            # Phase cut in the exact same millisecond (1200)
+            {
+                "type": 5,
+                "timestamp": 1200,
+                "data": {"tag": "teachonce-phase-cut", "payload": {"id": "second", "title": "Send"}},
+            },
+            # Click on nested span inside submit button in the same millisecond after cut
+            {"type": 3, "timestamp": 1200, "data": click(5)},
+        ],
+        "captures": [],
+    }
+    data = build_packet(RecordedSession.model_validate(session), "b" * 32)
+    result = adapt_backend_packet(data)
+    assert [(a.phase_id, a.kind, a.target.visible_text) for a in result.actions] == [
+        ("first", "click", "Approve"),
+        ("second", "submit", "Send"),
+    ]
+
+
+def test_nested_controls_and_editable_descendants_are_excluded_and_limits_apply():
+    outer_button = element(
+        1,
+        "button",
+        [
+            element(2, "span", [text_node(3, "Save")]),
+            element(4, "a", [element(5, "span", [text_node(6, "Cancel")])]),
+            element(7, "div", [text_node(8, "Secret")], contenteditable="true"),
+            element(9, "span", [text_node(10, "draft")]),
+        ],
+    )
+    long_button = element(
+        11,
+        "button",
+        [
+            element(12, "span", [text_node(13, "a " * 45)]),
+            element(14, "span", [text_node(15, "b " * 45)]),
+        ],
+    )
+    unsafe_button = element(
+        16,
+        "button",
+        [
+            element(17, "span", [text_node(18, "Open")]),
+            element(19, "span", [text_node(20, "password=123")]),
+        ],
+    )
+    unsafe_joined = element(
+        21,
+        "button",
+        [
+            element(22, "span", [text_node(23, "pass")]),
+            element(24, "span", [text_node(25, "word")]),
+        ],
+    )
+    data = packet(
+        [outer_button, long_button, unsafe_button, unsafe_joined],
+        [click(1), click(4), click(11), click(16), click(21)],
+    )
+    assert [a["target"] for a in data["actions"]] == [
+        "Save draft",
+        "Cancel",
+        "button",
+        "Open",
+        "pass word",
+    ]
+    # Also ensure joined text with unsafe token fails back to tag
+    unsafe_joined_single = element(
+        30,
+        "button",
+        [
+            element(31, "span", [text_node(32, "API")]),
+            element(33, "span", [text_node(34, "KEY")]),
+        ],
+    )
+    data2 = packet([unsafe_joined_single], [click(30)])
+    assert data2["actions"][0]["target"] == "button"
+
+
+def test_mutation_next_id_preserves_sibling_order():
+    btn = element(1, "button", [element(3, "span", [text_node(30, "World")])])
+    data = packet(
+        [btn],
+        [
+            {
+                "source": 0,
+                "adds": [
+                    {
+                        "parentId": 1,
+                        "nextId": 3,
+                        "node": element(2, "span", [text_node(20, "Hello")]),
+                    }
+                ],
+            },
+            click(1),
+        ],
+    )
+    assert data["actions"][0]["target"] == "Hello World"
+
+
+def test_nested_labels_absent_without_ai_permission():
+    btn = element(1, "button", [element(2, "span", [text_node(3, "SecretLabel")])], type="submit")
+    data = packet([btn], [click(2)], approved=True, allowed=False)
+    assert "SecretLabel" not in json.dumps(data)
+    assert data["actions"][0]["kind"] == "submit"
+    assert data["actions"][0]["target"] == "button"
+
+
+def test_radio_and_aria_roles_controls_and_input_suppression():
+    nodes = [
+        element(1, "input", type="RADIO", **{"aria-label": "Option A"}),
+        element(2, "div", [element(3, "span", [text_node(4, "Agree")])], role="checkbox"),
+        element(5, "div", [element(6, "span", [text_node(7, "Monthly")])], role="radio"),
+        element(8, "div", [element(9, "span", [text_node(10, "EUR")])], role="option"),
+        element(11, "div", [element(12, "span", [text_node(13, "Hidden")])], role="combobox"),
+    ]
+    data = packet(
+        nodes,
+        [
+            click(1),
+            {"source": 5, "id": 1, "isChecked": True},
+            click(3),
+            {"source": 5, "id": 2, "isChecked": True},
+            click(6),
+            {"source": 5, "id": 5, "isChecked": True},
+            click(9),
+            click(12),
+        ],
+    )
+    assert "Hidden" not in json.dumps(data)
+    assert [(a["kind"], a["target"]) for a in data["actions"]] == [
+        ("click", "Option A"),
+        ("click", "Agree"),
+        ("click", "Monthly"),
+        ("click", "EUR"),
+        ("click", "combobox"),
+    ]
+
+
+def test_equal_phase_timestamps_do_not_skip_phase():
+    session = {
+        "id": "eq",
+        "version": "1.0",
+        "workflowName": "Equal timestamps",
+        "href": "https://mail.google.com/",
+        "startedAt": 1000,
+        "endedAt": 3000,
+        "privacy": {
+            "maskAllInputs": True,
+            "maskTextClass": "rr-mask",
+            "blockClass": "rr-block",
+            "ignoreClass": "rr-ignore",
+            "collectFonts": False,
+        },
+        "review": {"approved": True, "allowedForAI": True, "reviewedAt": 4000},
+        "phases": [
+            {"id": "p1", "at": 999, "title": "First"},
+            {"id": "p2", "at": 1500, "title": "Second"},
+            {"id": "p3", "at": 1500, "title": "Third"},
+        ],
+        "events": [
+            {"type": 3, "timestamp": 1200, "data": click(1)},
+            {"type": 3, "timestamp": 1500, "data": click(2)},
+            {"type": 3, "timestamp": 1500, "data": click(3)},
+        ],
+        "captures": [],
+    }
+    data = build_packet(RecordedSession.model_validate(session), "c" * 32)
+    assert [a["phaseId"] for a in data["actions"]] == ["p1", "p2", "p3"]
