@@ -1,0 +1,10 @@
+{
+  "name": "Offline smoke test",
+  "id": "TeachOnceSmoke01", "active": false,
+  "nodes": [
+    {"id":"start","name":"Start","type":"n8n-nodes-base.manualTrigger","typeVersion":1,"position":[0,0],"parameters":{}},
+    {"id":"pass","name":"Pass","type":"n8n-nodes-base.noOp","typeVersion":1,"position":[240,0],"parameters":{}}
+  ],
+  "connections": {"Start":{"main":[[{"node":"Pass","type":"main","index":0}]]}},
+  "settings": {"executionOrder":"v1"}
+}
