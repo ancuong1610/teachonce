@@ -47,30 +47,12 @@ Version 1 is an MVP. It has to prove that this works, and works well, for one ta
 | Hear back | | Emails for success and failure |
 | Change by asking | AI edits the draft, dashboard shows the change | Save versions |
 
-## What has to change in sprint 1
+## Where the work is
 
-| Issue | Change |
-|---|---|
-| #2 Send recordings | The upload code stays. It must run after the user's check, not straight from "Done - Send". |
-| #3 Record Gmail and Excel online | Correct the masking line. Today only typed text is masked. Text shown on a page, such as an email, is recorded. |
-| #4 Review and confirm | Show plain steps, not n8n steps. Add the trial run and the approval to switch on. |
-| #5 AI draft | Start by button or schedule instead of on each new email. Skip emails already handled, so repeat runs add no duplicates. |
-| #6 Store recordings | No change. |
-| #7 AI packet | Carry the user's task description and approval. |
-| #8 Test n8n | No change for testing drafts offline. A hosted n8n that can reach Google and Microsoft is a separate issue. |
-| #9 Draft and confirmation | Add AI questions and answers, "run now" and schedule. |
+The GitHub issues follow this vision and are the source of truth.
 
-**New issues**
-
-- Front end: check, redact and describe a recording before sending
-- Front end: connect accounts
-- AI: plain step names and at most five questions
-- AI: change a workflow by message
-- Back end: hosted n8n that can run a workflow for real
-- Back end: sign-in with Google and Microsoft
-- Back end: run now, schedule, and result emails
-
-These do not all fit in sprint 1. Suggested order: check and redact, plain steps, one real run with a test account, then sign-in, schedule and editing by message.
+- **Sprint 1, one task from recording to a real trial run:** #2 to #9, plus #19 (check and redact before sending) and #20 (hosted n8n).
+- **Sprint 2, everyday use:** #15 connect accounts, #16 change by message, #17 sign-in, #18 run now, schedule and emails.
 
 ## Risks to settle early
 
