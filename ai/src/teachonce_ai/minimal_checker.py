@@ -4,6 +4,7 @@ from typing import Any
 from .contracts.build_result import BuildDiagnostic
 from .contracts.common import reject_secret_payload
 from .contracts.runtime_profile import TargetRuntimeProfile
+from .field_references import is_field_reference
 
 MINIMAL_CHECKER_VERSION = "1.0.0"
 
@@ -43,6 +44,18 @@ def check_workflow(
     for field in ("settings", "pinData"):
         if field in workflow:
             _check_secret_material(workflow[field], f"/{field}", add)
+
+    settings = workflow.get("settings")
+    if (
+        isinstance(settings, Mapping)
+        and settings.get("executionOrder") != "v1"
+    ):
+        add(
+            "error",
+            "WORKFLOW_EXECUTION_ORDER_INVALID",
+            "Workflow settings.executionOrder must be 'v1'",
+            "/settings/executionOrder",
+        )
 
     nodes = workflow.get("nodes")
     if not isinstance(nodes, list):
@@ -195,6 +208,7 @@ def _check_runtime_resource_ids(value, path: str, add) -> None:
                 and normalized not in {"fieldid", "nodeid", "actionid"}
                 and nested not in (None, "", [], {})
                 and not empty_locator
+                and not is_field_reference(nested)
             ):
                 add(
                     "error",

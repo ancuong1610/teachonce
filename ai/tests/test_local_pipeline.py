@@ -136,7 +136,7 @@ BUILD_CANDIDATE = {
         ],
         "active": False,
         "pinData": {},
-        "settings": {},
+        "settings": {"executionOrder": "v1"},
         "nodeGroups": [],
         "connections": {
             "Manual Trigger": {
@@ -342,6 +342,10 @@ def test_auto_confirm_uses_local_actor_and_utc_confirmation(tmp_path, monkeypatc
         (
             lambda payload: payload["privacy"].update(credentialsIncluded=True),
             "credentials",
+        ),
+        (
+            lambda payload: payload["privacy"].update(allowedForAI=False),
+            "not allowed for AI",
         ),
         (lambda payload: payload["phases"][0].update(sequence=2), "phase sequences"),
     ],

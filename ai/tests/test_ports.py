@@ -160,3 +160,68 @@ def test_gmail_to_sheets_catalog_declares_runtime_bindings():
         for binding in capability.runtime_bindings
     )
     assert [output.name for output in read_binding.runtime_outputs] == ["rows"]
+
+
+def test_runtime_binding_accepts_field_reference_and_output_fields():
+    binding = CapabilityRuntimeBinding.model_validate({
+        "runtime": "n8n",
+        "nodeType": "n8n-nodes-base.gmail",
+        "allowedVersions": [2.2],
+        "parameterBindings": [{
+            "parameterPath": "messageId",
+            "sourceKind": "field_reference",
+            "sourceField": "id",
+        }],
+        "outputFields": ["id", "From", "Subject", "internalDate"],
+    })
+
+    assert binding.parameter_bindings[0].source_kind == "field_reference"
+    assert binding.parameter_bindings[0].source_field == "id"
+    assert binding.output_fields == ["id", "From", "Subject", "internalDate"]
+
+
+@pytest.mark.parametrize("constant", ["={{ $json.id }}", "={{ $json.id + 1 }}", "=foo"])
+def test_runtime_binding_rejects_all_expressions_in_constants(constant):
+    with pytest.raises(ValidationError, match="expressions are not allowed"):
+        CapabilityRuntimeBinding.model_validate({
+            "runtime": "n8n",
+            "nodeType": "n8n-nodes-base.gmail",
+            "allowedVersions": [2.2],
+            "parameterBindings": [{
+                "parameterPath": "messageId",
+                "sourceKind": "constant",
+                "constant": constant,
+            }],
+        })
+
+
+@pytest.mark.parametrize("bad_field", ["", "1bad", "a.b", "={{ $json.id }}", "a" * 65])
+def test_runtime_binding_rejects_invalid_field_reference_name(bad_field):
+    with pytest.raises(ValidationError, match="valid field name"):
+        CapabilityRuntimeBinding.model_validate({
+            "runtime": "n8n",
+            "nodeType": "n8n-nodes-base.gmail",
+            "allowedVersions": [2.2],
+            "parameterBindings": [{
+                "parameterPath": "messageId",
+                "sourceKind": "field_reference",
+                "sourceField": bad_field,
+            }],
+        })
+
+
+def test_runtime_binding_rejects_invalid_or_duplicate_output_fields():
+    with pytest.raises(ValidationError, match="invalid outputFields entry"):
+        CapabilityRuntimeBinding.model_validate({
+            "runtime": "n8n",
+            "nodeType": "n8n-nodes-base.gmail",
+            "allowedVersions": [2.2],
+            "outputFields": ["a.b"],
+        })
+    with pytest.raises(ValidationError, match="duplicate outputFields entry"):
+        CapabilityRuntimeBinding.model_validate({
+            "runtime": "n8n",
+            "nodeType": "n8n-nodes-base.gmail",
+            "allowedVersions": [2.2],
+            "outputFields": ["id", "id"],
+        })

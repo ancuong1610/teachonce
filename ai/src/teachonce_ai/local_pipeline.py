@@ -128,7 +128,7 @@ _FIXTURE_BUILD_CANDIDATE = {
         ],
         "active": False,
         "pinData": {},
-        "settings": {},
+        "settings": {"executionOrder": "v1"},
         "nodeGroups": [],
         "connections": {
             "Manual Trigger": {

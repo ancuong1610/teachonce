@@ -20,6 +20,10 @@
     {
       "policyId": "policy_technical_capability_review",
       "instruction": "Require explicit review of inferred technical capabilities."
+    },
+    {
+      "policyId": "policy_start_is_user_choice",
+      "instruction": "The draft always starts manually."
     }
   ]
 }

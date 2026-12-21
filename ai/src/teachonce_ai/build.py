@@ -21,6 +21,12 @@ from .contracts.common import reject_secret_payload
 from .contracts.n8n_artifact import ConnectionSlot
 from .contracts.runtime_profile import TargetRuntimeProfile
 from .contracts.workflow_ir_v2 import ConfirmedWorkflowIR, confirmed_ir_hash
+from .field_references import (
+    find_expressions,
+    is_expression_string,
+    is_field_name,
+    render_field_reference,
+)
 from .minimal_checker import MINIMAL_CHECKER_VERSION, check_workflow
 from .ports import (
     MCP_TOOL_CONTRACT_VERSION,
@@ -47,8 +53,9 @@ _PROMPT = (
     "cannot be configured without a resource lookup. Never round, truncate, or replace a "
     "typeVersion; copy an exact numeric value from the matching nodeDefinitions versions list. "
     "Every workflow node must include a unique id, unique name, type, typeVersion, position, "
-    "and parameters. Every workflow must also include active=false, pinData={}, settings={}, "
-    "nodeGroups=[], and connections. Preserve these fields on every repair. Use static "
+    "and parameters. Every workflow must also include active=false, pinData={}, "
+    'settings={"executionOrder": "v1"}, nodeGroups=[], and connections. '
+    "Preserve these fields on every repair. Use static "
     "configuration only; runtime expressions and dynamic resource values cannot be verified."
 )
 
@@ -140,6 +147,9 @@ class BuildService:
             generated = BuildCandidate.model_validate(
                 self.model.generate(request, max_output_tokens=MAX_OUTPUT_TOKENS)
             )
+            _reject_model_expressions(
+                generated.workflow.model_dump(mode="json", by_alias=True, exclude_none=False)
+            )
             candidate = CompiledReviewWorkflow(
                 workflow=_ensure_node_ids(generated.workflow),
                 connection_slots=generated.connection_slots,
@@ -183,6 +193,9 @@ class BuildService:
                         },
                         max_output_tokens=MAX_OUTPUT_TOKENS,
                     )
+                )
+                _reject_model_expressions(
+                    repaired.workflow.model_dump(mode="json", by_alias=True, exclude_none=False)
                 )
                 candidate = CompiledReviewWorkflow(
                     workflow=_ensure_node_ids(repaired.workflow),
@@ -266,6 +279,216 @@ class CompiledReviewWorkflow:
     diagnostics: list[BuildDiagnostic]
 
 
+_PROCESSED_LABEL = "teachonce-processed"
+_PROCESSED_LABEL_FILTER = f" -label:{_PROCESSED_LABEL}"
+
+
+def _reject_model_expressions(value: Any) -> None:
+    if find_expressions(value):
+        raise ValueError("Model output must not contain expressions")
+
+
+def _validate_gmail_query(query: str) -> None:
+    in_quote = False
+    escaped = False
+    depth = 0
+    for ch in query:
+        if in_quote:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_quote = False
+            continue
+        if ch == '"':
+            in_quote = True
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth < 0:
+                raise ValueError("Gmail query has unbalanced parentheses")
+    if in_quote:
+        raise ValueError("Gmail query has unbalanced quotes")
+    if depth != 0:
+        raise ValueError("Gmail query has unbalanced parentheses")
+
+
+def _format_gmail_query(raw: str) -> str:
+    stripped = raw.strip()
+    _validate_gmail_query(stripped)
+    if not stripped:
+        return f"-label:{_PROCESSED_LABEL}"
+    return f"({stripped}){_PROCESSED_LABEL_FILTER}"
+
+
+def _property_type(definition: Any, version: int | float, parameter_path: str) -> str | None:
+    properties = definition.version_properties.get(str(version), definition.properties)
+    root = parameter_path.split(".", 1)[0]
+    for prop in properties:
+        if isinstance(prop, Mapping) and prop.get("name") == root:
+            kind = prop.get("type")
+            return kind if isinstance(kind, str) else None
+    return None
+
+
+def _compute_branch_layout(
+    steps: list[Any],
+    compiled_ids: set[str],
+    runtime_sources: Mapping[str, list[str]],
+) -> tuple[
+    dict[str, int],
+    dict[str, dict[str, int]],
+    dict[str, dict[str, set[str]]],
+    list[tuple[str, str]],
+]:
+    """Order sibling branches by dependencies and compute node y-positions.
+
+    Returns (y_positions, branch_ranks, branch_membership, errors).
+    - y_positions: step_id -> y coordinate
+    - branch_ranks: source_step_id -> {sibling_root_id: rank}
+    - branch_membership: source_step_id -> {step_id: {sibling_root_ids containing step_id}}
+    - errors: list of (step_id, reason) for cycles / unsatisfiable sibling orders
+    """
+    step_order = {step.step_id: index for index, step in enumerate(steps)}
+    step_by_id = {step.step_id: step for step in steps}
+
+    # Build forward adjacency for runtime_sources edges among compiled steps.
+    children: dict[str, list[str]] = {sid: [] for sid in compiled_ids}
+    primary_source: dict[str, str | None] = {}
+    siblings_by_source: dict[str, list[str]] = {}
+    for step in steps:
+        sid = step.step_id
+        if sid not in compiled_ids:
+            continue
+        sources = [s for s in runtime_sources.get(sid, []) if s in compiled_ids]
+        for s in sources:
+            children[s].append(sid)
+        primary = sources[0] if sources else None
+        primary_source[sid] = primary
+        if primary is not None:
+            siblings_by_source.setdefault(primary, []).append(sid)
+
+    def _reachable_from(root: str) -> set[str]:
+        visited = {root}
+        stack = [root]
+        while stack:
+            current = stack.pop()
+            for child in children.get(current, []):
+                if child not in visited:
+                    visited.add(child)
+                    stack.append(child)
+        return visited
+
+    branch_ranks: dict[str, dict[str, int]] = {}
+    branch_membership: dict[str, dict[str, set[str]]] = {}
+    errors: list[tuple[str, str]] = []
+    ordered_siblings: dict[str, list[str]] = {}
+
+    for src, siblings in siblings_by_source.items():
+        if len(siblings) <= 1:
+            ordered_siblings[src] = list(siblings)
+            continue
+
+        # Map each step in a branch back to the sibling root(s) that reach it.
+        membership: dict[str, set[str]] = {}
+        members_by_root: dict[str, set[str]] = {}
+        for root in siblings:
+            reachable = _reachable_from(root)
+            members_by_root[root] = reachable
+            for member in reachable:
+                membership.setdefault(member, set()).add(root)
+        branch_membership[src] = membership
+
+        # Precedence edges: if any step in branch B depends on any step in branch A, A < B.
+        before: dict[str, set[str]] = {root: set() for root in siblings}
+        indegree: dict[str, int] = {root: 0 for root in siblings}
+        for root_b in siblings:
+            for member in members_by_root[root_b]:
+                for dep in step_by_id[member].depends_on:
+                    for root_a in membership.get(dep.step_id, ()):
+                        if root_a != root_b and root_b not in before[root_a]:
+                            before[root_a].add(root_b)
+                            indegree[root_b] += 1
+
+        # Kahn's topological sort, tie-breaking by IR step list order.
+        ready = sorted(
+            [root for root in siblings if indegree[root] == 0],
+            key=lambda sid: step_order[sid],
+        )
+        ordered: list[str] = []
+        while ready:
+            current = ready.pop(0)
+            ordered.append(current)
+            for nxt in sorted(before[current], key=lambda sid: step_order[sid]):
+                indegree[nxt] -= 1
+                if indegree[nxt] == 0:
+                    ready.append(nxt)
+            ready.sort(key=lambda sid: step_order[sid])
+
+        if len(ordered) != len(siblings):
+            unresolved = [root for root in siblings if root not in ordered]
+            for root in unresolved:
+                errors.append((
+                    root,
+                    "Sibling branch dependencies form a cycle or cannot be ordered",
+                ))
+            ordered_siblings[src] = list(siblings)
+            continue
+
+        ordered_siblings[src] = ordered
+        branch_ranks[src] = {root: idx for idx, root in enumerate(ordered)}
+
+    # Compute y positions in topological order of primary_source.
+    y_positions: dict[str, int] = {}
+
+    def _y_of(sid: str, visiting: set[str]) -> int:
+        if sid in y_positions:
+            return y_positions[sid]
+        if sid in visiting:
+            return 0
+        visiting.add(sid)
+        src = primary_source.get(sid)
+        if src is None:
+            y_positions[sid] = 0
+        else:
+            parent_y = _y_of(src, visiting)
+            ranks = branch_ranks.get(src)
+            branch_index = ranks[sid] if ranks and sid in ranks else 0
+            y_positions[sid] = parent_y + branch_index * 240
+        visiting.discard(sid)
+        return y_positions[sid]
+
+    for step in steps:
+        if step.step_id in compiled_ids:
+            _y_of(step.step_id, set())
+
+    return y_positions, branch_ranks, branch_membership, errors
+
+
+def _is_in_earlier_sibling_branch(
+    dep_id: str,
+    step_id: str,
+    branch_ranks: Mapping[str, Mapping[str, int]],
+    branch_membership: Mapping[str, Mapping[str, set[str]]],
+) -> bool:
+    for src, ranks in branch_ranks.items():
+        membership = branch_membership.get(src, {})
+        step_roots = membership.get(step_id, set())
+        dep_roots = membership.get(dep_id, set())
+        for step_root in step_roots:
+            for dep_root in dep_roots:
+                if (
+                    dep_root != step_root
+                    and dep_root in ranks
+                    and step_root in ranks
+                    and ranks[dep_root] < ranks[step_root]
+                ):
+                    return True
+    return False
+
+
 def compile_review_workflow(
     ir: ConfirmedWorkflowIR,
     resolved_bindings: Mapping[tuple[str, str], tuple[Any, Any, list[int | float]]],
@@ -275,7 +498,10 @@ def compile_review_workflow(
     diagnostics = []
     report_steps = []
     names = {}
+    positions = {}
     runtime_sources = {}
+    compiled_output_fields: dict[str, set[str]] = {}
+    compiled_steps_by_id: dict[str, tuple[Any, Any, int | float, dict[str, Any]]] = {}
     for step in ir.steps:
         binding, definition, versions = resolved_bindings.get(
             (step.capability, step.capability_version), (None, None, [])
@@ -311,7 +537,24 @@ def compile_review_workflow(
             continue
         parameters = {}
         configuration = {field.field_path: field.value for field in step.config}
-        runtime_sources[step.step_id] = [
+        if find_expressions(configuration):
+            diagnostics.append(
+                BuildDiagnostic(
+                    severity="error",
+                    code="MCP_PARAMETER_UNRESOLVED",
+                    message="Expressions are not allowed in step configuration",
+                    ir_step_id=step.step_id,
+                )
+            )
+            report_steps.append(
+                StepImplementation(
+                    ir_step_id=step.step_id,
+                    status="incomplete",
+                    missing_configuration=["expressions"],
+                )
+            )
+            continue
+        step_runtime_sources = [
             mapping.source_step_id
             for mapping in step.input_mapping
             if not mapping.unresolved
@@ -319,17 +562,70 @@ def compile_review_workflow(
             and mapping.target_input
             in {input_.name for input_ in getattr(binding, "runtime_inputs", [])}
         ]
+        runtime_sources[step.step_id] = step_runtime_sources
+        upstream_output_fields = {
+            field
+            for source_step_id in step_runtime_sources
+            for field in compiled_output_fields.get(source_step_id, set())
+        }
         unresolved = []
+        error_message = "Catalog parameter value is unresolved"
+        target_version = min(versions)
         for parameter in getattr(binding, "parameter_bindings", []):
             if parameter.source_kind == "constant":
                 value = parameter.constant
             elif parameter.source_kind == "config":
                 value = configuration.get(parameter.source_field)
+                if (
+                    step.capability == "gmail.search_messages"
+                    and parameter.parameter_path == "filters.q"
+                    and isinstance(value, str)
+                ):
+                    try:
+                        value = _format_gmail_query(value)
+                    except ValueError as error:
+                        unresolved.append(parameter.source_field or parameter.parameter_path)
+                        error_message = str(error)
+                        continue
+            elif parameter.source_kind == "field_reference":
+                if (
+                    not parameter.source_field
+                    or not is_field_name(parameter.source_field)
+                    or parameter.source_field not in upstream_output_fields
+                ):
+                    unresolved.append(parameter.source_field or parameter.parameter_path)
+                    continue
+                value = render_field_reference(parameter.source_field)
             elif parameter.source_kind == "connection_slot":
-                value = ""
+                kind = _property_type(definition, target_version, parameter.parameter_path)
+                value = [] if kind == "multiOptions" else ""
                 if step.connection_ref is not None:
                     slots.append(
                         ConnectionSlot(slot=step.connection_ref, connection_ref=step.connection_ref)
+                    )
+                if (
+                    step.capability == "gmail.mark_processed"
+                    and parameter.parameter_path == "labelIds"
+                    and value == []
+                ):
+                    if step.connection_ref is not None:
+                        slots.append(
+                            ConnectionSlot(
+                                slot=f"labelIds:{_PROCESSED_LABEL}",
+                                connection_ref=step.connection_ref,
+                            )
+                        )
+                    diagnostics.append(
+                        BuildDiagnostic(
+                            severity="warning",
+                            code="CONNECTION_SLOT_UNRESOLVED",
+                            message=(
+                                f"Unresolved labelIds slot: select Gmail label "
+                                f"{_PROCESSED_LABEL} before running"
+                            ),
+                            ir_step_id=step.step_id,
+                            path=f"/{step.step_id}/parameters/labelIds",
+                        )
                     )
             else:
                 continue
@@ -337,11 +633,44 @@ def compile_review_workflow(
                 unresolved.append(parameter.source_field or parameter.parameter_path)
                 continue
             set_parameter_path(parameters, parameter.parameter_path, value)
+        if binding.node_type == "n8n-nodes-base.set" and "columnMapping" in configuration:
+            column_mapping = configuration["columnMapping"]
+            if not isinstance(column_mapping, Mapping) or not column_mapping:
+                unresolved.append("columnMapping")
+            else:
+                assignments = []
+                for source_field, column_name in column_mapping.items():
+                    if (
+                        not is_field_name(source_field)
+                        or source_field not in upstream_output_fields
+                    ):
+                        unresolved.append(str(source_field))
+                        continue
+                    if (
+                        not isinstance(column_name, str)
+                        or not column_name.strip()
+                        or is_expression_string(column_name)
+                    ):
+                        unresolved.append(str(source_field))
+                        continue
+                    assignments.append(
+                        {
+                            "name": column_name,
+                            "value": render_field_reference(source_field),
+                            "type": "string",
+                        }
+                    )
+                parameters["mode"] = "manual"
+                parameters["includeOtherFields"] = False
+                parameters["assignments"] = {"assignments": assignments}
+        if find_expressions(parameters, allow_field_references=True):
+            unresolved.append("expressions")
+            error_message = "Unexpected expression in compiled parameters"
         try:
             parameter_errors = validate_parameters(
-                definition.version_properties.get(str(min(versions)), definition.properties),
+                definition.version_properties.get(str(target_version), definition.properties),
                 parameters,
-                min(versions),
+                target_version,
             )
         except (KeyError, TypeError, ValueError):
             parameter_errors = ["Parameter schema cannot be validated locally"]
@@ -352,7 +681,7 @@ def compile_review_workflow(
                 BuildDiagnostic(
                     severity="error",
                     code="MCP_PARAMETER_UNRESOLVED",
-                    message="Catalog parameter value is unresolved",
+                    message=error_message,
                     ir_step_id=step.step_id,
                 )
             )
@@ -366,26 +695,70 @@ def compile_review_workflow(
             continue
         name = _default_node_name(step)
         names[step.step_id] = name
-        nodes.append(
-            {
-                "id": step.step_id,
-                "name": name,
-                "type": binding.node_type if binding is not None else "",
-                "typeVersion": min(versions),
-                "position": [(step.sequence - 1) * 240, 0],
-                "parameters": parameters,
-            }
+        compiled_output_fields[step.step_id] = set(getattr(binding, "output_fields", []))
+        compiled_steps_by_id[step.step_id] = (step, binding, target_version, parameters)
+
+    y_positions, branch_ranks, branch_membership, branch_errors = _compute_branch_layout(
+        list(ir.steps), set(compiled_steps_by_id), runtime_sources
+    )
+    cycle_step_ids = {sid for sid, _ in branch_errors}
+    for sid, reason in branch_errors:
+        diagnostics.append(
+            BuildDiagnostic(
+                severity="error",
+                code="BRANCH_ORDER_CYCLE",
+                message=reason,
+                ir_step_id=sid,
+            )
         )
+        names.pop(sid, None)
+        compiled_steps_by_id.pop(sid, None)
+
+    for step in ir.steps:
+        if step.step_id in cycle_step_ids:
+            report_steps.append(
+                StepImplementation(
+                    ir_step_id=step.step_id,
+                    status="incomplete",
+                    missing_configuration=["branch order"],
+                )
+            )
+            continue
+        entry = compiled_steps_by_id.get(step.step_id)
+        if entry is None:
+            continue
+        _, binding, target_version, parameters = entry
+        name = names[step.step_id]
+        position = [(step.sequence - 1) * 240, y_positions.get(step.step_id, 0)]
+        positions[name] = position
+        node: dict[str, Any] = {
+            "id": step.step_id,
+            "name": name,
+            "type": binding.node_type if binding is not None else "",
+            "typeVersion": target_version,
+            "position": position,
+            "parameters": parameters,
+        }
+        if getattr(binding, "execute_once", False):
+            node["executeOnce"] = True
+        nodes.append(node)
         report_steps.append(
             StepImplementation(
                 ir_step_id=step.step_id, status="implemented", node_ids=[step.step_id]
             )
         )
-    connections = {}
+
+    connections: dict[str, Any] = {}
     for step in ir.steps:
         if step.step_id not in names:
             continue
-        source_step_ids = [dependency.step_id for dependency in step.depends_on]
+        source_step_ids = [
+            dependency.step_id
+            for dependency in step.depends_on
+            if not _is_in_earlier_sibling_branch(
+                dependency.step_id, step.step_id, branch_ranks, branch_membership
+            )
+        ]
         source_step_ids.extend(runtime_sources.get(step.step_id, []))
         for source_step_id in dict.fromkeys(source_step_ids):
             source = names.get(source_step_id)
@@ -397,6 +770,10 @@ def compile_review_workflow(
                         "index": 0,
                     }
                 )
+    for groups in connections.values():
+        groups["main"][0].sort(
+            key=lambda edge: (positions[edge["node"]][1], positions[edge["node"]][0])
+        )
     report = _report(report_steps)
     return CompiledReviewWorkflow(
         workflow=N8nWorkflowCandidate(

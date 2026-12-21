@@ -4,6 +4,12 @@ import json
 import math
 from typing import Any
 
+from teachonce_ai.field_references import (
+    find_expressions,
+    is_expression_string,
+    is_field_reference,
+)
+
 
 def validate_parameters(properties, parameters, version, root=None, path="parameters"):
     defaults = {prop["name"]: prop["default"] for prop in properties if "default" in prop}
@@ -18,8 +24,10 @@ def validate_parameters(properties, parameters, version, root=None, path="parame
         if name not in active:
             errors.append(f"Unknown parameter: {name}")
             continue
-        alternatives = [_value_errors(prop, value, version, root, f"{path}.{name}")
-                        for prop in active[name]]
+        alternatives = [
+            _value_errors(prop, value, version, root, f"{path}.{name}")
+            for prop in active[name]
+        ]
         if all(alternatives):
             errors.extend(alternatives[0])
     for name, props in active.items():
@@ -69,7 +77,7 @@ def _matches_display_condition(value, choice):
 def _value_errors(prop, value, version, root, path):
     kind = prop.get("type")
     invalid = [f"Invalid value: {path} ({kind or 'schema unavailable'})"]
-    if isinstance(value, str) and value.startswith("="):
+    if is_expression_string(value) and not is_field_reference(value):
         return [f"Expression validation unavailable: {path}"]
     if kind == "boolean":
         return [] if type(value) is bool else invalid
@@ -91,7 +99,9 @@ def _value_errors(prop, value, version, root, path):
         for assignment in value["assignments"]:
             if (not isinstance(assignment, dict)
                     or set(assignment) - {"id", "name", "type", "value"}
-                    or not isinstance(assignment.get("name"), str) or not assignment["name"]
+                    or not isinstance(assignment.get("name"), str)
+                    or not assignment["name"].strip()
+                    or is_expression_string(assignment["name"])
                     or "value" not in assignment
                     or assignment.get("type") not in (
                         "string", "number", "boolean", "object", "array"
@@ -106,7 +116,9 @@ def _value_errors(prop, value, version, root, path):
         options = prop.get("options", [])
         allowed = [option["value"] for option in options if "value" in option]
         if not allowed:
-            return [f"Dynamic options cannot be verified: {path}"]
+            return [] if kind == "multiOptions" and value == [] else [
+                f"Dynamic options cannot be verified: {path}"
+            ]
         selected = value if kind == "multiOptions" else [value]
         return [] if isinstance(selected, list) and all(x in allowed for x in selected) else invalid
     if kind == "collection":
@@ -116,7 +128,9 @@ def _value_errors(prop, value, version, root, path):
     if kind == "resourceLocator":
         if set(value) != {"value"} or not isinstance(value["value"], str):
             return invalid
-        return [] if not value["value"].startswith("=") else [
+        return [] if (
+            not is_expression_string(value["value"]) or is_field_reference(value["value"])
+        ) else [
             f"Expression validation unavailable: {path}.value"
         ]
     if kind == "resourceMapper":
@@ -155,8 +169,4 @@ def _value_errors(prop, value, version, root, path):
 
 
 def expressions(value: Any) -> list[str]:
-    if isinstance(value, dict):
-        return [found for item in value.values() for found in expressions(item)]
-    if isinstance(value, list):
-        return [found for item in value for found in expressions(item)]
-    return [value] if isinstance(value, str) and value.startswith("=") else []
+    return find_expressions(value, allow_field_references=True)

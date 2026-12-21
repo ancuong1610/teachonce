@@ -2,15 +2,35 @@
   "catalogVersion": "gmail-to-excel-review-catalog-1",
   "capabilities": [
     {
-      "capabilityId": "gmail.email_received",
+      "capabilityId": "workflow.manual_start",
+      "version": "1",
+      "risk": "read",
+      "applications": ["n8n.local"],
+      "runtimeBindings": [{
+        "runtime": "n8n",
+        "nodeType": "n8n-nodes-base.manualTrigger",
+        "allowedVersions": [1],
+        "runtimeOutputs": [{"name": "trigger"}]
+      }]
+    },
+    {
+      "capabilityId": "gmail.search_messages",
       "version": "1",
       "risk": "read",
       "applications": ["mail.google.com", "gmail.google.com"],
       "runtimeBindings": [{
         "runtime": "n8n",
-        "nodeType": "n8n-nodes-base.gmailTrigger",
-        "allowedVersions": [1.4],
-        "runtimeOutputs": [{"name": "message"}]
+        "nodeType": "n8n-nodes-base.gmail",
+        "allowedVersions": [2.2],
+        "parameterBindings": [
+          {"parameterPath": "resource", "sourceKind": "constant", "constant": "message"},
+          {"parameterPath": "operation", "sourceKind": "constant", "constant": "getAll"},
+          {"parameterPath": "filters.q", "sourceKind": "config", "sourceField": "query"},
+          {"parameterPath": "limit", "sourceKind": "config", "sourceField": "limit"}
+        ],
+        "runtimeInputs": [{"name": "trigger"}],
+        "runtimeOutputs": [{"name": "messages"}],
+        "outputFields": ["id", "threadId", "snippet", "internalDate", "From", "To", "Cc", "Bcc", "Subject", "labels"]
       }]
     },
     {
@@ -22,7 +42,11 @@
         "runtime": "n8n",
         "nodeType": "n8n-nodes-base.set",
         "allowedVersions": [3.4],
-        "runtimeInputs": [{"name": "message"}],
+        "parameterBindings": [
+          {"parameterPath": "mode", "sourceKind": "constant", "constant": "manual"},
+          {"parameterPath": "includeOtherFields", "sourceKind": "constant", "constant": false}
+        ],
+        "runtimeInputs": [{"name": "messages"}],
         "runtimeOutputs": [{"name": "rows"}]
       }]
     },
@@ -47,6 +71,25 @@
       }]
     },
     {
+      "capabilityId": "gmail.mark_processed",
+      "version": "1",
+      "risk": "write",
+      "applications": ["mail.google.com", "gmail.google.com"],
+      "runtimeBindings": [{
+        "runtime": "n8n",
+        "nodeType": "n8n-nodes-base.gmail",
+        "allowedVersions": [2.2],
+        "parameterBindings": [
+          {"parameterPath": "resource", "sourceKind": "constant", "constant": "message"},
+          {"parameterPath": "operation", "sourceKind": "constant", "constant": "addLabels"},
+          {"parameterPath": "messageId", "sourceKind": "field_reference", "sourceField": "id"},
+          {"parameterPath": "labelIds", "sourceKind": "connection_slot", "sourceField": "labelRef", "unresolvedAllowed": true}
+        ],
+        "runtimeInputs": [{"name": "messages"}],
+        "runtimeOutputs": [{"name": "processed"}]
+      }]
+    },
+    {
       "capabilityId": "gmail.send_message",
       "version": "1",
       "risk": "write",
@@ -62,7 +105,8 @@
           {"parameterPath": "subject", "sourceKind": "config", "sourceField": "subject"},
           {"parameterPath": "message", "sourceKind": "config", "sourceField": "message"}
         ],
-        "runtimeInputs": [{"name": "appended"}]
+        "runtimeInputs": [{"name": "processed"}],
+        "executeOnce": true
       }]
     }
   ]

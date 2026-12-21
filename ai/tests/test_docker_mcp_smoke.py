@@ -30,7 +30,7 @@ def test_real_schema_snapshot_and_validation():
         node["parameters"]["assignments"]["assignments"][0]["value"] = "wrong"
         assert not client.validate_node(json.dumps(node)).valid
         assert client.check_expressions('{"value":5}').valid
-        assert not client.check_expressions('{"value":"={{ $json.value }}"}').valid
+        assert not client.check_expressions('{"value":"={{ $json.value.toUpperCase() }}"}').valid
         assert not client.validate_workflow(json.dumps({
             "nodes": [{"name": []}], "connections": {},
         })).valid

@@ -27,7 +27,7 @@ SAFE_WORKFLOW = {
     ],
     "active": False,
     "pinData": {},
-    "settings": {},
+    "settings": {"executionOrder": "v1"},
     "nodeGroups": [],
     "connections": {
         "Manual Trigger": {

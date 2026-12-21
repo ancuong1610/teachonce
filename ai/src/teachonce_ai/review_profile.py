@@ -102,6 +102,7 @@ def _require_parameter_paths(binding, definition, versions) -> None:
         for parameter in binding.parameter_bindings:
             root, *nested = parameter.parameter_path.split(".")
             property_ = properties.get(root)
+            options = property_.get("options") if property_ is not None else None
             valid_nested = (
                 property_ is not None
                 and property_.get("type") == "resourceLocator"
@@ -110,6 +111,15 @@ def _require_parameter_paths(binding, definition, versions) -> None:
                 property_ is not None
                 and property_.get("type") == "resourceMapper"
                 and nested in (["mappingMode"], ["value"])
+            ) or (
+                property_ is not None
+                and property_.get("type") == "collection"
+                and len(nested) == 1
+                and isinstance(options, list)
+                and any(
+                    isinstance(option, dict) and option.get("name") == nested[0]
+                    for option in options
+                )
             )
             if property_ is None or (nested and not valid_nested):
                 raise BindingResolutionError(

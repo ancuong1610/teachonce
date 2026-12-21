@@ -18,7 +18,7 @@
     "allowedForAI": true
   },
   "goalHint": {
-    "summary": "Log each new Gmail invoice email as one row in an Excel online worksheet and notify the user by email.",
+    "summary": "When the user runs the workflow, search Gmail for invoice emails, log new ones to an Excel online worksheet, mark processed emails, and notify the user by email.",
     "userAnnotations": []
   },
   "availableConnections": [
@@ -41,10 +41,10 @@
   "phases": [
     {
       "phaseId": "phase_gmail_to_excel",
-      "label": "Receive invoice email, log row to Excel online, and notify user",
+      "label": "Search invoice emails, log row to Excel online, mark processed, and notify user",
       "sequence": 1,
       "actionIds": [
-        "action_gmail_received",
+        "action_gmail_search",
         "action_excel_append",
         "action_gmail_notify"
       ]
@@ -54,12 +54,12 @@
     {
       "kind": "navigate",
       "application": "mail.google.com",
-      "target": "Matching Gmail invoice email",
+      "target": "Search Gmail for invoice emails",
       "timestampMs": 1789280400000,
       "sourceEventIndex": 0,
       "input": {
         "classification": "business_literal",
-        "displayValue": "connectionRef=conn_gmail_review; filterIntent=from:billing@example.test subjectIncludes:Invoice; failurePolicy=manual_review",
+        "displayValue": "connectionRef=conn_gmail_review; query=from:billing@example.test subject:Invoice; limit=50; failurePolicy=manual_review",
         "tokenRef": null,
         "capturePolicy": "user_approved"
       },
@@ -70,7 +70,7 @@
         "evt_gmail_message"
       ],
       "confidence": 1.0,
-      "actionId": "action_gmail_received",
+      "actionId": "action_gmail_search",
       "phaseId": "phase_gmail_to_excel",
       "sequence": 1
     },
@@ -82,13 +82,12 @@
       "sourceEventIndex": 1,
       "input": {
         "classification": "business_literal",
-        "displayValue": "connectionRef=conn_excel_review; resourceRef=excel:invoice-log; tabName=Invoices; columnMapping=from:From,subject:Subject,received:Received,message_link:Message link; idempotencyKey=gmailMessageId; failurePolicy=manual_review",
+        "displayValue": "connectionRef=conn_excel_review; resourceRef=excel:invoice-log; tabName=Invoices; columnMapping=From:From,Subject:Subject,internalDate:Received; idempotencyKey=gmailMessageId; failurePolicy=manual_review",
         "structuredValue": {
           "columnMapping": {
-            "from": "From",
-            "subject": "Subject",
-            "received": "Received",
-            "message_link": "Message link"
+            "From": "From",
+            "Subject": "Subject",
+            "internalDate": "Received"
           }
         },
         "tokenRef": null,

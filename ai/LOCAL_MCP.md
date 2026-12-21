@@ -118,6 +118,28 @@ uv run --python 3.12 --no-project --with-editable './ai[test]' python -m teachon
   --output-dir gmail-to-excel-review
 ```
 
+For `gmail-to-excel`, policy `policy_start_is_user_choice` prohibits starting
+automatically on a new email (`gmailTrigger` and `scheduleTrigger` are not in
+the catalog). The draft always starts manually with `workflow.manual_start`
+(`n8n-nodes-base.manualTrigger` v1); the user sets a schedule later in a
+setting. The review flow is: start → `gmail.search_messages`
+(`n8n-nodes-base.gmail` v2.2, `message`/`getAll` with the user query wrapped in
+parentheses and compiler-appended `-label:teachonce-processed`) →
+branch 1 (`y=0`): `n8n.map_fields` (`n8n-nodes-base.set` v3.4 manual assignments) →
+`microsoft_excel.append_rows`;
+branch 2 (`y=240`, runs after branch 1 completes in execution order v1):
+`gmail.mark_processed` (`n8n-nodes-base.gmail` v2.2, `message`/`addLabels`) →
+`gmail.send_message` (`executeOnce: true`).
+
+Known limit: Excel writes all rows at once, but labels are added one email at a
+time, so if labelling fails halfway the remaining rows are added again on the
+next run.
+
+Only the compiler may emit strict field references of the exact form
+`={{ $json.NAME }}` (where `NAME` matches `[A-Za-z_][A-Za-z0-9_]{0,63}`).
+Catalog constants and model outputs reject every expression, including field
+references.
+
 Note: `*.sharepoint.com` workbooks are not supported yet.
 
 ## Adding a review capability

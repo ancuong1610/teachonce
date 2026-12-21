@@ -78,7 +78,7 @@ def workflow():
         ],
         "active": False,
         "pinData": {},
-        "settings": {},
+        "settings": {"executionOrder": "v1"},
         "nodeGroups": [],
         "connections": {
             "Manual Trigger": {
@@ -316,3 +316,14 @@ def test_accepts_inactive_manual_trigger_to_no_operation_graph(profile, workflow
     diagnostics = check_workflow(workflow, profile)
 
     assert diagnostics == []
+
+
+@pytest.mark.parametrize("settings", [{}, {"executionOrder": "v0"}])
+def test_rejects_missing_or_wrong_execution_order(profile, workflow, settings):
+    workflow["settings"] = settings
+
+    diagnostics = check_workflow(workflow, profile)
+
+    assert [(item.code, item.path) for item in diagnostics] == [
+        ("WORKFLOW_EXECUTION_ORDER_INVALID", "/settings/executionOrder")
+    ]
