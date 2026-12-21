@@ -16,6 +16,19 @@ class ProviderNotConfiguredError(RuntimeError):
     """Raised when no AI draft provider is configured."""
 
 
+class TrialNotConfiguredError(RuntimeError):
+    """Raised when trial runs are not configured yet."""
+
+
+class DraftProviderError(RuntimeError):
+    """Raised when a draft provider fails with a safe user-facing code and message."""
+
+    def __init__(self, code: str, message: str):
+        self.code = code
+        self.message = message
+        super().__init__(message)
+
+
 class ProviderStrictModel(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
@@ -208,4 +221,8 @@ class SimulatedDraftProvider:
 def get_draft_provider() -> DraftProvider:
     if settings.draft_provider == "simulated":
         return SimulatedDraftProvider()
+    if settings.draft_provider == "ai":
+        from app.ai_provider import AiDraftProvider
+
+        return AiDraftProvider()
     return UnavailableDraftProvider()

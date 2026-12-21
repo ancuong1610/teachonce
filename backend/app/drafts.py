@@ -13,9 +13,11 @@ from pymongo.errors import PyMongoError
 
 from app.core.config import settings
 from app.draft_provider import (
+    DraftProviderError,
     DraftResult,
     ProviderNotConfiguredError,
     ProviderTrialResult,
+    TrialNotConfiguredError,
     get_draft_provider,
 )
 from app.packet import build_packet
@@ -33,6 +35,9 @@ AI_FORBIDDEN_DETAIL = "Recording is not approved for AI use"
 
 PROVIDER_NOT_CONFIGURED_CODE = "ai_not_configured"
 PROVIDER_NOT_CONFIGURED_MESSAGE = "AI draft provider is not configured."
+TRIAL_NOT_CONFIGURED_CODE = "trial_not_configured"
+TRIAL_NOT_CONFIGURED_MESSAGE = "Trial runs are not set up yet. Nothing was written."
+INVALID_ANSWER_CODE = "invalid_answer"
 PROVIDER_ERROR_CODE = "provider_error"
 PROVIDER_ERROR_MESSAGE = "Draft processing failed. Please try again."
 TRIAL_PROVIDER_ERROR_MESSAGE = (
@@ -236,6 +241,41 @@ def _fail_draft(
         logger.error("Draft failure update failed: draft_id=%s", draft_id)
 
 
+def _restore_draft(
+    collection: Any,
+    draft_id: str,
+    expected_revision: int,
+    expected_status: str,
+    restore_status: str,
+    code: str,
+    message: str,
+    *,
+    extra_updates: dict[str, Any] | None = None,
+) -> None:
+    updates: dict[str, Any] = {
+        "status": restore_status,
+        "error": {"code": code, "message": message},
+        "failedFrom": None,
+        "startedAt": None,
+    }
+    if extra_updates:
+        updates.update(extra_updates)
+    try:
+        _cas_update(
+            collection,
+            draft_id,
+            expected_revision,
+            expected_status,
+            updates,
+        )
+    except PyMongoError:
+        logger.error(
+            "Draft restore failed: draft_id=%s expected_status=%s",
+            draft_id,
+            expected_status,
+        )
+
+
 def _apply_draft_result(
     collection: Any,
     draft_id: str,
@@ -288,6 +328,27 @@ def _run_draft_task(
             PROVIDER_NOT_CONFIGURED_CODE,
             PROVIDER_NOT_CONFIGURED_MESSAGE,
         )
+    except DraftProviderError as exc:
+        logger.error("Draft provider error: draft_id=%s code=%s", draft_id, exc.code)
+        if state is not None and exc.code == INVALID_ANSWER_CODE:
+            _restore_draft(
+                collection,
+                draft_id,
+                expected_revision,
+                "drafting",
+                "needs_answers",
+                exc.code,
+                exc.message,
+            )
+        else:
+            _fail_draft(
+                collection,
+                draft_id,
+                expected_revision,
+                "drafting",
+                exc.code,
+                exc.message,
+            )
     except PyMongoError:
         logger.error("Draft save failed: draft_id=%s", draft_id)
     except Exception as exc:
@@ -307,6 +368,9 @@ def _run_trial_task(
     expected_revision: int,
     state: dict[str, Any],
     confirmation: dict[str, Any],
+    *,
+    previous_status: str = "ready",
+    previous_trial_result: dict[str, Any] | None = None,
 ) -> None:
     collection = drafts_collection()
     try:
@@ -326,6 +390,23 @@ def _run_trial_task(
                 "failedFrom": None,
                 "startedAt": None,
             },
+        )
+    except TrialNotConfiguredError:
+        restore_status = previous_status if previous_status in TRIAL_ALLOWED_STATUSES else "ready"
+        extra_updates = (
+            {"trialResult": previous_trial_result}
+            if restore_status == "tested" and previous_trial_result is not None
+            else None
+        )
+        _restore_draft(
+            collection,
+            draft_id,
+            expected_revision,
+            "testing",
+            restore_status,
+            TRIAL_NOT_CONFIGURED_CODE,
+            TRIAL_NOT_CONFIGURED_MESSAGE,
+            extra_updates=extra_updates,
         )
     except ProviderNotConfiguredError:
         _fail_draft(
@@ -498,6 +579,8 @@ def start_trial(draft_id: str, body: TrialRequest, background_tasks: BackgroundT
         updated["revision"],
         updated["state"],
         {"confirmed": True},
+        previous_status=status,
+        previous_trial_result=doc.get("trialResult"),
     )
     return {
         "draftId": draft_id,

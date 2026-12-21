@@ -94,4 +94,9 @@ By default, no AI draft provider is configured and new drafts fail with error
 code `"ai_not_configured"`. For local frontend integration, set
 `TEACHONCE_DRAFT_PROVIDER=simulated` to use the built-in Gmail invoices to Excel
 online simulation (one question, six plain steps, then a clearly labeled
-simulated trial result).
+simulated trial result). Set `TEACHONCE_DRAFT_PROVIDER=ai` (with
+`OPENROUTER_API_KEY`, `TEACHONCE_PLAN_MODEL`, and `teachonce_ai` installed) to
+use `AiDraftProvider` backed by `teachonce_ai.drafting`. Trial runs are not
+wired up for `ai` yet; starting a trial stores error code
+`"trial_not_configured"` and returns the draft to its earlier status so it can
+be tried again later.
