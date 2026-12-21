@@ -14,6 +14,15 @@ export default defineConfig({
       "@teachonce/shared": fileURLToPath(new URL("../shared/src", import.meta.url)),
     },
   },
+  build: {
+    rollupOptions: {
+      input: {
+        offscreen: fileURLToPath(
+          new URL("./src/offscreen/index.html", import.meta.url),
+        ),
+      },
+    },
+  },
   server: {
     port: 5174,
     strictPort: true,

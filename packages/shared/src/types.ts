@@ -203,6 +203,7 @@ export type ExtensionMessage =
   | { type: "TEACHONCE_CANCEL_RERECORD" }
   | { type: "TEACHONCE_STATE"; state: RecorderState }
   | { type: "TEACHONCE_SESSION"; session: RecordedSession }
+  | { type: "TEACHONCE_UPLOAD_SESSION" }
   | { type: "TEACHONCE_QUERY_STATE" }
   /** Success toast 136:723 — a sentence the overlay shows and then drops. */
   | { type: "TEACHONCE_TOAST"; text: string };

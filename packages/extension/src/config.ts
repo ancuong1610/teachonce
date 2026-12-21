@@ -1,6 +1,9 @@
 /** Where the dashboard is served. Change for a deployed build. */
 export const DASHBOARD_URL = "http://localhost:5173";
 
+/** Where the back-end API is served. Change for a deployed build. */
+export const BACKEND_URL = "http://localhost:8000";
+
 /** Origin form of DASHBOARD_URL, for content-script origin checks. */
 export const DASHBOARD_ORIGIN = new URL(DASHBOARD_URL).origin;
 
@@ -9,6 +12,9 @@ export const SESSION_STORAGE_KEY = "teachonce:last-session";
 
 /** Storage key holding the live recorder state for the popup to read. */
 export const STATE_STORAGE_KEY = "teachonce:recorder-state";
+
+/** Storage key holding the current/last send status and outcome for the side panel. */
+export const SEND_STATE_STORAGE_KEY = "teachonce:send-state";
 
 /** Storage key holding the on/off switch for the in-page recorder overlay. */
 export const ENABLED_STORAGE_KEY = "teachonce:enabled";

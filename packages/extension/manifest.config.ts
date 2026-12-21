@@ -29,6 +29,14 @@ export default defineManifest({
       all_frames: false,
     },
   ],
-  permissions: ["storage", "scripting", "activeTab", "tabs", "downloads", "sidePanel"],
+  permissions: [
+    "storage",
+    "scripting",
+    "activeTab",
+    "tabs",
+    "downloads",
+    "sidePanel",
+    "offscreen",
+  ],
   host_permissions: ["<all_urls>"],
 });

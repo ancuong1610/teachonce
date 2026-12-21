@@ -1,9 +1,28 @@
-import type { ExtensionMessage, RecorderState } from "@teachonce/shared";
+import type {
+  ExtensionMessage,
+  RecordedSession,
+  RecorderState,
+} from "@teachonce/shared";
 
-import { ENABLED_STORAGE_KEY, SESSION_STORAGE_KEY, STATE_STORAGE_KEY } from "./config";
+import {
+  BACKEND_URL,
+  DASHBOARD_URL,
+  ENABLED_STORAGE_KEY,
+  SEND_STATE_STORAGE_KEY,
+  SESSION_STORAGE_KEY,
+  STATE_STORAGE_KEY,
+} from "./config";
+import { IDLE_SEND_STATE, runSendFlow, type SendState } from "./sendFlow";
+import { errorMessage, uploadRecording } from "./upload";
 
 /** Tab currently being recorded, if any. */
 let recordingTabId: number | null = null;
+/** Last known recorder status, used to detect idle -> recording transitions. */
+let lastRecorderStatus: RecorderState["status"] = "idle";
+/** Guard against overlapping send flows. */
+let sendInFlight: Promise<SendState> | null = null;
+
+const OFFSCREEN_PATH = "src/offscreen/index.html";
 
 const IDLE_STATE: RecorderState = {
   status: "idle",
@@ -62,8 +81,8 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
 
   switch (msg.type) {
     case "TEACHONCE_START": {
-      startRecording(msg.workflowName).then(sendResponse, (e: Error) =>
-        sendResponse({ ok: false, error: e.message }),
+      startRecording(msg.workflowName).then(sendResponse, (e: unknown) =>
+        sendResponse({ ok: false, error: errorMessage(e) }),
       );
       return true; // async response
     }
@@ -78,6 +97,16 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
       return true;
     }
 
+    case "TEACHONCE_UPLOAD_SESSION": {
+      startSendFlow().then(sendResponse, (e: unknown) =>
+        sendResponse({
+          phase: "failed",
+          error: errorMessage(e),
+        } satisfies SendState),
+      );
+      return true; // async response
+    }
+
     case "TEACHONCE_QUERY_STATE": {
       void chrome.storage.local
         .get(STATE_STORAGE_KEY)
@@ -87,7 +116,17 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
 
     case "TEACHONCE_STATE": {
       // From the content script — mirror into storage for the side panel.
-      void chrome.storage.local.set({ [STATE_STORAGE_KEY]: msg.state });
+      const prevStatus = lastRecorderStatus;
+      lastRecorderStatus = msg.state.status;
+      const updates: Record<string, unknown> = {
+        [STATE_STORAGE_KEY]: msg.state,
+      };
+      // Clear previous send outcome when a new recording starts (even if
+      // started from the in-page toolbar rather than the side panel).
+      if (prevStatus === "idle" && msg.state.status !== "idle") {
+        updates[SEND_STATE_STORAGE_KEY] = IDLE_SEND_STATE;
+      }
+      void chrome.storage.local.set(updates);
       if (msg.state.status !== "idle") recordingTabId = sender.tab?.id ?? recordingTabId;
       return false;
     }
@@ -240,6 +279,7 @@ async function startRecording(
 
   try {
     await chrome.tabs.sendMessage(tab.id, msg);
+    await chrome.storage.local.set({ [SEND_STATE_STORAGE_KEY]: IDLE_SEND_STATE });
     return { ok: true };
   } catch {
     // Not injected yet — inject, then retry once.
@@ -248,6 +288,7 @@ async function startRecording(
   try {
     await ensureContentScript(tab.id);
     await sendWhenReady(tab.id, msg);
+    await chrome.storage.local.set({ [SEND_STATE_STORAGE_KEY]: IDLE_SEND_STATE });
     return { ok: true };
   } catch (e) {
     recordingTabId = null;
@@ -270,6 +311,145 @@ async function forwardToRecordingTab(
     await chrome.tabs.sendMessage(tabId, msg);
     return { ok: true };
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    return { ok: false, error: errorMessage(e) };
+  }
+}
+
+/* ------------------------------------------------------------------ */
+
+function startSendFlow(): Promise<SendState> {
+  if (sendInFlight) return sendInFlight;
+  const p = runSendFlow({
+    getSession: async () => {
+      const store = await chrome.storage.local.get(SESSION_STORAGE_KEY);
+      return store[SESSION_STORAGE_KEY] as RecordedSession | undefined;
+    },
+    saveState: async (state) => {
+      await chrome.storage.local.set({ [SEND_STATE_STORAGE_KEY]: state });
+    },
+    upload: (session) =>
+      uploadRecording({
+        backendUrl: BACKEND_URL,
+        session,
+        fetchFn: fetch,
+      }),
+    download: downloadSessionViaOffscreen,
+    openTab: async (url) => {
+      await chrome.tabs.create({ url });
+    },
+    dashboardUrl: DASHBOARD_URL,
+  }).finally(() => {
+    sendInFlight = null;
+  });
+  sendInFlight = p;
+  return p;
+}
+
+async function ensureOffscreenDocument(): Promise<void> {
+  const offscreenUrl = chrome.runtime.getURL(OFFSCREEN_PATH);
+  if (typeof chrome.runtime.getContexts === "function") {
+    const existing = await chrome.runtime.getContexts({
+      contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT],
+      documentUrls: [offscreenUrl],
+    });
+    if (existing.length > 0) return;
+  }
+  await chrome.offscreen.createDocument({
+    url: OFFSCREEN_PATH,
+    reasons: [chrome.offscreen.Reason.BLOBS],
+    justification:
+      "Create a Blob URL to download recorded sessions larger than Chrome's 2 MB data URL limit.",
+  });
+}
+
+function waitForDownload(downloadId: number): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const finish = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      chrome.downloads.onChanged.removeListener(onChanged);
+      if (err) reject(err);
+      else resolve();
+    };
+
+    const onChanged = (delta: chrome.downloads.DownloadDelta) => {
+      if (delta.id !== downloadId) return;
+      const nextState = delta.state?.current;
+      if (nextState === "complete") {
+        finish();
+      } else if (nextState === "interrupted") {
+        finish(
+          new Error(
+            delta.error?.current
+              ? `Download interrupted: ${delta.error.current}`
+              : "Download was interrupted.",
+          ),
+        );
+      }
+    };
+
+    chrome.downloads.onChanged.addListener(onChanged);
+
+    // Handle the rare case where the download finished before the listener attached.
+    void chrome.downloads.search({ id: downloadId }).then(
+      (items) => {
+        const item = items[0];
+        if (!item) return;
+        if (item.state === "complete") {
+          finish();
+        } else if (item.state === "interrupted") {
+          finish(
+            new Error(
+              item.error
+                ? `Download interrupted: ${item.error}`
+                : "Download was interrupted.",
+            ),
+          );
+        }
+      },
+      () => undefined,
+    );
+  });
+}
+
+async function downloadSessionViaOffscreen(
+  session: RecordedSession,
+  filename: string,
+): Promise<void> {
+  await ensureOffscreenDocument();
+  const json = JSON.stringify(session, null, 2);
+
+  const created = (await chrome.runtime.sendMessage({
+    type: "TEACHONCE_OFFSCREEN_CREATE_BLOB",
+    json,
+  })) as { ok: true; url: string } | { ok: false; error: string } | undefined;
+
+  if (!created || !created.ok || !created.url) {
+    throw new Error(
+      created && !created.ok
+        ? created.error
+        : "Offscreen document did not return a Blob URL.",
+    );
+  }
+
+  const blobUrl = created.url;
+  try {
+    const downloadId = await chrome.downloads.download({
+      url: blobUrl,
+      filename,
+      saveAs: false,
+    });
+    if (typeof downloadId !== "number") {
+      throw new Error("Chrome did not start the download.");
+    }
+    await waitForDownload(downloadId);
+  } finally {
+    await chrome.runtime
+      .sendMessage({
+        type: "TEACHONCE_OFFSCREEN_REVOKE_BLOB",
+        url: blobUrl,
+      })
+      .catch(() => undefined);
   }
 }

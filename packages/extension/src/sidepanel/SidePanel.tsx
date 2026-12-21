@@ -4,17 +4,18 @@ import {
   Icon,
   type ExtensionMessage,
   type LivePhase,
-  type RecordedSession,
   type RecorderState,
   type SidebarState,
 } from "@teachonce/shared";
 
 import {
-  DASHBOARD_URL,
   ENABLED_STORAGE_KEY,
+  SEND_STATE_STORAGE_KEY,
   SESSION_STORAGE_KEY,
   STATE_STORAGE_KEY,
 } from "../config";
+import { IDLE_SEND_STATE, type SendState } from "../sendFlow";
+import { describeUploadFailure } from "../upload";
 
 const IDLE: RecorderState = {
   status: "idle",
@@ -161,19 +162,24 @@ export function SidePanel() {
      until every phase was renamed, and nothing said so. */
   const [checked, setChecked] = useState<Set<string>>(() => new Set());
   const [enabled, setEnabled] = useState(true);
-  const [sendPhase, setSendPhase] = useState<
-    "idle" | "sending" | "failed" | "sent"
-  >("idle");
-  const [handoffUrl, setHandoffUrl] = useState<string | null>(null);
+  const [sendState, setSendState] = useState<SendState>(IDLE_SEND_STATE);
   const [, setTick] = useState(0);
 
   useEffect(() => {
     void chrome.storage.local
-      .get([STATE_STORAGE_KEY, SESSION_STORAGE_KEY, ENABLED_STORAGE_KEY])
+      .get([
+        STATE_STORAGE_KEY,
+        SESSION_STORAGE_KEY,
+        ENABLED_STORAGE_KEY,
+        SEND_STATE_STORAGE_KEY,
+      ])
       .then((v) => {
         setState((v[STATE_STORAGE_KEY] as RecorderState) ?? IDLE);
         setHasSession(Boolean(v[SESSION_STORAGE_KEY]));
         setEnabled(v[ENABLED_STORAGE_KEY] !== false);
+        setSendState(
+          (v[SEND_STATE_STORAGE_KEY] as SendState) ?? IDLE_SEND_STATE,
+        );
       });
     const onChange = (
       changes: Record<string, chrome.storage.StorageChange>,
@@ -188,6 +194,11 @@ export function SidePanel() {
         setHasSession(Boolean(changes[SESSION_STORAGE_KEY].newValue));
       if (changes[ENABLED_STORAGE_KEY])
         setEnabled(changes[ENABLED_STORAGE_KEY].newValue !== false);
+      if (changes[SEND_STATE_STORAGE_KEY])
+        setSendState(
+          (changes[SEND_STATE_STORAGE_KEY].newValue as SendState) ??
+            IDLE_SEND_STATE,
+        );
     };
     chrome.storage.onChanged.addListener(onChange);
     return () => chrome.storage.onChanged.removeListener(onChange);
@@ -224,8 +235,15 @@ export function SidePanel() {
 
   /* A new recording starts the review over. */
   useEffect(() => {
-    if (recording) setChecked(new Set());
+    if (recording) {
+      setChecked(new Set());
+    }
   }, [recording]);
+
+  const sendPhase = sendState.phase;
+  const uploadOutcome = sendState.phase === "sent" ? sendState.outcome : null;
+  const handoffUrl = sendState.phase === "sent" ? sendState.handoffUrl : null;
+  const sendError = sendState.phase === "failed" ? sendState.error : null;
 
   const mode: "start" | "review" =
     recording || state.phases.length ? "review" : "start";
@@ -293,31 +311,12 @@ export function SidePanel() {
 
   const sendToDashboard = useCallback(async () => {
     setError(null);
-    setSendPhase("sending");
     try {
-      const v = await chrome.storage.local.get(SESSION_STORAGE_KEY);
-      const session = v[SESSION_STORAGE_KEY] as RecordedSession | undefined;
-      if (!session) throw new Error("No recorded session to send.");
-      try {
-        const json = JSON.stringify(session, null, 2);
-        const bytes = new TextEncoder().encode(json);
-        let bin = "";
-        bytes.forEach((b) => (bin += String.fromCharCode(b)));
-        await chrome.downloads.download({
-          url: "data:application/json;base64," + btoa(bin),
-          filename: `teachonce-session-${session.id}.json`,
-          saveAs: false,
-        });
-      } catch {
-        /* downloads can be blocked; the dashboard tab below is the real handoff */
-      }
-      const url = `${DASHBOARD_URL}/library?handoff=${session.id}`;
-      await chrome.tabs.create({ url });
-      setHandoffUrl(url);
-      setSendPhase("sent");
+      await chrome.runtime.sendMessage({
+        type: "TEACHONCE_UPLOAD_SESSION",
+      } satisfies ExtensionMessage);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Sending failed.");
-      setSendPhase("failed");
+      setError(e instanceof Error ? e.message : String(e));
     }
   }, []);
 
@@ -393,14 +392,44 @@ export function SidePanel() {
     );
   }
 
+  const isFallback = panel === "sent" && uploadOutcome?.kind === "fallback";
+  const isFailedDownload =
+    panel === "failed" &&
+    sendState.phase === "failed" &&
+    Boolean(sendState.downloadFailed);
+  const fallbackReasonText = isFallback
+    ? describeUploadFailure(uploadOutcome.reason, uploadOutcome.status)
+    : "";
+  const headerTitle = isFallback ? "Saved as a file" : fill(spec.title);
+  const headerDescription = isFallback
+    ? `${fallbackReasonText} The recording was saved as ${uploadOutcome.filename}.`
+    : isFailedDownload
+      ? sendState.error
+      : panel === "sent" && uploadOutcome?.kind === "uploaded"
+        ? `All ${state.phases.length} reviewed phases were sent to the back end.`
+        : fill(spec.description);
+  const bannerTone = isFallback ? "error" : spec.banner?.tone;
+  const bannerText = isFallback
+    ? `${fallbackReasonText} Saved as a file so nothing was lost.`
+    : isFailedDownload
+      ? "Your recording is still in the browser and can be sent again."
+      : panel === "sent" && uploadOutcome?.kind === "uploaded"
+        ? `Sent to back end · ${state.phases.length} phases saved`
+        : spec.banner
+          ? fill(spec.banner.text)
+          : "";
+  const bannerError = error ?? (isFailedDownload ? null : sendError);
+  const statusText = isFallback ? "Saved locally" : spec.status;
+  const statusTone = isFallback ? "bad" : spec.tone;
+
   return (
     <div className="sp">
       <Header
         phaseCount={state.phases.length}
         enabled={enabled}
         onToggle={() => void toggleEnabled()}
-        title={fill(spec.title)}
-        description={fill(spec.description)}
+        title={headerTitle}
+        description={headerDescription}
       />
 
       <div className="sp__body">
@@ -441,16 +470,16 @@ export function SidePanel() {
           {spec.banner && (
             <li
               className="sp__banner"
-              data-tone={spec.banner.tone}
+              data-tone={bannerTone}
               role="status"
             >
               <Icon
-                name={spec.banner.tone === "error" ? "info" : "check"}
+                name={bannerTone === "error" ? "info" : "check"}
                 size={13}
               />
               <span>
-                {spec.banner.tone === "error" && error ? `${error} · ` : ""}
-                {fill(spec.banner.text)}
+                {bannerTone === "error" && bannerError ? `${bannerError} · ` : ""}
+                {bannerText}
               </span>
             </li>
           )}
@@ -463,11 +492,11 @@ export function SidePanel() {
             {plural(state.phases.length, "phase")} ·{" "}
             {plural(totalCaptures, "image")} · {fmt(totalMs)}
           </span>
-          <span className="sp__status" data-tone={spec.tone}>
-            {spec.tone === "bad" && <Icon name="info" size={12} />}
+          <span className="sp__status" data-tone={statusTone}>
+            {statusTone === "bad" && <Icon name="info" size={12} />}
             {panel === "reviewing" && state.phases.length > 0
-              ? `${spec.status} · ${checkedCount} of ${state.phases.length}`
-              : spec.status}
+              ? `${statusText} · ${checkedCount} of ${state.phases.length}`
+              : statusText}
           </span>
         </div>
 
