@@ -83,3 +83,6 @@ These do not all fit in sprint 1. Suggested order: check and redact, plain steps
 
 1. Are password fields always left out of the recording, even if the user forgets to redact them? Recommended: yes.
 2. What counts as "unusual" and makes TeachOnce ask? Suggested: a missing value, an email that does not look like an invoice, or a sheet whose columns changed.
+3. What is the MVP for, and does it have a deadline?
+4. Does the trial run use real data? Suggested: read real email, but write to a test Excel file.
+5. May redacted screenshots go to the AI? Suggested: yes.
