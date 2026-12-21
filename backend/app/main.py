@@ -1,12 +1,14 @@
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from gridfs.errors import NoFile
 from pymongo.errors import PyMongoError
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
-from app.recordings import RecordedSession, save_recording
+from app.packet import build_packet
+from app.recordings import RecordedSession, recordings, save_recording
 
 MAX_BYTES = 32 * 1024 * 1024
 app = FastAPI()
@@ -66,3 +68,14 @@ def ingest(raw: bytes):
 @app.post("/api/v1/recordings", status_code=201)
 async def upload_recording(request: Request):
     return await run_in_threadpool(ingest, await read_upload(request))
+
+
+@app.get("/api/v1/recordings/{recording_id}/packet")
+def recording_packet(recording_id: UUID):
+    try:
+        raw = recordings().get(recording_id.hex).read()
+    except NoFile:
+        raise HTTPException(404, "Recording not found") from None
+    except PyMongoError:
+        raise HTTPException(503, "Recording storage unavailable") from None
+    return build_packet(RecordedSession.model_validate_json(raw), recording_id.hex)

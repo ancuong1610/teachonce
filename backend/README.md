@@ -34,3 +34,27 @@ From backend/ with Python 3.12:
 
 See [local storage](docs/development/storage.md) for the development services.
 Use the same Compose project name for subsequent commands.
+
+## Preview an interaction packet
+
+    curl http://127.0.0.1:8000/api/v1/recordings/RECORDING_ID/packet
+
+Use the recordingId returned by the upload. Treat the ID as sensitive.
+The local API reads the stored session on demand. It sorts events by time,
+retains original zero-based evidence indexes and groups actions by phase
+start time. Meta, clicks, input and explicit submit markers become actions.
+A click on a known submit control indicates intent, not successful delivery.
+Consecutive inputs on the same field in one phase collapse to one action.
+
+Only known application hosts and control tags are used. Unknown sites map
+to unknown.invalid. The extension supplies no locale or timezone, so the
+packet uses und and UTC. No connection grants are inferred. Screenshots,
+DOM content, URL paths and typed values stay out of the preview.
+Task and phase names are filtered heuristically. Review these free-text
+labels before any downstream use.
+
+Both reviewedByUser and allowedForAI start false. This endpoint neither
+approves nor sends a packet. Check consent **before** calling the current
+AI adapter, which sets allowedForAI to true in its canonical output.
+The backend tests import that adapter from the sibling ai/src checkout
+only to verify compatibility with synthetic data.
