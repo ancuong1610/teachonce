@@ -515,7 +515,7 @@ def test_workflow_draft_hash_uses_exact_canonical_model_json(valid_draft_payload
 
 
 def test_interaction_packet_hash_uses_exact_canonical_model_json():
-    fixture = Path("ai/fixtures/gmail-to-sheets/interaction-packet.json")
+    fixture = Path(__file__).parents[2] / "fixtures/gmail-to-sheets/interaction-packet.json"
     packet = InteractionPacket.model_validate_json(fixture.read_text())
     assert interaction_packet_hash(packet) == EXPECTED_PACKET_HASH
 

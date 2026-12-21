@@ -108,6 +108,18 @@ means planning stopped before BuildService, `build_failed` means BuildService or
 rejected the candidate, and `imported` means n8n received an inactive workflow.
 Review-only mode never binds credentials or activates the workflow.
 
+To choose which review catalog and policy to load, pass `--review-task`
+(`gmail-to-sheets` by default, or `gmail-to-excel`). For example:
+
+```sh
+uv run --python 3.12 --no-project --with-editable './ai[test]' python -m teachonce_ai.local_pipeline \
+  --packet ai/fixtures/backend/gmail-to-excel-e2e-interaction-packet.json \
+  --manual-review --review-only --review-task gmail-to-excel \
+  --output-dir gmail-to-excel-review
+```
+
+Note: `*.sharepoint.com` workbooks are not supported yet.
+
 ## Adding a review capability
 
 A new packet domain needs four catalog/test additions: a capability/version, its

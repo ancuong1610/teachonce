@@ -1,0 +1,69 @@
+{
+  "catalogVersion": "gmail-to-excel-review-catalog-1",
+  "capabilities": [
+    {
+      "capabilityId": "gmail.email_received",
+      "version": "1",
+      "risk": "read",
+      "applications": ["mail.google.com", "gmail.google.com"],
+      "runtimeBindings": [{
+        "runtime": "n8n",
+        "nodeType": "n8n-nodes-base.gmailTrigger",
+        "allowedVersions": [1.4],
+        "runtimeOutputs": [{"name": "message"}]
+      }]
+    },
+    {
+      "capabilityId": "n8n.map_fields",
+      "version": "1",
+      "risk": "transform",
+      "applications": ["n8n.local"],
+      "runtimeBindings": [{
+        "runtime": "n8n",
+        "nodeType": "n8n-nodes-base.set",
+        "allowedVersions": [3.4],
+        "runtimeInputs": [{"name": "message"}],
+        "runtimeOutputs": [{"name": "rows"}]
+      }]
+    },
+    {
+      "capabilityId": "microsoft_excel.append_rows",
+      "version": "1",
+      "risk": "write",
+      "applications": ["excel.cloud.microsoft", "onedrive.live.com"],
+      "runtimeBindings": [{
+        "runtime": "n8n",
+        "nodeType": "n8n-nodes-base.microsoftExcel",
+        "allowedVersions": [2.2],
+        "parameterBindings": [
+          {"parameterPath": "resource", "sourceKind": "constant", "constant": "worksheet"},
+          {"parameterPath": "operation", "sourceKind": "constant", "constant": "append"},
+          {"parameterPath": "dataMode", "sourceKind": "constant", "constant": "autoMap"},
+          {"parameterPath": "worksheet.value", "sourceKind": "config", "sourceField": "tabName"},
+          {"parameterPath": "workbook.value", "sourceKind": "connection_slot", "sourceField": "resourceRef", "unresolvedAllowed": true}
+        ],
+        "runtimeInputs": [{"name": "rows"}],
+        "runtimeOutputs": [{"name": "appended"}]
+      }]
+    },
+    {
+      "capabilityId": "gmail.send_message",
+      "version": "1",
+      "risk": "write",
+      "applications": ["mail.google.com", "gmail.google.com"],
+      "runtimeBindings": [{
+        "runtime": "n8n",
+        "nodeType": "n8n-nodes-base.gmail",
+        "allowedVersions": [2.2],
+        "parameterBindings": [
+          {"parameterPath": "resource", "sourceKind": "constant", "constant": "message"},
+          {"parameterPath": "operation", "sourceKind": "constant", "constant": "send"},
+          {"parameterPath": "sendTo", "sourceKind": "config", "sourceField": "sendTo"},
+          {"parameterPath": "subject", "sourceKind": "config", "sourceField": "subject"},
+          {"parameterPath": "message", "sourceKind": "config", "sourceField": "message"}
+        ],
+        "runtimeInputs": [{"name": "appended"}]
+      }]
+    }
+  ]
+}
