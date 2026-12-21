@@ -1,0 +1,541 @@
+import logging
+import math
+import time
+from functools import lru_cache
+from typing import Any, Literal
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, BackgroundTasks, HTTPException
+from gridfs.errors import NoFile
+from pydantic import BaseModel, ConfigDict, Field
+from pymongo import MongoClient, ReturnDocument
+from pymongo.errors import PyMongoError
+
+from app.core.config import settings
+from app.draft_provider import (
+    DraftResult,
+    ProviderNotConfiguredError,
+    ProviderTrialResult,
+    get_draft_provider,
+)
+from app.packet import build_packet
+from app.recordings import RecordedSession, recordings
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/api/v1")
+
+STALE_REVISION_DETAIL = "Draft revision is stale"
+WRONG_STATE_DETAIL = "Draft is not in a valid state for this action"
+DRAFT_NOT_FOUND_DETAIL = "Draft not found"
+RECORDING_NOT_FOUND_DETAIL = "Recording not found"
+STORAGE_UNAVAILABLE_DETAIL = "Draft storage unavailable"
+AI_FORBIDDEN_DETAIL = "Recording is not approved for AI use"
+
+PROVIDER_NOT_CONFIGURED_CODE = "ai_not_configured"
+PROVIDER_NOT_CONFIGURED_MESSAGE = "AI draft provider is not configured."
+PROVIDER_ERROR_CODE = "provider_error"
+PROVIDER_ERROR_MESSAGE = "Draft processing failed. Please try again."
+TRIAL_PROVIDER_ERROR_MESSAGE = (
+    "The trial did not finish. Some rows may have been written. "
+    "Check the test file before trying again."
+)
+INTERRUPTED_CODE = "interrupted"
+INTERRUPTED_DRAFTING_MESSAGE = "Drafting was interrupted before it finished. Start a new draft to try again."
+INTERRUPTED_TESTING_MESSAGE = (
+    "Trial was interrupted before it finished. Rows may have been written. "
+    "The trial will not be started again automatically."
+)
+
+ACTIVE_STATUSES = ("drafting", "testing")
+TRIAL_ALLOWED_STATUSES = ("ready", "tested")
+REJECT_ALLOWED_STATUSES = ("needs_answers", "ready", "tested", "failed")
+
+
+class StrictRequest(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+
+class CreateDraftRequest(StrictRequest):
+    recordingId: str = Field(min_length=1, max_length=128)
+
+
+class AnswerItem(StrictRequest):
+    questionId: str = Field(min_length=1, max_length=128)
+    value: Any
+
+
+class AnswersRequest(StrictRequest):
+    revision: int = Field(ge=1)
+    answers: list[AnswerItem]
+
+
+class TrialRequest(StrictRequest):
+    revision: int = Field(ge=1)
+    confirmed: Literal[True]
+
+
+class DecisionRequest(StrictRequest):
+    revision: int = Field(ge=1)
+    decision: Literal["approve", "reject"]
+
+
+@lru_cache
+def drafts_collection():
+    client = MongoClient(settings.mongodb_uri, serverSelectionTimeoutMS=5000)
+    return client.teachonce.drafts
+
+
+def _now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+def _serialize_draft(doc: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "draftId": doc["draftId"],
+        "revision": doc["revision"],
+        "status": doc["status"],
+        "goal": doc["goal"],
+        "steps": doc["steps"],
+        "questions": doc["questions"],
+        "trialResult": doc["trialResult"],
+        "error": doc["error"],
+    }
+
+
+def _cas_update(
+    collection: Any,
+    draft_id: str,
+    expected_revision: int,
+    expected_status: str,
+    updates: dict[str, Any],
+) -> dict[str, Any] | None:
+    return collection.find_one_and_update(
+        {
+            "draftId": draft_id,
+            "revision": expected_revision,
+            "status": expected_status,
+        },
+        {
+            "$set": updates,
+            "$inc": {"revision": 1},
+        },
+        return_document=ReturnDocument.AFTER,
+    )
+
+
+def _exact_match(left: Any, right: Any) -> bool:
+    if isinstance(left, bool) or isinstance(right, bool):
+        return type(left) is type(right) and left == right
+    return left == right
+
+
+def _value_matches_question(value: Any, question: dict[str, Any]) -> bool:
+    answer_type = question["answerType"]
+    options = question.get("options") or []
+    required = bool(question.get("required", True))
+    if answer_type == "text":
+        return isinstance(value, str) and (not required or value.strip() != "")
+    if answer_type == "connection":
+        if not isinstance(value, str) or (required and value.strip() == ""):
+            return False
+        return not options or any(_exact_match(value, opt) for opt in options)
+    if answer_type == "boolean":
+        return isinstance(value, bool)
+    if answer_type == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if answer_type == "single_select":
+        return any(_exact_match(value, opt) for opt in options)
+    if answer_type == "multi_select":
+        if not isinstance(value, list):
+            return False
+        if required and len(value) == 0:
+            return False
+        return all(any(_exact_match(item, opt) for opt in options) for item in value)
+    return False
+
+
+def _validate_answers(questions: list[dict[str, Any]], answers: list[AnswerItem]) -> list[dict[str, Any]]:
+    by_id = {q["id"]: q for q in questions}
+    seen: set[str] = set()
+    validated: list[dict[str, Any]] = []
+    for item in answers:
+        qid = item.questionId
+        if qid not in by_id:
+            raise HTTPException(422, "Unknown question ID")
+        if qid in seen:
+            raise HTTPException(422, "Duplicate question ID")
+        seen.add(qid)
+        if not _value_matches_question(item.value, by_id[qid]):
+            raise HTTPException(422, "Answer does not match expected type or options")
+        validated.append({"questionId": qid, "value": item.value})
+    for qid, question in by_id.items():
+        if question.get("required", True) and qid not in seen:
+            raise HTTPException(422, "Missing required answer")
+    return validated
+
+
+def _load_authorized_packet(recording_id_hex: str) -> dict[str, Any]:
+    try:
+        raw = recordings().get(recording_id_hex).read()
+    except NoFile:
+        raise HTTPException(404, RECORDING_NOT_FOUND_DETAIL) from None
+    except PyMongoError:
+        raise HTTPException(503, STORAGE_UNAVAILABLE_DETAIL) from None
+    try:
+        session = RecordedSession.model_validate_json(raw)
+    except ValueError:
+        raise HTTPException(500, "Stored recording is invalid") from None
+    review = session.review
+    if not (review and review.approved and review.allowedForAI):
+        raise HTTPException(403, AI_FORBIDDEN_DETAIL)
+    try:
+        return build_packet(session, recording_id_hex)
+    except ValueError:
+        raise HTTPException(500, "Stored recording is invalid") from None
+
+
+def _get_draft_or_404(collection: Any, draft_id: str) -> dict[str, Any]:
+    try:
+        doc = collection.find_one({"draftId": draft_id})
+    except PyMongoError:
+        raise HTTPException(503, STORAGE_UNAVAILABLE_DETAIL) from None
+    if doc is None:
+        raise HTTPException(404, DRAFT_NOT_FOUND_DETAIL)
+    return doc
+
+
+def _conflict_after_failed_cas(collection: Any, draft_id: str, expected_revision: int) -> HTTPException:
+    latest = _get_draft_or_404(collection, draft_id)
+    if latest["revision"] != expected_revision:
+        return HTTPException(409, STALE_REVISION_DETAIL)
+    return HTTPException(409, WRONG_STATE_DETAIL)
+
+
+def _fail_draft(
+    collection: Any,
+    draft_id: str,
+    expected_revision: int,
+    expected_status: str,
+    code: str,
+    message: str,
+) -> None:
+    try:
+        _cas_update(
+            collection,
+            draft_id,
+            expected_revision,
+            expected_status,
+            {
+                "status": "failed",
+                "failedFrom": expected_status,
+                "error": {"code": code, "message": message},
+                "startedAt": None,
+            },
+        )
+    except PyMongoError:
+        logger.error("Draft failure update failed: draft_id=%s", draft_id)
+
+
+def _apply_draft_result(
+    collection: Any,
+    draft_id: str,
+    expected_revision: int,
+    expected_status: str,
+    raw_result: Any,
+) -> None:
+    result = DraftResult.model_validate(raw_result)
+    next_status = "needs_answers" if result.questions else "ready"
+    _cas_update(
+        collection,
+        draft_id,
+        expected_revision,
+        expected_status,
+        {
+            "status": next_status,
+            "goal": result.goal,
+            "steps": [step.model_dump() for step in result.steps],
+            "questions": [question.model_dump() for question in result.questions],
+            "state": result.state,
+            "error": None,
+            "failedFrom": None,
+            "startedAt": None,
+        },
+    )
+
+
+def _run_draft_task(
+    draft_id: str,
+    expected_revision: int,
+    packet: dict[str, Any],
+    *,
+    state: dict[str, Any] | None = None,
+    answers: list[dict[str, Any]] | None = None,
+) -> None:
+    collection = drafts_collection()
+    try:
+        provider = get_draft_provider()
+        if state is None:
+            raw = provider.create_draft(packet, draft_id=draft_id)
+        else:
+            raw = provider.answer_questions(state, answers or [], packet=packet)
+        _apply_draft_result(collection, draft_id, expected_revision, "drafting", raw)
+    except ProviderNotConfiguredError:
+        _fail_draft(
+            collection,
+            draft_id,
+            expected_revision,
+            "drafting",
+            PROVIDER_NOT_CONFIGURED_CODE,
+            PROVIDER_NOT_CONFIGURED_MESSAGE,
+        )
+    except PyMongoError:
+        logger.error("Draft save failed: draft_id=%s", draft_id)
+    except Exception as exc:
+        logger.error("Draft provider failed: draft_id=%s error_type=%s", draft_id, type(exc).__name__)
+        _fail_draft(
+            collection,
+            draft_id,
+            expected_revision,
+            "drafting",
+            PROVIDER_ERROR_CODE,
+            PROVIDER_ERROR_MESSAGE,
+        )
+
+
+def _run_trial_task(
+    draft_id: str,
+    expected_revision: int,
+    state: dict[str, Any],
+    confirmation: dict[str, Any],
+) -> None:
+    collection = drafts_collection()
+    try:
+        provider = get_draft_provider()
+        raw = provider.run_trial(state, confirmation=confirmation)
+        result = ProviderTrialResult.model_validate(raw)
+        _cas_update(
+            collection,
+            draft_id,
+            expected_revision,
+            "testing",
+            {
+                "status": "tested",
+                "trialResult": result.trialResult.model_dump(),
+                "state": result.state,
+                "error": None,
+                "failedFrom": None,
+                "startedAt": None,
+            },
+        )
+    except ProviderNotConfiguredError:
+        _fail_draft(
+            collection,
+            draft_id,
+            expected_revision,
+            "testing",
+            PROVIDER_NOT_CONFIGURED_CODE,
+            PROVIDER_NOT_CONFIGURED_MESSAGE,
+        )
+    except PyMongoError:
+        logger.error("Draft trial save failed: draft_id=%s", draft_id)
+    except Exception as exc:
+        logger.error("Draft provider failed: draft_id=%s error_type=%s", draft_id, type(exc).__name__)
+        _fail_draft(
+            collection,
+            draft_id,
+            expected_revision,
+            "testing",
+            PROVIDER_ERROR_CODE,
+            TRIAL_PROVIDER_ERROR_MESSAGE,
+        )
+
+
+def _expire_if_interrupted(collection: Any, doc: dict[str, Any]) -> dict[str, Any]:
+    status = doc["status"]
+    started_at = doc.get("startedAt")
+    if status not in ACTIVE_STATUSES or not isinstance(started_at, int):
+        return doc
+    if _now_ms() - started_at <= settings.draft_timeout_seconds * 1000:
+        return doc
+    message = INTERRUPTED_TESTING_MESSAGE if status == "testing" else INTERRUPTED_DRAFTING_MESSAGE
+    try:
+        updated = _cas_update(
+            collection,
+            doc["draftId"],
+            doc["revision"],
+            status,
+            {
+                "status": "failed",
+                "failedFrom": status,
+                "error": {"code": INTERRUPTED_CODE, "message": message},
+                "startedAt": None,
+            },
+        )
+        if updated is not None:
+            return updated
+        return _get_draft_or_404(collection, doc["draftId"])
+    except PyMongoError:
+        raise HTTPException(503, STORAGE_UNAVAILABLE_DETAIL) from None
+
+
+def _parse_recording_id(value: str) -> str:
+    try:
+        return UUID(value).hex
+    except ValueError:
+        raise HTTPException(422, "Invalid recordingId") from None
+
+
+@router.post("/drafts", status_code=202)
+def create_draft(body: CreateDraftRequest, background_tasks: BackgroundTasks):
+    recording_id_hex = _parse_recording_id(body.recordingId)
+    packet = _load_authorized_packet(recording_id_hex)
+    draft_id = uuid4().hex
+    doc = {
+        "draftId": draft_id,
+        "recordingId": recording_id_hex,
+        "revision": 1,
+        "status": "drafting",
+        "goal": "",
+        "steps": [],
+        "questions": [],
+        "trialResult": None,
+        "error": None,
+        "state": None,
+        "failedFrom": None,
+        "startedAt": _now_ms(),
+    }
+    try:
+        drafts_collection().insert_one(doc)
+    except PyMongoError:
+        raise HTTPException(503, STORAGE_UNAVAILABLE_DETAIL) from None
+    background_tasks.add_task(_run_draft_task, draft_id, 1, packet)
+    return {"draftId": draft_id, "status": "drafting"}
+
+
+@router.get("/drafts/{draft_id}")
+def get_draft(draft_id: str):
+    collection = drafts_collection()
+    doc = _get_draft_or_404(collection, draft_id)
+    doc = _expire_if_interrupted(collection, doc)
+    return _serialize_draft(doc)
+
+
+@router.post("/drafts/{draft_id}/answers", status_code=202)
+def submit_answers(draft_id: str, body: AnswersRequest, background_tasks: BackgroundTasks):
+    collection = drafts_collection()
+    doc = _get_draft_or_404(collection, draft_id)
+    if doc["revision"] != body.revision:
+        raise HTTPException(409, STALE_REVISION_DETAIL)
+    if doc["status"] != "needs_answers":
+        raise HTTPException(409, WRONG_STATE_DETAIL)
+    validated = _validate_answers(doc["questions"], body.answers)
+    packet = _load_authorized_packet(doc["recordingId"])
+    try:
+        updated = _cas_update(
+            collection,
+            draft_id,
+            body.revision,
+            "needs_answers",
+            {
+                "status": "drafting",
+                "error": None,
+                "failedFrom": None,
+                "startedAt": _now_ms(),
+            },
+        )
+    except PyMongoError:
+        raise HTTPException(503, STORAGE_UNAVAILABLE_DETAIL) from None
+    if updated is None:
+        raise _conflict_after_failed_cas(collection, draft_id, body.revision)
+    background_tasks.add_task(
+        _run_draft_task,
+        draft_id,
+        updated["revision"],
+        packet,
+        state=updated.get("state") or {},
+        answers=validated,
+    )
+    return {
+        "draftId": draft_id,
+        "revision": updated["revision"],
+        "status": updated["status"],
+    }
+
+
+@router.post("/drafts/{draft_id}/trial", status_code=202)
+def start_trial(draft_id: str, body: TrialRequest, background_tasks: BackgroundTasks):
+    collection = drafts_collection()
+    doc = _get_draft_or_404(collection, draft_id)
+    if doc["revision"] != body.revision:
+        raise HTTPException(409, STALE_REVISION_DETAIL)
+    status = doc["status"]
+    failed_after_trial = status == "failed" and doc.get("failedFrom") == "testing"
+    if status not in TRIAL_ALLOWED_STATUSES and not failed_after_trial:
+        raise HTTPException(409, WRONG_STATE_DETAIL)
+    if not isinstance(doc.get("state"), dict):
+        raise HTTPException(409, WRONG_STATE_DETAIL)
+    try:
+        updated = _cas_update(
+            collection,
+            draft_id,
+            body.revision,
+            status,
+            {
+                "status": "testing",
+                "trialResult": None,
+                "error": None,
+                "failedFrom": None,
+                "startedAt": _now_ms(),
+            },
+        )
+    except PyMongoError:
+        raise HTTPException(503, STORAGE_UNAVAILABLE_DETAIL) from None
+    if updated is None:
+        raise _conflict_after_failed_cas(collection, draft_id, body.revision)
+    background_tasks.add_task(
+        _run_trial_task,
+        draft_id,
+        updated["revision"],
+        updated["state"],
+        {"confirmed": True},
+    )
+    return {
+        "draftId": draft_id,
+        "revision": updated["revision"],
+        "status": updated["status"],
+    }
+
+
+@router.post("/drafts/{draft_id}/decision")
+def decide_draft(draft_id: str, body: DecisionRequest):
+    collection = drafts_collection()
+    doc = _get_draft_or_404(collection, draft_id)
+    if doc["revision"] != body.revision:
+        raise HTTPException(409, STALE_REVISION_DETAIL)
+    status = doc["status"]
+    if body.decision == "approve":
+        trial_result = doc.get("trialResult")
+        if status != "tested" or not trial_result or trial_result.get("status") != "succeeded":
+            raise HTTPException(409, WRONG_STATE_DETAIL)
+        next_status = "approved"
+    else:
+        if status not in REJECT_ALLOWED_STATUSES:
+            raise HTTPException(409, WRONG_STATE_DETAIL)
+        next_status = "rejected"
+    try:
+        updated = _cas_update(
+            collection,
+            draft_id,
+            body.revision,
+            status,
+            {
+                "status": next_status,
+                "error": None,
+                "startedAt": None,
+            },
+        )
+    except PyMongoError:
+        raise HTTPException(503, STORAGE_UNAVAILABLE_DETAIL) from None
+    if updated is None:
+        raise _conflict_after_failed_cas(collection, draft_id, body.revision)
+    return _serialize_draft(updated)

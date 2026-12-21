@@ -9,6 +9,7 @@ from python_multipart.exceptions import MultipartParseError
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
+from app.drafts import router as drafts_router
 from app.packet import build_packet
 from app.recordings import RecordedSession, recordings, save_recording
 
@@ -17,6 +18,7 @@ logging.getLogger("python_multipart.multipart").setLevel(logging.ERROR)
 
 MAX_BYTES = 32 * 1024 * 1024
 app = FastAPI()
+app.include_router(drafts_router)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173"],

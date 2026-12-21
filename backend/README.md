@@ -65,3 +65,33 @@ The packet reflects the stored review's approval and AI permission; missing
 review means both are false. This endpoint neither approves nor sends a packet.
 The backend tests import that adapter from the sibling ai/src checkout
 only to verify compatibility with synthetic data.
+
+## Draft and confirmation endpoints
+
+Drafts are stored in MongoDB under `teachonce.drafts` with atomic
+compare-and-set updates on `(draftId, revision, status)`. Every state change
+increments `revision`.
+
+- `POST /api/v1/drafts` with `{"recordingId": "..."}` returns `202` with
+  `{draftId, status}`. Returns `404` for an unknown recording and `403` when the
+  recording's review does not have both `approved: true` and `allowedForAI: true`.
+- `GET /api/v1/drafts/{draftId}` returns the draft status, goal, steps,
+  questions (at most 5), `trialResult`, and `error`. Opaque provider state is
+  never returned. Drafts left in `drafting` or `testing` past
+  `TEACHONCE_DRAFT_TIMEOUT_SECONDS` (default `600`) become `failed` with code
+  `"interrupted"` on the next GET.
+- `POST /api/v1/drafts/{draftId}/answers` with `{revision, answers: [{questionId, value}]}`
+  returns `202` when the draft is in `needs_answers`. Validates unknown,
+  duplicate, missing required answers, and value types/options (`422`).
+- `POST /api/v1/drafts/{draftId}/trial` with `{revision, confirmed: true}`
+  returns `202` when the draft is in `ready`, `tested`, or failed after a trial.
+- `POST /api/v1/drafts/{draftId}/decision` with `{revision, decision: "approve" | "reject"}`
+  returns `200` with the draft. Approval requires `status: "tested"` with a
+  succeeded `trialResult` and never activates a workflow. Reject is allowed from
+  `needs_answers`, `ready`, `tested`, or `failed`.
+
+By default, no AI draft provider is configured and new drafts fail with error
+code `"ai_not_configured"`. For local frontend integration, set
+`TEACHONCE_DRAFT_PROVIDER=simulated` to use the built-in Gmail invoices to Excel
+online simulation (one question, six plain steps, then a clearly labeled
+simulated trial result).
