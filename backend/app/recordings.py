@@ -35,11 +35,24 @@ class Event(StrictModel):
 
 
 class Privacy(StrictModel):
-    maskAllInputs: Literal[True]
+    maskAllInputs: bool
     maskTextClass: Literal["rr-mask"]
     blockClass: Literal["rr-block"]
     ignoreClass: Literal["rr-ignore"]
-    collectFonts: Literal[False]
+    collectFonts: bool
+
+    @model_validator(mode="after")
+    def check_defaults(self):
+        if not self.maskAllInputs or self.collectFonts:
+            raise ValueError("Unsafe privacy settings")
+        return self
+
+
+class Review(StrictModel):
+    approved: bool
+    allowedForAI: bool
+    taskDescription: str = Field(default="", max_length=1000)
+    reviewedAt: Millis
 
 
 class RecordedSession(StrictModel):
@@ -53,9 +66,13 @@ class RecordedSession(StrictModel):
     phases: list[Phase] = Field(min_length=1)
     captures: list[Capture]
     privacy: Privacy
+    review: Review | None = None
 
     @model_validator(mode="after")
     def check_markers(self):
+        # Legacy exports omit review. An explicit null or denial is not consent.
+        if "review" in self.model_fields_set and (self.review is None or not self.review.approved):
+            raise ValueError("Recording not approved")
         if self.startedAt > self.endedAt:
             raise ValueError("Invalid recording duration")
         ids = {phase.id for phase in self.phases}

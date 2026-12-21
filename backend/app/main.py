@@ -1,19 +1,25 @@
+import logging
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pymongo.errors import PyMongoError
+from python_multipart.exceptions import MultipartParseError
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
 from app.recordings import RecordedSession, save_recording
 
+# Parser warnings can include bytes from a malformed upload.
+logging.getLogger("python_multipart.multipart").setLevel(logging.ERROR)
+
 MAX_BYTES = 32 * 1024 * 1024
 app = FastAPI()
 app.add_middleware(
     CORSMiddleware,
+    allow_origins=["http://localhost:5173"],
     allow_origin_regex=r"chrome-extension://[a-p]{32}",
-    allow_methods=["POST"],
+    allow_methods=["GET", "POST"],
     allow_headers=["Content-Type"],
 )
 
@@ -65,4 +71,8 @@ def ingest(raw: bytes):
 
 @app.post("/api/v1/recordings", status_code=201)
 async def upload_recording(request: Request):
-    return await run_in_threadpool(ingest, await read_upload(request))
+    try:
+        raw = await read_upload(request)
+    except MultipartParseError:
+        raise HTTPException(400, "Invalid multipart upload") from None
+    return await run_in_threadpool(ingest, raw)
