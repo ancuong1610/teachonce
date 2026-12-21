@@ -59,17 +59,13 @@ TeachOnce produces this workflow:
 
 ```text
 teachonce/
-├── CONTRIBUTING.md
-├── docs/
-│   ├── architecture.md
-│   ├── mvp-backlog.md
-│   └── product-requirements.md
-├── packages/                # npm workspaces (feature/frontend-ui)
-│   ├── dashboard/           # React + Vite web app: workflow library, phase review, test lab
-│   ├── extension/           # Chrome MV3 recorder — overlay injected on any tab (rrweb)
-│   └── shared/              # design tokens, Icon set, shared types, SessionRecorder
-├── .gitignore
-└── README.md
+├── packages/    Chrome recorder extension, dashboard, shared code
+├── ai/          recording to n8n workflow draft
+├── rag/         search over example n8n workflows
+├── backend/     API and storage
+├── docs/        requirements, architecture, backlog
+├── AGENTS.md, CLAUDE.md, CONTRIBUTING.md
+└── docker-compose.yaml, docker-compose.rag.yml
 ```
 
 Install once at the root (`npm install`), then `npm run dev:dashboard` or

@@ -19,29 +19,33 @@ packages/            npm workspaces (Node 20+, run `npm install` at the root)
   dashboard/         React + Vite + TS — the web app (Workflow library, Test lab)
   extension/         Chrome/Edge MV3 — recorder toolbar + Chrome side panel (crxjs + React + rrweb)
   shared/            design tokens, Icon set, shared types, rrweb SessionRecorder
-backend/     FastAPI + Poetry (Python 3.12) — only on feature/backend-foundation
+ai/          Python 3.12 — recording packet to plan, checks and n8n workflow draft
+rag/         search over example n8n workflows (Qdrant); scripts/ and tests/ belong to it
+backend/     FastAPI + Poetry (Python 3.12)
 docs/        product requirements, architecture, MVP backlog
-docker-compose.yaml   MongoDB + MinIO + backend (feature/backend-foundation)
+docker-compose.yaml   MongoDB + MinIO + backend
+docker-compose.rag.yml   Qdrant for rag/
 .gitlab-ci.yml        pytest + compileall, then a Docker build on default branch
 ```
 
-`feature/frontend-ui` carries the `packages/*` monorepo. `main` and the other
-branches predate it.
+`main` combines the team's branches as of 2026-12-21. The older branches are kept
+for history; start new work from `main`.
 
-Remote is **GitLab** (`gitlab.com/Nauq2001/teachonce`). `CONTRIBUTING.md` still
-points at a GitHub URL — that reference is stale; the team works on GitLab.
+Remote is **GitHub** (`github.com/ancuong1610/teachonce`), moved from GitLab on
+2026-12-21.
 
-## Branches
+## Who owns what
 
-| Branch | State |
-|---|---|
-| `main` | Docs only. The rrweb recorder prototype was reverted out of it. |
-| `feature/backend-foundation` | Fullest branch: FastAPI skeleton, frontend, docker-compose, CI |
-| `feature/rrweb-integration` | Frontend recorder only, no backend |
-| `feature/frontend-ui` | Current work: `packages/*` monorepo — dashboard + recorder extension + shared (React/Vite/TS) |
+| Area | Folders | Owner |
+|---|---|---|
+| Front end and AI | `packages/`, `ai/`, `rag/` | ancuong1610 (Claude Code) |
+| Back end, data, test environment | `backend/`, `docker-compose*` | mtrung-tech (Codex) |
+| Shared data format | `ai/schemas/`, `ai/src/teachonce_ai/contracts/` | both agree before changing |
 
-Never push to `main`. One branch per feature, Merge Request with at least one
-reviewer.
+Version 1 task: newest Gmail invoice emails into an Excel online sheet, then
+notify the user. Recording is Chrome only.
+
+Work on a branch and open a pull request; do not push directly to `main`.
 
 ## Building UI from Figma
 
@@ -128,7 +132,7 @@ carries development credentials only.
 Commit prefixes: `feat:` `fix:` `docs:` `refactor:` `test:` `chore:`.
 Branch names: `feature/<short-name>`, `fix/<short-name>`, `docs/<short-name>`.
 
-Before opening a Merge Request: the frontend builds, `pytest` passes, no
+Before opening a pull request: the frontend builds, `pytest` passes, no
 credentials committed, new config documented in `.env.example`, UI changes come
 with a screenshot.
 
@@ -146,4 +150,4 @@ with a screenshot.
 
 The recorder, editor, AI agents and the n8n adapter all speak one versioned
 workflow specification — the example lives in `CONTRIBUTING.md`. Any schema
-change is a breaking change and must be discussed in its Merge Request.
+change is a breaking change and must be discussed in its pull request.

@@ -8,12 +8,12 @@ This document defines how the team sets up the project, divides work, changes co
 
 Open the GitHub invitation sent by the repository owner and accept it. Confirm that you can access the private repository:
 
-<https://github.com/Nauq2001/teachonce>
+<https://github.com/ancuong1610/teachonce>
 
 ### 2. Clone the repository
 
 ```bash
-git clone https://github.com/Nauq2001/teachonce.git
+git clone https://github.com/ancuong1610/teachonce.git
 cd teachonce
 ```
 

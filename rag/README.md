@@ -30,7 +30,7 @@ n8n JSON → metadata + embedding local → Qdrant Docker → POST /rag/search �
 
 ```text
 teachonce/
-├── docker-compose.yml
+├── docker-compose.rag.yml
 ├── requirements.txt
 ├── rag/
 │   ├── service.py              # metadata, embedding, Qdrant search
@@ -58,8 +58,8 @@ Lần chạy đầu sẽ tải model về cache local; các lần sau dùng lạ
 ## Chạy Qdrant và ingest
 
 ```powershell
-docker compose up -d
-docker compose ps
+docker compose -f docker-compose.rag.yml up -d
+docker compose -f docker-compose.rag.yml ps
 python scripts\ingest_workflows.py
 ```
 
@@ -158,7 +158,7 @@ Kết quả hiện tại: `5 passed`.
 ## Xử lý lỗi thường gặp
 
 - `Address already in use` ở port 8000: API đã chạy; mở lại `http://localhost:8000/docs`.
-- `Connection refused` ở port 6333: chạy `docker compose up -d`.
+- `Connection refused` ở port 6333: chạy `docker compose -f docker-compose.rag.yml up -d`.
 - `422 JSON decode error`: body phải dùng dấu nháy kép `"`, không dùng dấu nháy đơn.
 - Cảnh báo `HF_TOKEN`: Hugging Face chưa đăng nhập; model vẫn chạy local cho demo.
 
