@@ -1,8 +1,8 @@
 # Local read-only MCP build validation
 
 Run commands from the repository/worktree root. The supported runtime is the local
-Docker container `n8n`, running n8n `2.38.7`. The bridge checks this version before
-exporting metadata.
+Docker container `n8n`, running a supported n8n version (see `src/teachonce_ai/n8n_versions.py`). The
+bridge reads and checks this version before exporting metadata.
 
 ## Lifecycle and grounding
 

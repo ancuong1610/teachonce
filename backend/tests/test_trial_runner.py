@@ -156,8 +156,13 @@ def _ready_plan(base_plan: dict) -> dict:
 def _valid_trial_workflow(workbook_id: str = "wb-TEST-SECRETID-789") -> dict:
     return {
         "id": trial_runner.trial_workflow_id("draft_1"),
-        "name": "Invoice trial",
+        "name": "TeachOnce trial 2026-12-21 10:00",
         "active": False,
+        "settings": {
+            "executionOrder": "v1",
+            **trial_runner.TRIAL_NO_SAVE_SETTINGS,
+            "timezone": "Europe/Berlin",
+        },
         "nodes": [
             {
                 "name": "Manual Trigger",
@@ -516,7 +521,10 @@ def test_trial_success_with_rows_and_cleanup(monkeypatch, caplog):
     imp_cmd = next(c for c in commands if "import:workflow" in c)
     assert "timeout" in imp_cmd
     exec_cmd = next(c for c in commands if "execute" in c)
-    assert f"N8N_RUNNERS_BROKER_PORT={trial_runner.TRIAL_RUNNERS_BROKER_PORT}" in exec_cmd
+    assert trial_runner.TRIAL_RUNNERS_BROKER_PORT == "5690"
+    env_idx = exec_cmd.index(f"N8N_RUNNERS_BROKER_PORT={trial_runner.TRIAL_RUNNERS_BROKER_PORT}")
+    assert exec_cmd[env_idx - 1] == "-e"
+    assert env_idx < exec_cmd.index("teachonce-trial-n8n")
     assert "--rawOutput" in exec_cmd
     timeout_idx = exec_cmd.index("timeout")
     assert exec_cmd[timeout_idx + 1] == "-k"
@@ -918,6 +926,132 @@ def test_trial_container_timeout_exit_code_124(monkeypatch):
     tested = client.get(f"/api/v1/drafts/{draft_id}").json()
     assert tested["trialResult"]["status"] == "failed"
     assert tested["trialResult"]["message"] == "Some rows may have been written. Check the test file."
+
+
+@pytest.mark.parametrize("code", [124, 137, 143])
+def test_timeout_exit_codes_are_timeouts(code):
+    result = trial_runner._parse_execution_result({"nodes": []}, code, "", "")
+    assert result.status == "timeout"
+    assert result.unconfirmed is True
+
+
+def test_broker_port_in_use_is_unconfirmed_failure():
+    msg = "n8n Task Broker's port 5679 is already in use. Do you have another instance of n8n running already?\n"
+    result = trial_runner._parse_execution_result({"nodes": []}, 1, "", msg)
+    assert result.status == "failed"
+    assert result.unconfirmed is True
+    # Even with exit 0 it must never count as success.
+    result0 = trial_runner._parse_execution_result({"nodes": []}, 0, msg, "")
+    assert result0.status == "failed"
+    assert result0.unconfirmed is True
+
+
+def test_extract_json_payload_skips_plain_leading_lines():
+    stdout = (
+        "Error tracking disabled because this release is older than 6 weeks.\n"
+        '{"finished": true, "status": "success", "data": {"resultData": {"runData": {}}}}\n'
+    )
+    assert trial_runner._extract_json_payload(stdout) == {
+        "finished": True,
+        "status": "success",
+        "data": {"resultData": {"runData": {}}},
+    }
+
+
+@pytest.mark.parametrize(
+    "mutator",
+    [
+        lambda wf: wf.pop("settings"),
+        lambda wf: wf["settings"].pop("saveDataSuccessExecution"),
+        lambda wf: wf["settings"].__setitem__("saveDataErrorExecution", "all"),
+        lambda wf: wf["settings"].__setitem__("saveManualExecutions", True),
+        lambda wf: wf["settings"].__setitem__("saveManualExecutions", 0),
+        lambda wf: wf["settings"].__setitem__("saveExecutionProgress", True),
+    ],
+)
+def test_validate_refuses_workflow_that_saves_execution_data(mutator):
+    wf = _valid_trial_workflow()
+    mutator(wf)
+    with pytest.raises(trial_runner.TrialSafetyError) as exc_info:
+        trial_runner.validate_trial_workflow(wf, expected_workbook_id="wb-TEST-SECRETID-789")
+    assert exc_info.value.code == "execution_data_saved"
+
+
+@pytest.mark.parametrize("tz", [None, "", "Mars/Base", "europe/berlin "])
+def test_validate_refuses_missing_or_invalid_timezone(tz):
+    wf = _valid_trial_workflow()
+    wf["settings"]["timezone"] = tz
+    with pytest.raises(trial_runner.TrialSafetyError) as exc_info:
+        trial_runner.validate_trial_workflow(wf, expected_workbook_id="wb-TEST-SECRETID-789")
+    assert exc_info.value.code == "invalid_timezone"
+
+
+def test_validate_refuses_workflow_without_trial_name():
+    wf = _valid_trial_workflow()
+    wf["name"] = "My invoices"
+    with pytest.raises(trial_runner.TrialSafetyError) as exc_info:
+        trial_runner.validate_trial_workflow(wf, expected_workbook_id="wb-TEST-SECRETID-789")
+    assert exc_info.value.code == "invalid_workflow_name"
+
+
+def test_prepare_sets_no_save_settings_timezone_and_name():
+    from datetime import UTC, datetime
+
+    original = {**_valid_trial_workflow(), "name": "Draft", "settings": {"executionOrder": "v1", "saveManualExecutions": True}}
+    prepared = trial_runner.prepare_trial_workflow(
+        original,
+        workflow_id=trial_runner.trial_workflow_id("d"),
+        now=datetime(2026, 12, 21, 21, 30, tzinfo=UTC),
+    )
+    assert prepared["settings"] == {
+        "executionOrder": "v1",
+        "saveDataSuccessExecution": "none",
+        "saveDataErrorExecution": "none",
+        "saveManualExecutions": False,
+        "saveExecutionProgress": False,
+        "timezone": "Europe/Berlin",
+    }
+    assert prepared["name"] == "TeachOnce trial 2026-12-21 22:30"
+    assert original["name"] == "Draft"
+    custom = trial_runner.prepare_trial_workflow(
+        original, workflow_id=trial_runner.trial_workflow_id("d"), timezone="Asia/Ho_Chi_Minh"
+    )
+    assert custom["settings"]["timezone"] == "Asia/Ho_Chi_Minh"
+    with pytest.raises(ValueError):
+        trial_runner.prepare_trial_workflow(
+            original, workflow_id=trial_runner.trial_workflow_id("d"), timezone="Nowhere/Land"
+        )
+
+
+def test_timezone_setting_defaults_and_is_validated():
+    from pydantic import ValidationError
+    from app.core.config import Settings
+
+    assert Settings().trial_timezone == "Europe/Berlin"
+    assert Settings(TEACHONCE_TRIAL_TIMEZONE="Asia/Ho_Chi_Minh").trial_timezone == "Asia/Ho_Chi_Minh"
+    with pytest.raises(ValidationError):
+        Settings(TEACHONCE_TRIAL_TIMEZONE="Not/AZone")
+
+
+def test_trial_only_touches_its_own_workflow_and_temp_file(monkeypatch):
+    runner = FakeDockerRunner({"returncode": 0, "stdout": "", "stderr": ""})
+    client, _, draft_id, ready = _setup_ai_ready_draft(monkeypatch, runner)
+    client.post(f"/api/v1/drafts/{draft_id}/trial", json={"revision": ready["revision"], "confirmed": True})
+
+    wf = runner.captured_workflows[0]
+    assert wf["name"].startswith("TeachOnce trial ")
+    assert wf["settings"]["timezone"] == "Europe/Berlin"
+    own_id = wf["id"]
+    n8n_subcommands = []
+    for cmd in runner.commands:
+        assert cmd[0] == "docker"
+        if "n8n" in cmd:
+            n8n_subcommands.append(cmd[cmd.index("n8n") + 1])
+    assert n8n_subcommands == ["import:workflow", "execute"]
+    exec_cmd = next(c for c in runner.commands if "execute" in c)
+    assert f"--id={own_id}" in exec_cmd
+    assert not any("--activeState" in a or "update:workflow" in a or "delete" in a
+                   for cmd in runner.commands for a in cmd)
 
 
 def test_settings_enforces_draft_timeout_exceeds_trial():

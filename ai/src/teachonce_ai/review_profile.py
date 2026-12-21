@@ -2,6 +2,7 @@ from .contracts.runtime_profile import (
     BASELINE_PROHIBITED_NODE_TYPES,
     TargetRuntimeProfile,
 )
+from .n8n_versions import profile_id_prefix
 from .ports import CapabilityCatalogSnapshot, ReadOnlyN8nMcpPort
 
 
@@ -72,7 +73,7 @@ def create_review_profile(
     binding_types = set(definitions)
     return TargetRuntimeProfile.model_validate({
         "schemaVersion": "2.0.0",
-        "profileId": "n8n-2-38-7-review-v2",
+        "profileId": f"{profile_id_prefix(mcp.catalog.runtime_version)}-review-v2",
         "profileVersion": "2.0.0",
         "runtime": "n8n",
         "runtimeVersion": mcp.catalog.runtime_version,

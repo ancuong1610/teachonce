@@ -12,6 +12,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from teachonce_ai.contracts.n8n_mcp import NodeCatalog, NodeDefinition
+from teachonce_ai.n8n_versions import mcp_metadata_version
 from teachonce_ai.ports import (
     ExpressionCheckResult,
     NodeValidationResult,
@@ -20,8 +21,6 @@ from teachonce_ai.ports import (
 
 
 class LocalN8nMcpClient:
-    metadata_version = "n8n-2.38.7-mcp-server-0.2.0"
-
     def __init__(
         self,
         server: StdioServerParameters | None = None,
@@ -73,6 +72,10 @@ class LocalN8nMcpClient:
             with anyio.fail_after(60):
                 await session.initialize()
             yield session
+
+    @property
+    def metadata_version(self) -> str:
+        return mcp_metadata_version(self.catalog.runtime_version, "0.2.0")
 
     @property
     def catalog(self) -> NodeCatalog:

@@ -1,7 +1,12 @@
-from pydantic import AliasChoices, Field, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from app.trial_runner import MIN_TRIAL_TIMEOUT_SECONDS, max_trial_duration_seconds
+from app.trial_runner import (
+    DEFAULT_TRIAL_TIMEZONE,
+    MIN_TRIAL_TIMEOUT_SECONDS,
+    max_trial_duration_seconds,
+    validate_timezone,
+)
 
 
 class Settings(BaseSettings):
@@ -49,6 +54,16 @@ class Settings(BaseSettings):
         ge=MIN_TRIAL_TIMEOUT_SECONDS,
         validation_alias=AliasChoices("TEACHONCE_TRIAL_TIMEOUT_SECONDS", "trial_timeout_seconds"),
     )
+
+    trial_timezone: str = Field(
+        default=DEFAULT_TRIAL_TIMEZONE,
+        validation_alias=AliasChoices("TEACHONCE_TRIAL_TIMEZONE", "trial_timezone"),
+    )
+
+    @field_validator("trial_timezone")
+    @classmethod
+    def _check_trial_timezone(cls, value: str) -> str:
+        return validate_timezone(value)
 
     @model_validator(mode="after")
     def _check_draft_timeout_exceeds_trial(self) -> "Settings":

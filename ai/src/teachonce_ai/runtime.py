@@ -11,6 +11,7 @@ from .contracts.build_result import BuildDiagnostic, N8nWorkflowCandidate
 from .contracts.common import reject_secret_payload
 from .contracts.runtime_profile import TargetRuntimeProfile
 from .minimal_checker import check_workflow
+from .n8n_versions import DEFAULT_N8N_VERSION, mcp_metadata_version, profile_id_prefix
 
 
 @dataclass(frozen=True)
@@ -27,35 +28,39 @@ class N8nImportRuntimePort(Protocol):
 
 CommandRunner = Callable[[list[str]], Any]
 
-_IMPORT_PROFILE = TargetRuntimeProfile.model_validate({
-    "schemaVersion": "2.0.0",
-    "profileId": "n8n-2-38-7-policy-v1",
-    "profileVersion": "1.0.0",
-    "runtime": "n8n",
-    "runtimeVersion": "2.38.7",
-    "knownNodeVersions": {
-        "n8n-nodes-base.manualTrigger": [1],
-        "n8n-nodes-base.noOp": [1],
-    },
-    "supportedCredentialTypes": [],
-    "requiredWorkflowFields": [
-        "name", "nodes", "active", "pinData", "settings", "nodeGroups", "connections"
-    ],
-    "prohibitedNodeTypes": [
-        "n8n-nodes-base.code",
-        "n8n-nodes-base.executeCommand",
-        "n8n-nodes-base.httpRequest",
-        "n8n-nodes-base.googleSheets",
-        "n8n-nodes-base.gmail",
-        "n8n-nodes-base.slack",
-        "n8n-nodes-base.dataTable",
-        "n8n-nodes-base.executeWorkflow",
-        "n8n-nodes-base.webhook",
-    ],
-    "prohibitedOperations": [],
-    "prohibitedPolicyVersion": "1.0.0",
-    "metadataVersion": "n8n-2.38.7-mcp-server-0.1.0",
-})
+def import_profile(version: str) -> TargetRuntimeProfile:
+    return TargetRuntimeProfile.model_validate({
+        "schemaVersion": "2.0.0",
+        "profileId": f"{profile_id_prefix(version)}-policy-v1",
+        "profileVersion": "1.0.0",
+        "runtime": "n8n",
+        "runtimeVersion": version,
+        "knownNodeVersions": {
+            "n8n-nodes-base.manualTrigger": [1],
+            "n8n-nodes-base.noOp": [1],
+        },
+        "supportedCredentialTypes": [],
+        "requiredWorkflowFields": [
+            "name", "nodes", "active", "pinData", "settings", "nodeGroups", "connections"
+        ],
+        "prohibitedNodeTypes": [
+            "n8n-nodes-base.code",
+            "n8n-nodes-base.executeCommand",
+            "n8n-nodes-base.httpRequest",
+            "n8n-nodes-base.googleSheets",
+            "n8n-nodes-base.gmail",
+            "n8n-nodes-base.slack",
+            "n8n-nodes-base.dataTable",
+            "n8n-nodes-base.executeWorkflow",
+            "n8n-nodes-base.webhook",
+        ],
+        "prohibitedOperations": [],
+        "prohibitedPolicyVersion": "1.0.0",
+        "metadataVersion": mcp_metadata_version(version, "0.1.0"),
+    })
+
+
+_IMPORT_PROFILE = import_profile(DEFAULT_N8N_VERSION)
 
 
 _DEFAULT_CONTAINER = "n8n"

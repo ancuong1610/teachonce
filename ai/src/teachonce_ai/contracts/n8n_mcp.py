@@ -1,7 +1,6 @@
-from typing import Literal
+from pydantic import Field, JsonValue, field_validator, model_validator
 
-from pydantic import Field, JsonValue, model_validator
-
+from ..n8n_versions import SUPPORTED_N8N_VERSIONS, is_supported_n8n_version
 from .common import ContractModel, reject_secret_payload
 
 
@@ -19,9 +18,16 @@ class NodeDefinition(ContractModel):
         return reject_secret_payload(value)
 
 class NodeCatalog(ContractModel):
-    runtime_version: Literal["2.38.7"]
+    runtime_version: str
     catalog_hash: str
     node_count: int = Field(ge=0)
+
+    @field_validator("runtime_version")
+    @classmethod
+    def validate_runtime_version(cls, value: str) -> str:
+        if not is_supported_n8n_version(value):
+            raise ValueError(f"runtimeVersion must be one of {', '.join(SUPPORTED_N8N_VERSIONS)}")
+        return value
 
 
 class McpValidationResult(ContractModel):

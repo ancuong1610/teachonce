@@ -3,12 +3,12 @@ from typing import Literal
 
 from pydantic import Field, JsonValue, model_validator
 
+from ..n8n_versions import is_supported_n8n_version
 from .common import ContractModel, SchemaVersionV2
 
 _EXACT_RUNTIME_VERSION = re.compile(
     r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$"
 )
-_TARGET_RUNTIME_VERSION = "2.38.7"
 _REQUIRED_WORKFLOW_FIELDS = frozenset({
     "name",
     "nodes",
@@ -84,7 +84,7 @@ class TargetRuntimeProfile(ContractModel):
     def validate_runtime_profile(self):
         if (
             not _EXACT_RUNTIME_VERSION.fullmatch(self.runtime_version)
-            or self.runtime_version != _TARGET_RUNTIME_VERSION
+            or not is_supported_n8n_version(self.runtime_version)
         ):
             raise ValueError("runtimeVersion must be an exact runtimeVersion")
         if any(

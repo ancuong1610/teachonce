@@ -431,6 +431,7 @@ class AiDraftProvider:
             prepared = prepare_trial_workflow(
                 setup_wf,
                 workflow_id=trial_workflow_id(draft_id),
+                timezone=settings.trial_timezone,
             )
             execution = run_trial_workflow(
                 prepared,

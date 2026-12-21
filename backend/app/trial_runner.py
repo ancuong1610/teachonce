@@ -13,14 +13,26 @@ import uuid
 from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 TRIAL_GMAIL_SEARCH_LIMIT = 5
-TRIAL_RUNNERS_BROKER_PORT = "5680"
-EXPECTED_N8N_VERSION = "2.38.7"
+# The n8n server in the container holds 5679, so `n8n execute` needs its own broker port.
+TRIAL_RUNNERS_BROKER_PORT = "5690"
+DEFAULT_TRIAL_TIMEZONE = "Europe/Berlin"
+TRIAL_WORKFLOW_NAME_PREFIX = "TeachOnce trial "
+# The n8n instance saves runs of other workflows, so the trial workflow itself must
+# keep email content out of the execution history.
+TRIAL_NO_SAVE_SETTINGS: dict[str, Any] = {
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": False,
+    "saveExecutionProgress": False,
+}
 
 # Timeout budgets (in seconds).
-# Assumes the n8nio/n8n:2.38.7 (Alpine) image provides `timeout` supporting `-k`.
+# Assumes the n8n image provides `timeout` supporting `-k`.
 SETUP_TIMEOUT_SECONDS = 30
 CLEANUP_TIMEOUT_SECONDS = 30
 CONTAINER_TIMEOUT_MARGIN_SECONDS = 15
@@ -52,7 +64,10 @@ _EXECUTE_FAILURE_MARKERS = (
     "Execution was NOT successful",
     "Error executing workflow",
 )
-_TIMEOUT_EXIT_CODES = frozenset({124, 137})
+# 124: timeout fired, 137: SIGKILL (-k grace), 143: SIGTERM (image `timeout -k` exit).
+_TIMEOUT_EXIT_CODES = frozenset({124, 137, 143})
+_BROKER_PORT_IN_USE_MARKER = "Task Broker's port"
+_BROKER_PORT_IN_USE_SUFFIX = "is already in use"
 
 _AUTH_EXPIRED_NEEDLES = (
     "invalid_grant",
@@ -191,10 +206,29 @@ def _is_excel_append_node(node: Mapping[str, Any]) -> bool:
     )
 
 
+def validate_timezone(timezone: str) -> str:
+    """Return the IANA timezone name if zoneinfo knows it, else raise ValueError."""
+    if not isinstance(timezone, str) or not timezone.strip() or timezone != timezone.strip():
+        raise ValueError("invalid timezone")
+    try:
+        ZoneInfo(timezone)
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        raise ValueError("invalid timezone") from None
+    return timezone
+
+
+def trial_workflow_name(timezone: str = DEFAULT_TRIAL_TIMEZONE, now: datetime | None = None) -> str:
+    zone = ZoneInfo(validate_timezone(timezone))
+    moment = now.astimezone(zone) if now is not None else datetime.now(zone)
+    return f"{TRIAL_WORKFLOW_NAME_PREFIX}{moment.strftime('%Y-%m-%d %H:%M')}"
+
+
 def prepare_trial_workflow(
     workflow: Mapping[str, Any],
     *,
     workflow_id: str,
+    timezone: str = DEFAULT_TRIAL_TIMEZONE,
+    now: datetime | None = None,
 ) -> dict[str, Any]:
     """Return a deep copy hardened for trial execution without mutating the original."""
     if not WORKFLOW_ID_PATTERN.fullmatch(workflow_id):
@@ -203,6 +237,13 @@ def prepare_trial_workflow(
     copy_wf = copy.deepcopy(dict(workflow))
     copy_wf["id"] = workflow_id
     copy_wf["active"] = False
+    copy_wf["name"] = trial_workflow_name(timezone, now)
+    existing_settings = copy_wf.get("settings")
+    copy_wf["settings"] = {
+        **(dict(existing_settings) if isinstance(existing_settings, Mapping) else {}),
+        **TRIAL_NO_SAVE_SETTINGS,
+        "timezone": timezone,
+    }
 
     nodes = copy_wf.get("nodes")
     if not isinstance(nodes, list):
@@ -265,6 +306,22 @@ def validate_trial_workflow(
     workflow_id = workflow.get("id")
     if not isinstance(workflow_id, str) or not WORKFLOW_ID_PATTERN.fullmatch(workflow_id):
         raise TrialSafetyError("invalid_workflow_id")
+
+    name = workflow.get("name")
+    if not isinstance(name, str) or not name.startswith(TRIAL_WORKFLOW_NAME_PREFIX):
+        raise TrialSafetyError("invalid_workflow_name")
+
+    wf_settings = workflow.get("settings")
+    if not isinstance(wf_settings, Mapping):
+        raise TrialSafetyError("execution_data_saved")
+    for key, expected in TRIAL_NO_SAVE_SETTINGS.items():
+        value = wf_settings.get(key)
+        if value != expected or isinstance(value, bool) != isinstance(expected, bool):
+            raise TrialSafetyError("execution_data_saved")
+    try:
+        validate_timezone(wf_settings.get("timezone"))  # type: ignore[arg-type]
+    except ValueError:
+        raise TrialSafetyError("invalid_timezone") from None
 
     nodes = workflow.get("nodes")
     if not isinstance(nodes, list) or not nodes:
@@ -583,10 +640,17 @@ def _parse_execution_result(
                 failed_node_type = "other"
 
     logged_failure = _has_execute_failure_marker(stdout, stderr)
+    combined_output = f"{stdout}\n{stderr}"
+    broker_port_conflict = (
+        _BROKER_PORT_IN_USE_MARKER in combined_output
+        and _BROKER_PORT_IN_USE_SUFFIX in combined_output
+    )
 
-    if returncode != 0 or structured_errors or logged_failure:
+    if returncode != 0 or structured_errors or logged_failure or broker_port_conflict:
         category = _classify_structured_errors(structured_errors)
-        unconfirmed = category == "other" and not (gmail_ran and gmail_count == 0 and not excel_ran)
+        unconfirmed = broker_port_conflict or (
+            category == "other" and not (gmail_ran and gmail_count == 0 and not excel_ran)
+        )
         return TrialExecutionResult(
             status="failed",
             error_category=category,

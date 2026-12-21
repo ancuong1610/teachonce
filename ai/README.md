@@ -39,9 +39,10 @@ TEACHONCE_PLAN_MODEL=thinkingmachines/inkling:free
 TEACHONCE_BUILD_MODEL=google/gemma-4-31b-it:free
 ```
 
-The n8n runtime is pinned to Docker image `n8nio/n8n:2.38.7` in container
-`n8n`, with named volume `n8n_data`. Do not replace the image tag with
-`latest`. The adapter checks the container version and imports workflows with
+The supported n8n versions (`2.36.7`, `2.38.7`) are defined once in
+`src/teachonce_ai/n8n_versions.py`. The version is read from the container
+(default name `n8n`, override with `TEACHONCE_N8N_CONTAINER`); any other version
+is refused. Do not use `latest`. The adapter checks the container version and imports workflows with
 `active: false`; it does not execute or activate them.
 
 ### Local pipeline

@@ -1,56 +1,36 @@
-# Running a real trial in TeachOnce-hosted n8n
+# Running a real trial in your existing n8n
 
-This guide sets up a dedicated local n8n instance (`teachonce-trial-n8n`) so
-**Try it** executes a confirmed workflow against a test Gmail label and a test
-Excel workbook.
+**Try it** imports and runs a confirmed workflow in the n8n you already run
+(supported versions: 2.36.7 and 2.38.7, listed in
+`ai/src/teachonce_ai/n8n_versions.py`; the version is read from the container),
+against a test Gmail label and a test Excel workbook. TeachOnce never starts,
+stops or removes your n8n.
 
-> **Important:** The TeachOnce **back end runs on the host** for trials so it
-> can invoke `docker exec` against `teachonce-trial-n8n`. Do not put real
-> credentials or secrets in any compose file or repository file.
+> The back end runs on the host and calls `docker exec` on your container. Do
+> not put real credentials in any repository file.
 
-This setup uses project `teachonce-trial`, container `teachonce-trial-n8n`,
-volume `trial_data`, and port `127.0.0.1:5688`. It does **not** collide with
-the offline lab (`teachonce-lab`, container `n8n`, port `5678`).
+## 1. Your n8n
 
-## 1. Start and stop n8n
+Use your running container (for example `my-n8n`, port `5678`). Nothing to
+install. It must be a supported version; any other version is refused. If your
+container has no `GENERIC_TIMEZONE`, the trial workflow carries its own timezone
+(`TEACHONCE_TRIAL_TIMEZONE`, default `Europe/Berlin`).
 
-From the repository root:
+## 2. Sign-ins
 
-```bash
-# Optional: override timezone (defaults to Europe/Berlin)
-export GENERIC_TIMEZONE=Europe/Berlin
-
-docker compose -f docker-compose.trial.yaml up -d --wait
-```
-
-To stop without deleting your n8n account or credentials:
-
-```bash
-docker compose -f docker-compose.trial.yaml down
-```
-
-## 2. Create the owner account in n8n
-
-1. Open `http://localhost:5688` in your browser.
-2. Complete the first-time owner setup form with a local email and strong
-   password.
-3. Skip any optional survey or telemetry prompts (diagnostics and version
-   notifications are disabled in Compose).
-
-## 3. Create Google and Microsoft sign-ins
-
-Use this exact **OAuth redirect URI** in both Google Cloud Console and
-Microsoft Entra ID:
+Reuse an existing Gmail or Microsoft Excel credential in n8n if you have one.
+Otherwise add one (**Credentials -> Add credential**) with this **OAuth redirect
+URI** in Google Cloud Console / Microsoft Entra ID:
 
 ```text
-http://localhost:5688/rest/oauth2-credential/callback
+http://localhost:5678/rest/oauth2-credential/callback
 ```
 
 ### Gmail (`gmailOAuth2`)
 
 In n8n, go to **Credentials -> Add credential -> Gmail OAuth2 API**.
 
-Default scopes requested by n8n 2.38.2 (`GmailOAuth2Api.credentials.js`):
+Default scopes requested by n8n 2.38 (`GmailOAuth2Api.credentials.js`):
 
 - `https://www.googleapis.com/auth/gmail.labels`
 - `https://www.googleapis.com/auth/gmail.addons.current.action.compose`
@@ -72,7 +52,7 @@ Save and complete the Google sign-in flow with a **test Gmail account**.
 
 In n8n, go to **Credentials -> Add credential -> Microsoft Excel OAuth2 API**.
 
-Default scopes requested by n8n 2.38.2
+Default scopes requested by n8n 2.38
 (`MicrosoftExcelOAuth2Api.credentials.js`):
 
 - `openid`
@@ -83,7 +63,7 @@ Default scopes requested by n8n 2.38.2
 rows to an Excel Online workbook via Microsoft Graph. Save and complete the
 Microsoft sign-in flow with a **test Microsoft account**.
 
-## 4. Create the Gmail label
+## 3. Create the Gmail label
 
 In your test Gmail account, create a label named:
 
@@ -94,7 +74,7 @@ teachonce-processed
 (The trial disables the "mark as handled" node, so this label is not modified
 during a trial, but the workflow configuration still references its ID.)
 
-## 5. Create the test Excel workbook
+## 4. Create the test Excel workbook
 
 In your test OneDrive / Excel Online account:
 
@@ -105,7 +85,7 @@ In your test OneDrive / Excel Online account:
    - `Subject`
    - `Received`
 
-## 6. Find each ID
+## 5. Find each ID
 
 Store **IDs only** — never copy tokens, client secrets, or passwords into the
 back end environment.
@@ -125,80 +105,65 @@ back end environment.
   (`GET /gmail/v1/users/me/labels`) and copy the `id` for `teachonce-processed`
   (looks like `Label_123`).
 
-## 7. Set environment variables and run the back end on the host
+## 6. Environment and back end
 
 ```bash
 export TEACHONCE_DRAFT_PROVIDER=ai
 export OPENROUTER_API_KEY="your-key"
 export TEACHONCE_PLAN_MODEL="your-model"
 
-export TEACHONCE_TRIAL_CONTAINER_NAME=teachonce-trial-n8n
+# No default: set it to your container, e.g. the name shown by `docker ps`.
+export TEACHONCE_TRIAL_CONTAINER_NAME="<your-n8n-container>"
 export TEACHONCE_TRIAL_GMAIL_CREDENTIAL_ID="<gmail-credential-id>"
 export TEACHONCE_TRIAL_EXCEL_CREDENTIAL_ID="<excel-credential-id>"
 export TEACHONCE_TRIAL_WORKBOOK_ID="<workbook-id>"
 export TEACHONCE_TRIAL_WORKSHEET_ID="<worksheet-id>"
 export TEACHONCE_TRIAL_LABEL_ID="<label-id>"
 
-# Optional (defaults to 120 seconds; minimum 30 seconds)
-# TEACHONCE_DRAFT_TIMEOUT_SECONDS (default 600) must exceed the longest possible trial
-# (2 * 30s setup + 2 * TEACHONCE_TRIAL_TIMEOUT_SECONDS + 30s cleanup).
-export TEACHONCE_TRIAL_TIMEOUT_SECONDS=120
+# Optional
+export TEACHONCE_TRIAL_TIMEZONE=Europe/Berlin   # IANA name, validated
+export TEACHONCE_TRIAL_TIMEOUT_SECONDS=120      # minimum 30
+# TEACHONCE_DRAFT_TIMEOUT_SECONDS (default 600) must exceed
+# 2 * 30s setup + 2 * trial timeout + 30s cleanup.
 ```
 
-If any of the six `TEACHONCE_TRIAL_*` ID/name variables is missing, starting a
-trial returns `trial_not_configured` and leaves the draft retryable.
-
-Start the back end on the host (from `backend/`):
+If any of the six name/ID variables is missing, a trial returns
+`trial_not_configured` and the draft stays retryable. Start the back end from
+`backend/`:
 
 ```bash
 PYTHONPATH=.:../ai/src poetry run uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-When a trial runs, the runner automatically enforces before import:
+## 7. What the runner enforces
 
-- `active` is `false`
-- trigger is `n8n-nodes-base.manualTrigger` only
-- Gmail search `returnAll` is `false` and `limit` is lowered to `5`
-- nodes with `continueOnFail` or `onError` other than `"stopWorkflow"` are refused
-- the trial **skips Gmail labels (`addLabels`) and the summary email (`send`)**
-  (both nodes are disabled)
-- every Gmail node is allowlisted to `getAll`, or disabled `addLabels`/`send`
-- every Excel node is allowlisted to `worksheet`/`append` matching both
-  `TEACHONCE_TRIAL_WORKBOOK_ID` and `TEACHONCE_TRIAL_WORKSHEET_ID`
-- node credentials are allowlisted to `TEACHONCE_TRIAL_GMAIL_CREDENTIAL_ID` and
-  `TEACHONCE_TRIAL_EXCEL_CREDENTIAL_ID` only
-- only known node types are allowed
-- a trial only counts as succeeded when `finished` is `true`, `status` is
-  `"success"`, every node run has `executionStatus` `"success"`, and expected
-  output proof is present; missing values count as unconfirmed
-- each trial uses a fresh unique `trial_<24 hex>` workflow ID so a failed import
-  can never run an older workflow; n8n 2.38.7's CLI has no safe command to
-  delete a workflow, so inactive trial workflows stay in the dedicated trial
-  database until you delete the volume below
-- `import:workflow` and `execute` run under the container's `timeout -k 5`
-  command (assuming the `n8nio/n8n:2.38.7` Alpine image provides `timeout` with
-  `-k`) with an inner limit plus kill grace strictly below the host timeout
-  (minimum 30 seconds), and the container lock is held until it returns
-- execution data saving is disabled in `docker-compose.trial.yaml`
-  (`EXECUTIONS_DATA_SAVE_ON_SUCCESS=none`, `EXECUTIONS_DATA_SAVE_ON_ERROR=none`,
-  `EXECUTIONS_DATA_SAVE_MANUAL_EXECUTIONS=false`,
-  `EXECUTIONS_DATA_SAVE_ON_PROGRESS=false`) so email content is not stored in
-  the trial n8n database
-- one trial runs at a time per container, and a draft already testing cannot
-  start another
-- raw n8n error text, email contents, and IDs are never returned to the user or
-  logged
+- the workflow is named `TeachOnce trial <date time>` and gets a fresh
+  `trial_<24 hex>` id; only that id is imported and executed. No other workflow
+  is changed, activated or deleted
+- `active` is `false`; manual trigger only; only known node types
+- settings `saveDataSuccessExecution` and `saveDataErrorExecution` are `"none"`,
+  `saveManualExecutions` and `saveExecutionProgress` are `false`, so email
+  content stays out of your n8n history; a trial workflow without them is
+  refused. `settings.timezone` is set from `TEACHONCE_TRIAL_TIMEZONE`
+- Gmail search is capped at 5 messages; label and summary-email nodes are
+  disabled; Excel append must match the configured workbook and worksheet
+- credentials are limited to the two configured credential IDs
+- `import:workflow` and `execute` run under `timeout -k 5` with an inner limit
+  below the host timeout; exit codes 124, 137 and 143 count as a timeout
+- `n8n execute` gets its own broker port
+  (`docker exec -e N8N_RUNNERS_BROKER_PORT=5690 ...`) because your running n8n
+  holds 5679; an "already in use" message is an unconfirmed failure
+- the JSON result is found in stdout after plain leading lines; success needs
+  `finished: true`, `status: "success"` and every node run successful
+- one trial at a time per container; raw n8n errors, email contents and IDs
+  are never returned or logged
 
-## 8. Remove everything afterwards
+## 8. Clean up afterwards
 
-```bash
-# Stop and delete the n8n container, network, and stored credentials volume
-docker compose -f docker-compose.trial.yaml down -v
-```
+Each trial leaves one inactive workflow named `TeachOnce trial ...` in your n8n
+(the CLI has no safe delete). Open **Workflows**, search `TeachOnce trial`, and
+delete them from the n8n UI; nothing else needs to change.
 
-Then:
-
-1. Revoke the app access in your Google and Microsoft test accounts.
-2. Delete the OAuth client registrations if you no longer need them.
-3. Delete the test Excel workbook and `teachonce-processed` Gmail label.
-4. Unset the `TEACHONCE_TRIAL_*` environment variables in your shell.
+Optionally revoke the app access in your Google and Microsoft test accounts,
+delete the test workbook and `teachonce-processed` label, and unset the
+`TEACHONCE_TRIAL_*` variables.
