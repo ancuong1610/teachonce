@@ -184,6 +184,7 @@ class LocalPipelineDependencies:
     runtime: N8nImportRuntimePort
     corpus_version: str
     mcp: ReadOnlyN8nMcpPort | None = None
+    task: str = ""
 
 
 @dataclass(frozen=True)
@@ -232,6 +233,7 @@ def load_local_dependencies(
         profile=_IMPORT_PROFILE,
         runtime=LocalN8nCliRuntime(),
         corpus_version=corpus_version,
+        task=review_task if review_only else "",
     )
 
 

@@ -35,6 +35,12 @@ from .contracts.workflow_draft import (
     workflow_draft_hash,
 )
 from .field_references import find_expressions
+from .intent import (
+    COLUMN_OPTIONS,
+    IntentFailed,
+    IntentNotSupported,
+    plan_gmail_to_excel,
+)
 from .local_pipeline import (
     LocalPipelineConfigurationError,
     LocalPipelineDependencies,
@@ -112,11 +118,7 @@ class _QuestionSpec:
     required: bool = True
 
 
-_COLUMN_OPTIONS: dict[str, tuple[str, str]] = {
-    "From": ("From", "From"),
-    "Subject": ("Subject", "Subject"),
-    "Received date": ("internalDate", "Received"),
-}
+_COLUMN_OPTIONS = COLUMN_OPTIONS
 _COLUMN_KEY_TO_OPTION: dict[str, str] = {
     source_key: option for option, (source_key, _) in _COLUMN_OPTIONS.items()
 }
@@ -248,18 +250,35 @@ def create_draft(
         )
     )
     try:
-        workflow_draft = PlanService(
-            model=dependencies.model,
-            retrieval=dependencies.retrieval,
-        ).plan(
-            adapted,
-            draft_id=draft_id,
-            approved_action_ids=approved_action_ids,
-            approved_evidence_refs=approved_evidence_refs,
-            catalog=dependencies.catalog,
-            policy=dependencies.policy,
-            corpus_version=dependencies.corpus_version,
-        )
+        if dependencies.task == "gmail-to-excel":
+            workflow_draft = plan_gmail_to_excel(
+                adapted,
+                draft_id=draft_id,
+                model=dependencies.model,
+                catalog=dependencies.catalog,
+                policy=dependencies.policy,
+            )
+        else:
+            workflow_draft = PlanService(
+                model=dependencies.model,
+                retrieval=dependencies.retrieval,
+            ).plan(
+                adapted,
+                draft_id=draft_id,
+                approved_action_ids=approved_action_ids,
+                approved_evidence_refs=approved_evidence_refs,
+                catalog=dependencies.catalog,
+                policy=dependencies.policy,
+                corpus_version=dependencies.corpus_version,
+            )
+    except IntentNotSupported:
+        raise DraftingError(
+            "UNSUPPORTED_OPERATIONS", "This task is not supported yet"
+        ) from None
+    except IntentFailed:
+        raise DraftingError(
+            "PLAN_FAILED", "Could not generate a valid workflow draft"
+        ) from None
     except PlanContextLimitError:
         raise DraftingError(
             "PLAN_CONTEXT_LIMIT", "Planning request exceeded the allowed limit"
