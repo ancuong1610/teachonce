@@ -58,9 +58,23 @@ _IMPORT_PROFILE = TargetRuntimeProfile.model_validate({
 })
 
 
+_DEFAULT_CONTAINER = "n8n"
+_CONTAINER_ENV = "TEACHONCE_N8N_CONTAINER"
+
+
 class LocalN8nCliRuntime:
-    def __init__(self, runner: CommandRunner | None = None) -> None:
+    def __init__(
+        self,
+        runner: CommandRunner | None = None,
+        *,
+        container: str | None = None,
+    ) -> None:
         self._runner = runner or _run_command
+        self._container = (
+            container.strip()
+            if isinstance(container, str) and container.strip()
+            else os.environ.get(_CONTAINER_ENV, "").strip() or _DEFAULT_CONTAINER
+        )
 
     def import_inactive(
         self, workflow: N8nWorkflowCandidate, profile: TargetRuntimeProfile = _IMPORT_PROFILE
@@ -71,7 +85,7 @@ class LocalN8nCliRuntime:
         if any(diagnostic.severity == "error" for diagnostic in diagnostics):
             return RuntimeImportResult(False, diagnostics)
 
-        version = self._command(["docker", "exec", "n8n", "n8n", "--version"])
+        version = self._command(["docker", "exec", self._container, "n8n", "--version"])
         if version is None:
             return RuntimeImportResult(
                 False, [_error("RUNTIME_VERSION_CHECK_FAILED", "Docker unavailable")]
@@ -96,7 +110,7 @@ class LocalN8nCliRuntime:
                 json.dump(workflow_data, artifact, sort_keys=True, separators=(",", ":"))
                 host_path = artifact.name
 
-            copy = self._command(["docker", "cp", host_path, f"n8n:{container_path}"])
+            copy = self._command(["docker", "cp", host_path, f"{self._container}:{container_path}"])
             if copy is None or copy[0] != 0:
                 diagnostics.append(_error("RUNTIME_COPY_FAILED", _stderr(copy)))
             else:
@@ -106,7 +120,7 @@ class LocalN8nCliRuntime:
                         "exec",
                         "--user",
                         "root",
-                        "n8n",
+                        self._container,
                         "chown",
                         "node:node",
                         container_path,
@@ -119,7 +133,7 @@ class LocalN8nCliRuntime:
                         [
                             "docker",
                             "exec",
-                            "n8n",
+                            self._container,
                             "n8n",
                             "import:workflow",
                             f"--input={container_path}",
@@ -137,7 +151,16 @@ class LocalN8nCliRuntime:
             if host_path is not None:
                 os.unlink(host_path)
                 cleanup = self._command(
-                    ["docker", "exec", "--user", "root", "n8n", "rm", "-f", container_path]
+                    [
+                        "docker",
+                        "exec",
+                        "--user",
+                        "root",
+                        self._container,
+                        "rm",
+                        "-f",
+                        container_path,
+                    ]
                 )
                 if cleanup is None or cleanup[0] != 0:
                     diagnostics.append(_warning("RUNTIME_CLEANUP_FAILED", _stderr(cleanup)))

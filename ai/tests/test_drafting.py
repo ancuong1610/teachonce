@@ -813,3 +813,54 @@ def test_load_drafting_dependencies_missing_settings(monkeypatch):
     with pytest.raises(DraftingError) as exc_info:
         load_drafting_dependencies("unknown-task")
     assert exc_info.value.code == "UNKNOWN_TASK"
+
+
+def test_build_trial_workflow_requires_explicit_container_when_mcp_missing():
+    packet = _packet()
+    ready_deps, _, _ = _deps(PLAN_RESPONSE)
+    ready = create_draft(packet, draft_id="draft_no_container", dependencies=ready_deps)
+    deps_no_mcp = replace(ready_deps, mcp=None)
+
+    with pytest.raises(DraftingError) as exc_info:
+        build_trial_workflow(
+            ready,
+            confirmation=_confirmation(),
+            dependencies=deps_no_mcp,
+        )
+    assert exc_info.value.code == "TRIAL_CONTAINER_REQUIRED"
+
+
+def test_build_trial_workflow_never_falls_back_to_default_n8n_container(monkeypatch):
+    from teachonce_ai import drafting
+    from teachonce_ai.adapters.local_n8n_mcp import LocalN8nMcpClient
+
+    client = LocalN8nMcpClient(container="teachonce-trial-n8n")
+    assert client._server.env is not None
+    assert client._server.env["TEACHONCE_N8N_CONTAINER"] == "teachonce-trial-n8n"
+
+    packet = _packet()
+    ready_deps, _, _ = _deps(PLAN_RESPONSE)
+    ready = create_draft(packet, draft_id="draft_explicit_container", dependencies=ready_deps)
+    seen_containers: list[str | None] = []
+
+    class FakeMcpContext:
+        def __init__(self, *, container=None):
+            seen_containers.append(container)
+            self._inner = ready_deps.mcp
+
+        def __enter__(self):
+            return self._inner
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(drafting, "LocalN8nMcpClient", FakeMcpContext)
+    deps_no_mcp = replace(ready_deps, mcp=None)
+    build_trial_workflow(
+        ready,
+        confirmation=_confirmation(),
+        dependencies=deps_no_mcp,
+        container="teachonce-trial-n8n",
+    )
+    assert seen_containers == ["teachonce-trial-n8n"]
+

@@ -7,8 +7,10 @@ package is not installed.
 from __future__ import annotations
 
 import threading
+from datetime import UTC, datetime
 from typing import Any
 
+from app.core.config import settings
 from app.draft_provider import (
     DraftProviderError,
     DraftResult,
@@ -17,6 +19,17 @@ from app.draft_provider import (
     Question,
     Step,
     TrialNotConfiguredError,
+    TrialResult,
+    TrialStep,
+)
+from app.trial_runner import (
+    CommandRunner,
+    TrialExecutionResult,
+    TrialSafetyError,
+    prepare_trial_workflow,
+    run_trial_workflow,
+    trial_workflow_id,
+    validate_container_name,
 )
 
 DEFAULT_TASK = "gmail-to-excel"
@@ -152,6 +165,152 @@ def _to_backend_draft_result(ai_result: Any) -> DraftResult:
     )
 
 
+_DISABLED_TRIAL_CAPABILITIES = frozenset({"gmail.mark_processed", "gmail.send_message"})
+_DISABLED_STEP_SUMMARY = "Happens after you approve."
+
+_TRIAL_NO_EMAILS_MESSAGE = "No matching emails were found. Nothing was written."
+_TRIAL_SUCCESS_MESSAGE = "Trial finished. Check the test workbook to confirm the added rows."
+_TRIAL_AUTH_EXPIRED_MESSAGE = "Sign-in expired. Reconnect your account and try again."
+_TRIAL_NOT_FOUND_MESSAGE = "The test workbook or worksheet could not be found."
+_TRIAL_TIMEOUT_MESSAGE = "Some rows may have been written. Check the test file."
+_TRIAL_UNCONFIRMED_MESSAGE = "We could not confirm the trial. Check the test file."
+_TRIAL_FAILED_MESSAGE = "The trial could not finish. Check the test file before trying again."
+
+
+def _read_trial_settings() -> dict[str, str]:
+    values = {
+        "container": settings.trial_container_name.strip(),
+        "gmailCredentialId": settings.trial_gmail_credential_id.strip(),
+        "excelCredentialId": settings.trial_excel_credential_id.strip(),
+        "workbookId": settings.trial_workbook_id.strip(),
+        "worksheetId": settings.trial_worksheet_id.strip(),
+        "labelId": settings.trial_label_id.strip(),
+    }
+    if any(not value for value in values.values()):
+        raise TrialNotConfiguredError("Trial settings are incomplete.")
+    return values
+
+
+def _step_capabilities(ai_result: Any) -> dict[str, str]:
+    mapping: dict[str, str] = {}
+    wf_draft = getattr(ai_result, "workflow_draft", None)
+    wf_steps = getattr(wf_draft, "steps", None) or []
+    for step in wf_steps:
+        seq = getattr(step, "sequence", None)
+        cap = getattr(step, "capability", None)
+        if seq is not None and isinstance(cap, str):
+            mapping[f"step_{seq}"] = cap
+    return mapping
+
+
+def _map_execution_to_trial_result(
+    ai_result: Any,
+    execution: TrialExecutionResult,
+) -> TrialResult:
+    finished_at = datetime.now(UTC).isoformat()
+    capabilities = _step_capabilities(ai_result)
+    steps: list[TrialStep] = []
+
+    if execution.status == "succeeded":
+        if execution.gmail_count == 0:
+            for step in ai_result.steps:
+                cap = capabilities.get(step.id, "")
+                if cap in _DISABLED_TRIAL_CAPABILITIES:
+                    steps.append(TrialStep(id=step.id, status="skipped", summary=_DISABLED_STEP_SUMMARY))
+                elif cap in ("workflow.manual_start", "gmail.search_messages"):
+                    summary = "No matching emails found." if cap == "gmail.search_messages" else "Done."
+                    steps.append(TrialStep(id=step.id, status="succeeded", summary=summary))
+                else:
+                    steps.append(TrialStep(id=step.id, status="skipped", summary="No emails to add."))
+            return TrialResult(
+                status="succeeded",
+                finishedAt=finished_at,
+                steps=steps,
+                rowsWritten=0,
+                message=_TRIAL_NO_EMAILS_MESSAGE,
+            )
+
+        for step in ai_result.steps:
+            cap = capabilities.get(step.id, "")
+            if cap in _DISABLED_TRIAL_CAPABILITIES:
+                steps.append(TrialStep(id=step.id, status="skipped", summary=_DISABLED_STEP_SUMMARY))
+            elif cap == "gmail.search_messages":
+                steps.append(TrialStep(id=step.id, status="succeeded", summary="Found matching emails."))
+            elif cap == "microsoft_excel.append_rows":
+                steps.append(
+                    TrialStep(
+                        id=step.id,
+                        status="succeeded",
+                        summary="Added rows to the test workbook.",
+                    )
+                )
+            else:
+                steps.append(TrialStep(id=step.id, status="succeeded", summary="Done."))
+        return TrialResult(
+            status="succeeded",
+            finishedAt=finished_at,
+            steps=steps,
+            rowsWritten=max(0, execution.rows_written),
+            message=_TRIAL_SUCCESS_MESSAGE,
+        )
+
+    if execution.status == "timeout":
+        for step in ai_result.steps:
+            cap = capabilities.get(step.id, "")
+            if cap in _DISABLED_TRIAL_CAPABILITIES:
+                steps.append(TrialStep(id=step.id, status="skipped", summary=_DISABLED_STEP_SUMMARY))
+            elif cap == "workflow.manual_start":
+                steps.append(TrialStep(id=step.id, status="succeeded", summary="Done."))
+            else:
+                steps.append(TrialStep(id=step.id, status="failed", summary="Did not finish in time."))
+        return TrialResult(
+            status="failed",
+            finishedAt=finished_at,
+            steps=steps,
+            rowsWritten=max(0, execution.rows_written),
+            message=_TRIAL_TIMEOUT_MESSAGE,
+        )
+
+    if execution.error_category == "auth_expired":
+        message = _TRIAL_AUTH_EXPIRED_MESSAGE
+    elif execution.error_category == "not_found":
+        message = _TRIAL_NOT_FOUND_MESSAGE
+    elif execution.unconfirmed:
+        message = _TRIAL_UNCONFIRMED_MESSAGE
+    else:
+        message = _TRIAL_FAILED_MESSAGE
+
+    target_cap = (
+        "gmail.search_messages"
+        if execution.failed_node_type == "gmail"
+        else "microsoft_excel.append_rows"
+        if execution.failed_node_type == "excel"
+        else None
+    )
+    seen_failure = False
+    for step in ai_result.steps:
+        cap = capabilities.get(step.id, "")
+        if cap in _DISABLED_TRIAL_CAPABILITIES:
+            steps.append(TrialStep(id=step.id, status="skipped", summary=_DISABLED_STEP_SUMMARY))
+        elif seen_failure:
+            steps.append(TrialStep(id=step.id, status="skipped", summary="Skipped after failure."))
+        elif (target_cap is not None and cap == target_cap) or (
+            target_cap is None and cap != "workflow.manual_start"
+        ):
+            seen_failure = True
+            steps.append(TrialStep(id=step.id, status="failed", summary="Step failed."))
+        else:
+            steps.append(TrialStep(id=step.id, status="succeeded", summary="Done."))
+
+    return TrialResult(
+        status="failed",
+        finishedAt=finished_at,
+        steps=steps,
+        rowsWritten=max(0, execution.rows_written),
+        message=message,
+    )
+
+
 class AiDraftProvider:
     """DraftProvider backed by teachonce_ai.drafting (enabled via TEACHONCE_DRAFT_PROVIDER=ai)."""
 
@@ -160,9 +319,11 @@ class AiDraftProvider:
         *,
         task: str = DEFAULT_TASK,
         dependencies: Any | None = None,
+        trial_runner: CommandRunner | None = None,
     ) -> None:
         self._task = task
         self._dependencies = dependencies
+        self._trial_runner = trial_runner
 
     def _deps(self, drafting: Any) -> Any:
         if self._dependencies is not None:
@@ -223,4 +384,69 @@ class AiDraftProvider:
         *,
         confirmation: dict[str, Any],
     ) -> ProviderTrialResult:
-        raise TrialNotConfiguredError()
+        trial_cfg = _read_trial_settings()
+        drafting = _import_drafting()
+        deps = self._deps(drafting)
+        if not isinstance(state, dict) or state.get("provider") != "ai":
+            raise DraftProviderError(
+                "draft_outdated",
+                "This draft is no longer valid. Start a new draft to try again.",
+            )
+        raw_draft = state.get("draft")
+        if not isinstance(raw_draft, str):
+            raise DraftProviderError(
+                "draft_outdated",
+                "This draft is no longer valid. Start a new draft to try again.",
+            )
+        try:
+            restored = drafting.DraftResult.model_validate_json(raw_draft)
+        except Exception:
+            raise DraftProviderError(
+                "draft_outdated",
+                "This draft is no longer valid. Start a new draft to try again.",
+            ) from None
+
+        draft_id = str(restored.workflow_draft.draft_id)
+        confirm_payload = {
+            "confirmed": bool(confirmation.get("confirmed")),
+            "actorId": confirmation.get("actorId") or "teachonce-user",
+            "confirmedAt": confirmation.get("confirmedAt") or datetime.now(UTC).isoformat(),
+        }
+        setup_ids = {
+            "gmailCredentialId": trial_cfg["gmailCredentialId"],
+            "excelCredentialId": trial_cfg["excelCredentialId"],
+            "workbookId": trial_cfg["workbookId"],
+            "worksheetId": trial_cfg["worksheetId"],
+            "labelId": trial_cfg["labelId"],
+        }
+        try:
+            validate_container_name(trial_cfg["container"])
+            compiled = drafting.build_trial_workflow(
+                restored,
+                confirmation=confirm_payload,
+                dependencies=deps,
+                container=trial_cfg["container"],
+            )
+            setup_wf = drafting.apply_trial_setup(compiled, setup_ids)
+            prepared = prepare_trial_workflow(
+                setup_wf,
+                workflow_id=trial_workflow_id(draft_id),
+            )
+            execution = run_trial_workflow(
+                prepared,
+                container=trial_cfg["container"],
+                draft_id=draft_id,
+                expected_workbook_id=trial_cfg["workbookId"],
+                expected_worksheet_id=trial_cfg["worksheetId"],
+                expected_gmail_credential_id=trial_cfg["gmailCredentialId"],
+                expected_excel_credential_id=trial_cfg["excelCredentialId"],
+                timeout_seconds=settings.trial_timeout_seconds,
+                runner=self._trial_runner,
+            )
+        except TrialSafetyError:
+            execution = TrialExecutionResult(status="failed", error_category="other")
+        except drafting.DraftingError as exc:
+            raise _map_drafting_error(exc) from None
+
+        trial_result = _map_execution_to_trial_result(restored, execution)
+        return ProviderTrialResult(trialResult=trial_result, state=dict(state))

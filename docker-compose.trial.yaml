@@ -1,0 +1,29 @@
+name: teachonce-trial
+services:
+  n8n:
+    image: n8nio/n8n:2.38.7
+    container_name: teachonce-trial-n8n
+    ports:
+      - "127.0.0.1:5688:5678"
+    environment:
+      N8N_EDITOR_BASE_URL: "http://localhost:5688"
+      WEBHOOK_URL: "http://localhost:5688"
+      GENERIC_TIMEZONE: "${GENERIC_TIMEZONE:-Europe/Berlin}"
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+      N8N_TEMPLATES_ENABLED: "false"
+      N8N_COMMUNITY_PACKAGES_ENABLED: "false"
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "true"
+      EXECUTIONS_DATA_SAVE_ON_SUCCESS: "none"
+      EXECUTIONS_DATA_SAVE_ON_ERROR: "none"
+      EXECUTIONS_DATA_SAVE_MANUAL_EXECUTIONS: "false"
+      EXECUTIONS_DATA_SAVE_ON_PROGRESS: "false"
+    volumes:
+      - trial_data:/home/node/.n8n
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5678/healthz/readiness').then(r=>process.exit(r.ok?0:1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 30
+volumes:
+  trial_data:

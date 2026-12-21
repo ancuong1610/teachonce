@@ -1,5 +1,7 @@
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.trial_runner import MIN_TRIAL_TIMEOUT_SECONDS, max_trial_duration_seconds
 
 
 class Settings(BaseSettings):
@@ -14,6 +16,49 @@ class Settings(BaseSettings):
         gt=0,
         validation_alias=AliasChoices("TEACHONCE_DRAFT_TIMEOUT_SECONDS", "draft_timeout_seconds"),
     )
+    trial_container_name: str = Field(
+        default="",
+        validation_alias=AliasChoices("TEACHONCE_TRIAL_CONTAINER_NAME", "trial_container_name"),
+    )
+    trial_gmail_credential_id: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "TEACHONCE_TRIAL_GMAIL_CREDENTIAL_ID", "trial_gmail_credential_id"
+        ),
+    )
+    trial_excel_credential_id: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "TEACHONCE_TRIAL_EXCEL_CREDENTIAL_ID", "trial_excel_credential_id"
+        ),
+    )
+    trial_workbook_id: str = Field(
+        default="",
+        validation_alias=AliasChoices("TEACHONCE_TRIAL_WORKBOOK_ID", "trial_workbook_id"),
+    )
+    trial_worksheet_id: str = Field(
+        default="",
+        validation_alias=AliasChoices("TEACHONCE_TRIAL_WORKSHEET_ID", "trial_worksheet_id"),
+    )
+    trial_label_id: str = Field(
+        default="",
+        validation_alias=AliasChoices("TEACHONCE_TRIAL_LABEL_ID", "trial_label_id"),
+    )
+    trial_timeout_seconds: int = Field(
+        default=120,
+        ge=MIN_TRIAL_TIMEOUT_SECONDS,
+        validation_alias=AliasChoices("TEACHONCE_TRIAL_TIMEOUT_SECONDS", "trial_timeout_seconds"),
+    )
+
+    @model_validator(mode="after")
+    def _check_draft_timeout_exceeds_trial(self) -> "Settings":
+        max_trial = max_trial_duration_seconds(self.trial_timeout_seconds)
+        if self.draft_timeout_seconds <= max_trial:
+            raise ValueError(
+                f"TEACHONCE_DRAFT_TIMEOUT_SECONDS ({self.draft_timeout_seconds}) must be "
+                f"greater than the longest possible trial ({max_trial}s)."
+            )
+        return self
 
     model_config = SettingsConfigDict(
         env_file=".env",

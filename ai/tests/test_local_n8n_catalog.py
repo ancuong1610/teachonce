@@ -444,3 +444,25 @@ def test_catalog_check_expressions_and_validate_node_accept_only_field_reference
     }
     assert not catalog.validate_node(json.dumps(invalid_node)).valid
     assert not catalog.check_expressions(json.dumps(invalid_node)).valid
+
+
+def test_catalog_uses_configured_container_name(monkeypatch):
+    runner = ExportingRunner(EXPORTED_NODES)
+    monkeypatch.setenv("TEACHONCE_N8N_CONTAINER", "teachonce-trial-n8n")
+
+    LocalN8nCatalog(runner)
+
+    assert runner.commands[0][2] == "teachonce-trial-n8n"
+    assert runner.commands[1][2].startswith("teachonce-trial-n8n:/tmp/")
+    assert runner.commands[2][4] == "teachonce-trial-n8n"
+
+
+def test_catalog_explicit_container_overrides_env(monkeypatch):
+    runner = ExportingRunner(EXPORTED_NODES)
+    monkeypatch.setenv("TEACHONCE_N8N_CONTAINER", "from-env")
+
+    LocalN8nCatalog(runner, container="explicit-n8n")
+
+    assert runner.commands[0][2] == "explicit-n8n"
+    assert runner.commands[1][2].startswith("explicit-n8n:/tmp/")
+    assert runner.commands[2][4] == "explicit-n8n"

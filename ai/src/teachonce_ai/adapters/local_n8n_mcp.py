@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 from contextlib import ExitStack, asynccontextmanager
 from datetime import timedelta
@@ -21,12 +22,27 @@ from teachonce_ai.ports import (
 class LocalN8nMcpClient:
     metadata_version = "n8n-2.38.7-mcp-server-0.2.0"
 
-    def __init__(self, server: StdioServerParameters | None = None) -> None:
-        self._server = server or StdioServerParameters(
-            command=sys.executable,
-            args=["-m", "teachonce_ai.local_n8n_mcp_server"],
-            cwd=Path(__file__).parents[3],
-        )
+    def __init__(
+        self,
+        server: StdioServerParameters | None = None,
+        *,
+        container: str | None = None,
+    ) -> None:
+        if server is not None:
+            self._server = server
+        else:
+            env = None
+            if container is not None:
+                cleaned = container.strip() if isinstance(container, str) else ""
+                if not cleaned:
+                    raise ValueError("n8n container name is required")
+                env = {**os.environ, "TEACHONCE_N8N_CONTAINER": cleaned}
+            self._server = StdioServerParameters(
+                command=sys.executable,
+                args=["-m", "teachonce_ai.local_n8n_mcp_server"],
+                cwd=Path(__file__).parents[3],
+                env=env,
+            )
         self._stack = None
 
     def __enter__(self):

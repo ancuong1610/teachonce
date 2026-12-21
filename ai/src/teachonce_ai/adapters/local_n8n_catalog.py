@@ -14,7 +14,8 @@ from teachonce_ai.ports import ExpressionCheckResult, NodeValidationResult, Work
 from .n8n_parameter_validation import expressions, validate_parameters
 
 CommandRunner = Callable[[list[str]], Any]
-_CONTAINER = "n8n"
+_DEFAULT_CONTAINER = "n8n"
+_CONTAINER_ENV = "TEACHONCE_N8N_CONTAINER"
 _SECRET_NAMES = {
     "secret", "credential", "credentials", "credentialid", "n8ncredentialid",
     "password", "token", "apikey", "privatekey", "authorization",
@@ -24,8 +25,18 @@ _SECRET_NAMES = {
 class LocalN8nCatalog:
     metadata_version = "n8n-2.38.7-mcp-server-0.2.0"
 
-    def __init__(self, runner: CommandRunner | None = None) -> None:
+    def __init__(
+        self,
+        runner: CommandRunner | None = None,
+        *,
+        container: str | None = None,
+    ) -> None:
         self._runner = runner or _run_command
+        self._container = (
+            container.strip()
+            if isinstance(container, str) and container.strip()
+            else os.environ.get(_CONTAINER_ENV, "").strip() or _DEFAULT_CONTAINER
+        )
         self._nodes: dict[str, NodeDefinition] = {}
         self._search_text: dict[str, str] = {}
         self._catalog = NodeCatalog(runtimeVersion="2.38.7", catalogHash="", nodeCount=0)
@@ -36,7 +47,7 @@ class LocalN8nCatalog:
         return self._catalog.model_copy(deep=True)
 
     def refresh(self) -> NodeCatalog:
-        runtime = self._command(["docker", "exec", _CONTAINER, "n8n", "--version"])
+        runtime = self._command(["docker", "exec", self._container, "n8n", "--version"])
         if runtime is None or runtime[0] != 0 or runtime[1].strip() != "2.38.7":
             raise RuntimeError("Local n8n runtime version is unavailable or unsupported")
         host_path = None
@@ -45,14 +56,14 @@ class LocalN8nCatalog:
             self._check([
                 "docker",
                 "exec",
-                _CONTAINER,
+                self._container,
                 "n8n",
                 "export:nodes",
                 f"--output={export_path}",
             ])
             with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as export_file:
                 host_path = export_file.name
-            self._check(["docker", "cp", f"{_CONTAINER}:{export_path}", host_path])
+            self._check(["docker", "cp", f"{self._container}:{export_path}", host_path])
             with open(host_path, encoding="utf-8") as exported_file:
                 exported_nodes = json.load(exported_file)
         finally:
@@ -63,7 +74,7 @@ class LocalN8nCatalog:
                 "exec",
                 "--user",
                 "root",
-                _CONTAINER,
+                self._container,
                 "rm",
                 "-f",
                 export_path,

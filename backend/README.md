@@ -96,7 +96,9 @@ code `"ai_not_configured"`. For local frontend integration, set
 online simulation (one question, six plain steps, then a clearly labeled
 simulated trial result). Set `TEACHONCE_DRAFT_PROVIDER=ai` (with
 `OPENROUTER_API_KEY`, `TEACHONCE_PLAN_MODEL`, and `teachonce_ai` installed) to
-use `AiDraftProvider` backed by `teachonce_ai.drafting`. Trial runs are not
-wired up for `ai` yet; starting a trial stores error code
-`"trial_not_configured"` and returns the draft to its earlier status so it can
-be tried again later.
+use `AiDraftProvider` backed by `teachonce_ai.drafting`. To enable real trial
+runs against a TeachOnce-hosted n8n container (`teachonce-trial-n8n`), set the
+six `TEACHONCE_TRIAL_*` variables documented in
+[trial setup](docs/trial.md). If any of them is missing, starting a trial
+stores error code `"trial_not_configured"` and returns the draft to its earlier
+status so it can be tried again later.

@@ -464,6 +464,7 @@ def build_trial_workflow(
     *,
     confirmation: dict,
     dependencies: LocalPipelineDependencies,
+    container: str | None = None,
 ) -> dict:
     """Finalize and compile a ready DraftResult into inactive n8n workflow JSON."""
     if not isinstance(draft, DraftResult):
@@ -510,11 +511,21 @@ def build_trial_workflow(
     capability_pairs = {
         (step.capability, step.capability_version) for step in finalization.ir.steps
     }
+    if dependencies.mcp is None:
+        cleaned_container = container.strip() if isinstance(container, str) else ""
+        if not cleaned_container:
+            raise DraftingError(
+                "TRIAL_CONTAINER_REQUIRED",
+                "Trial container name is required",
+            )
+    else:
+        cleaned_container = None
+
     try:
         with (
             nullcontext(dependencies.mcp)
             if dependencies.mcp is not None
-            else LocalN8nMcpClient()
+            else LocalN8nMcpClient(container=cleaned_container)
         ) as mcp:
             resolved_bindings = resolve_n8n_bindings(
                 dependencies.catalog, mcp, capability_pairs
