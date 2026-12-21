@@ -1,12 +1,12 @@
 # Product vision: version 1
 
-Status: draft, 21 December 2026. Not yet confirmed by the product owner.
+Status: agreed with the product owner on 21 December 2026, except the defaults listed at the end.
 
 ## In one sentence
 
 An office worker who cannot code shows TeachOnce a task once in Chrome, and TeachOnce runs it for them from then on.
 
-Version 1 is an MVP. It has to prove that this works, and works well, for one task: find invoice emails in Gmail, add them to an Excel online sheet, and email the user when it is done.
+Version 1 is an MVP. It has to prove that this works, and works well, for one task: find invoice emails in Gmail, add them to an Excel online sheet, and email the user when it is done. There is no fixed deadline: finish it as well and as soon as we can.
 
 ## What the user does
 
@@ -79,10 +79,15 @@ These do not all fit in sprint 1. Suggested order: check and redact, plain steps
 3. **Google sign-in.** While our Google app is in "Testing" status, sign-ins are reported to expire after 7 days and testers are capped at 100. Check Google's current rules before inviting testers.
 4. **Company Excel files.** Files on SharePoint, common in offices, are not supported yet.
 
-## Open questions
+## Decided for the trial run and the AI
 
-1. Are password fields always left out of the recording, even if the user forgets to redact them? Recommended: yes.
-2. What counts as "unusual" and makes TeachOnce ask? Suggested: a missing value, an email that does not look like an invoice, or a sheet whose columns changed.
-3. What is the MVP for, and does it have a deadline?
-4. Does the trial run use real data? Suggested: read real email, but write to a test Excel file.
-5. May redacted screenshots go to the AI? Suggested: yes.
+- A trial run reads real email but writes to a test Excel file.
+- The AI may see screenshots after the user has redacted them.
+
+## Defaults we chose
+
+The product owner has not decided these. We build them this way unless they object.
+
+1. Password fields are always left out of the recording.
+2. When the user covers part of a screen, the page text under it is removed as well.
+3. "Unusual" means a missing value, an email that does not look like an invoice, or a sheet whose columns changed. TeachOnce then skips that item and asks the user.
