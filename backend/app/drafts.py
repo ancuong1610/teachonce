@@ -33,6 +33,7 @@ RECORDING_NOT_FOUND_DETAIL = "Recording not found"
 STORAGE_UNAVAILABLE_DETAIL = "Draft storage unavailable"
 AI_FORBIDDEN_DETAIL = "Recording is not approved for AI use"
 SECRET_IN_CHANGE_MESSAGE_DETAIL = "Please leave out passwords and keys."
+ANOTHER_CHANGE_APPROVED_DETAIL = "Another change was approved in the meantime."
 
 PROVIDER_NOT_CONFIGURED_CODE = "ai_not_configured"
 PROVIDER_NOT_CONFIGURED_MESSAGE = "AI draft provider is not configured."
@@ -112,6 +113,9 @@ def _serialize_draft(doc: dict[str, Any]) -> dict[str, Any]:
         "revision": doc["revision"],
         "status": doc["status"],
         "replacesDraftId": doc.get("replacesDraftId"),
+        "replacedByDraftId": (
+            doc.get("replacedByDraftId") if doc["status"] == "replaced" else None
+        ),
         "goal": doc["goal"],
         "steps": doc["steps"],
         "questions": doc["questions"],
@@ -559,6 +563,7 @@ def create_draft(body: CreateDraftRequest, background_tasks: BackgroundTasks):
         "draftId": draft_id,
         "recordingId": recording_id_hex,
         "replacesDraftId": None,
+        "replacedByDraftId": None,
         "revision": 1,
         "status": "drafting",
         "goal": "",
@@ -674,6 +679,152 @@ def start_trial(draft_id: str, body: TrialRequest, background_tasks: BackgroundT
     }
 
 
+def _claim_old_draft(collection: Any, old_draft_id: str, new_draft_id: str) -> bool:
+    """Atomically claim an approved old draft before approving its replacement.
+
+    Returns True if this call acquired (or already held) the claim on an approved
+    old draft. Raises 409 if another replacement already claimed or replaced it.
+    Returns False if the old draft is missing or not approved.
+    """
+    try:
+        old_doc = collection.find_one({"draftId": old_draft_id})
+    except PyMongoError:
+        raise HTTPException(503, STORAGE_UNAVAILABLE_DETAIL) from None
+    if old_doc is None:
+        return False
+    old_status = old_doc["status"]
+    if old_status == "replaced":
+        if old_doc.get("replacedByDraftId") != new_draft_id:
+            raise HTTPException(409, ANOTHER_CHANGE_APPROVED_DETAIL)
+        return False
+    if old_status != "approved":
+        return False
+
+    try:
+        claimed = collection.find_one_and_update(
+            {
+                "draftId": old_draft_id,
+                "status": "approved",
+                "replacedByDraftId": None,
+            },
+            {"$set": {"replacedByDraftId": new_draft_id}},
+            return_document=ReturnDocument.AFTER,
+        )
+    except PyMongoError:
+        raise HTTPException(503, STORAGE_UNAVAILABLE_DETAIL) from None
+    if claimed is not None:
+        return True
+
+    # Claim failed: inspect the current state of the old draft.
+    try:
+        latest = collection.find_one({"draftId": old_draft_id})
+    except PyMongoError:
+        raise HTTPException(503, STORAGE_UNAVAILABLE_DETAIL) from None
+    if latest is None:
+        return False
+    if latest["status"] == "replaced":
+        if latest.get("replacedByDraftId") != new_draft_id:
+            raise HTTPException(409, ANOTHER_CHANGE_APPROVED_DETAIL)
+        return False
+    if latest["status"] == "approved":
+        if latest.get("replacedByDraftId") == new_draft_id:
+            return True
+        raise HTTPException(409, ANOTHER_CHANGE_APPROVED_DETAIL)
+    return False
+
+
+def _release_old_draft_claim(collection: Any, old_draft_id: str, new_draft_id: str) -> None:
+    try:
+        collection.find_one_and_update(
+            {
+                "draftId": old_draft_id,
+                "status": "approved",
+                "replacedByDraftId": new_draft_id,
+            },
+            {"$set": {"replacedByDraftId": None}},
+            return_document=ReturnDocument.AFTER,
+        )
+    except PyMongoError:
+        logger.error(
+            "Failed to release replacement claim: old_draft_id=%s draft_id=%s",
+            old_draft_id,
+            new_draft_id,
+        )
+
+
+def _release_old_draft_claim_if_unapproved(
+    collection: Any, old_draft_id: str, new_draft_id: str
+) -> None:
+    try:
+        latest_new = collection.find_one({"draftId": new_draft_id})
+    except PyMongoError:
+        logger.error(
+            "Failed to re-read draft before releasing replacement claim: "
+            "old_draft_id=%s draft_id=%s",
+            old_draft_id,
+            new_draft_id,
+        )
+        return
+    if latest_new is None or latest_new.get("status") == "approved":
+        return
+    _release_old_draft_claim(collection, old_draft_id, new_draft_id)
+
+
+def _finalize_replacement(collection: Any, old_draft_id: str, new_draft_id: str) -> None:
+    """Transfer schedule and mark an approved old draft as replaced."""
+    try:
+        old_doc = collection.find_one({"draftId": old_draft_id})
+    except PyMongoError:
+        raise HTTPException(503, STORAGE_UNAVAILABLE_DETAIL) from None
+    if old_doc is None:
+        return
+    old_status = old_doc["status"]
+    if old_status == "replaced":
+        if old_doc.get("replacedByDraftId") == new_draft_id:
+            return
+        raise HTTPException(409, ANOTHER_CHANGE_APPROVED_DETAIL)
+    if old_status != "approved":
+        return
+
+    holder = old_doc.get("replacedByDraftId")
+    if holder not in (None, new_draft_id):
+        raise HTTPException(409, ANOTHER_CHANGE_APPROVED_DETAIL)
+
+    # Local import avoids an import cycle between drafts.py and schedules.py.
+    from app.schedules import transfer_schedule
+
+    transfer_schedule(old_draft_id, new_draft_id)
+
+    try:
+        updated_old = _cas_update(
+            collection,
+            old_draft_id,
+            old_doc["revision"],
+            "approved",
+            {
+                "status": "replaced",
+                "replacedByDraftId": new_draft_id,
+                "error": None,
+                "startedAt": None,
+            },
+        )
+    except PyMongoError:
+        raise HTTPException(503, STORAGE_UNAVAILABLE_DETAIL) from None
+    if updated_old is None:
+        try:
+            latest = collection.find_one({"draftId": old_draft_id})
+        except PyMongoError:
+            raise HTTPException(503, STORAGE_UNAVAILABLE_DETAIL) from None
+        if latest is None:
+            return
+        if latest["status"] == "replaced":
+            if latest.get("replacedByDraftId") == new_draft_id:
+                return
+            raise HTTPException(409, ANOTHER_CHANGE_APPROVED_DETAIL)
+        if latest["status"] == "approved":
+            raise HTTPException(503, STORAGE_UNAVAILABLE_DETAIL)
+
+
 @router.post("/drafts/{draft_id}/decision")
 def decide_draft(draft_id: str, body: DecisionRequest):
     collection = drafts_collection()
@@ -681,7 +832,11 @@ def decide_draft(draft_id: str, body: DecisionRequest):
     if doc["revision"] != body.revision:
         raise HTTPException(409, STALE_REVISION_DETAIL)
     status = doc["status"]
+    replaces_draft_id = doc.get("replacesDraftId")
     if body.decision == "approve":
+        if status == "approved" and isinstance(replaces_draft_id, str):
+            _finalize_replacement(collection, replaces_draft_id, draft_id)
+            return _serialize_draft(doc)
         trial_result = doc.get("trialResult")
         if status != "tested" or not trial_result or trial_result.get("status") != "succeeded":
             raise HTTPException(409, WRONG_STATE_DETAIL)
@@ -690,6 +845,11 @@ def decide_draft(draft_id: str, body: DecisionRequest):
         if status not in REJECT_ALLOWED_STATUSES:
             raise HTTPException(409, WRONG_STATE_DETAIL)
         next_status = "rejected"
+
+    claimed_old = False
+    if next_status == "approved" and isinstance(replaces_draft_id, str):
+        claimed_old = _claim_old_draft(collection, replaces_draft_id, draft_id)
+
     try:
         updated = _cas_update(
             collection,
@@ -703,9 +863,18 @@ def decide_draft(draft_id: str, body: DecisionRequest):
             },
         )
     except PyMongoError:
+        if claimed_old and isinstance(replaces_draft_id, str):
+            _release_old_draft_claim_if_unapproved(collection, replaces_draft_id, draft_id)
         raise HTTPException(503, STORAGE_UNAVAILABLE_DETAIL) from None
     if updated is None:
+        if claimed_old and isinstance(replaces_draft_id, str):
+            _release_old_draft_claim_if_unapproved(collection, replaces_draft_id, draft_id)
         raise _conflict_after_failed_cas(collection, draft_id, body.revision)
+
+    if next_status == "approved" and isinstance(replaces_draft_id, str):
+        _finalize_replacement(collection, replaces_draft_id, draft_id)
+    elif next_status == "rejected" and isinstance(replaces_draft_id, str):
+        _release_old_draft_claim(collection, replaces_draft_id, draft_id)
     return _serialize_draft(updated)
 
 
@@ -734,6 +903,7 @@ def propose_draft_change(draft_id: str, body: ChangeRequest, background_tasks: B
         "draftId": new_draft_id,
         "recordingId": latest["recordingId"],
         "replacesDraftId": draft_id,
+        "replacedByDraftId": None,
         "revision": 1,
         "status": "drafting",
         "goal": "",

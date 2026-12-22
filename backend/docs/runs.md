@@ -135,12 +135,37 @@ outcome keeps its lease until reviewed.
 
 ### Replacement approval
 
-The change-draft approval path should call
-`app.schedules.transfer_schedule(old_draft_id, new_draft_id)` after it
-persists the approved replacement and its `replacesDraftId`. The helper
-returns the public schedule and can be called again while that replacement
-is current. Surface storage errors and retry the transfer if approval
-already persisted. One MongoDB document holds the schedule for the draft
-lineage. The helper moves its current draft pointer and revision in one
-write, preserving the settings and next firing. An accepted run can finish
-after the schedule moves.
+When `POST /api/v1/drafts/{draftId}/decision` approves a draft that has
+`replacesDraftId`, it first claims an approved old draft atomically by setting
+`replacedByDraftId` on the old draft while leaving its status `approved` and
+its revision unchanged. Only one concurrent replacement can win that claim; a
+second replacement receives `409` with
+`"Another change was approved in the meantime."` and is not approved. If
+approving the new draft fails, the claim is released.
+
+After the replacement draft is persisted as `approved`:
+
+- If the old draft is `approved`, the endpoint calls
+  `app.schedules.transfer_schedule(old_draft_id, new_draft_id)` and then sets
+  the old draft to the final status `replaced` with `replacedByDraftId` using
+  compare-and-set on status `approved`, incrementing its revision.
+- If the old draft is not `approved` (for example `ready`, `tested`,
+  `rejected`, or missing), transfer is skipped and the old draft is left
+  unchanged.
+- If the old draft is already `replaced` and points to this same new draft,
+  no further change is made.
+
+If schedule transfer or updating the old draft fails with a storage error, the
+endpoint returns `503`. Repeating `POST /api/v1/drafts/{draftId}/decision`
+with `{"revision": <current>, "decision": "approve"}` for that already
+approved replacement finishes the transfer and replacement step and returns
+`200`. For drafts without `replacesDraftId`, a repeated approve remains `409`.
+
+A `replaced` draft still supports `GET /api/v1/drafts/{draftId}` (returning
+`replacedByDraftId`, which is `null` for all other statuses). Starting runs,
+updating or reading its schedule, proposing changes, starting a trial, or
+recording a decision on a `replaced` draft returns `409`.
+
+One MongoDB document holds the schedule for the draft lineage. The helper moves
+its current draft pointer and revision in one write, preserving the settings
+and next firing. An accepted run can finish after the schedule moves.
