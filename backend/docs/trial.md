@@ -3,8 +3,10 @@
 **Try it** imports and runs a confirmed workflow in the n8n you already run
 (supported versions: 2.36.7 and 2.38.7, listed in
 `ai/src/teachonce_ai/n8n_versions.py`; the version is read from the container),
-against a test Gmail label and a test Excel workbook. TeachOnce never starts,
-stops or removes your n8n.
+against the Gmail search you confirmed and a test Excel workbook. The trial
+reads real emails that match that search, at most 5. It changes no labels,
+sends no email and saves no run data; it writes only to the test Excel file.
+TeachOnce never starts, stops or removes your n8n.
 
 > The back end runs on the host and calls `docker exec` on your container. Do
 > not put real credentials in any repository file.
