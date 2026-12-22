@@ -31,6 +31,11 @@ TRIAL_NO_SAVE_SETTINGS: dict[str, Any] = {
     "saveExecutionProgress": False,
 }
 
+# Only these workflow settings may reach the user's n8n (no errorWorkflow etc.).
+ALLOWED_TRIAL_SETTING_KEYS = frozenset(
+    {"executionOrder", "timezone", *TRIAL_NO_SAVE_SETTINGS}
+)
+
 # Timeout budgets (in seconds).
 # Assumes the n8n image provides `timeout` supporting `-k`.
 SETUP_TIMEOUT_SECONDS = 30
@@ -239,8 +244,17 @@ def prepare_trial_workflow(
     copy_wf["active"] = False
     copy_wf["name"] = trial_workflow_name(timezone, now)
     existing_settings = copy_wf.get("settings")
+    kept = (
+        {
+            key: value
+            for key, value in existing_settings.items()
+            if key == "executionOrder"
+        }
+        if isinstance(existing_settings, Mapping)
+        else {}
+    )
     copy_wf["settings"] = {
-        **(dict(existing_settings) if isinstance(existing_settings, Mapping) else {}),
+        **kept,
         **TRIAL_NO_SAVE_SETTINGS,
         "timezone": timezone,
     }
@@ -281,12 +295,28 @@ def _validate_node_credentials(
     }
     for cred_type, cred_ref in credentials.items():
         expected_id = allowed.get(cred_type)
+        actual_id = cred_ref.get("id") if isinstance(cred_ref, Mapping) else None
         if (
-            expected_id is None
-            or not isinstance(cred_ref, Mapping)
-            or cred_ref.get("id") != expected_id
+            not isinstance(expected_id, str)
+            or not expected_id
+            or not isinstance(actual_id, str)
+            or not actual_id
+            or actual_id != expected_id
         ):
             raise TrialSafetyError("disallowed_credential")
+
+
+def _is_id_locator(locator: Any, expected_id: Any) -> bool:
+    """True only for a literal resource locator: __rl true, mode "id", exact non-expression id."""
+    return (
+        isinstance(expected_id, str)
+        and bool(expected_id)
+        and not expected_id.startswith("=")
+        and isinstance(locator, Mapping)
+        and locator.get("__rl") is True
+        and locator.get("mode") == "id"
+        and locator.get("value") == expected_id
+    )
 
 
 def validate_trial_workflow(
@@ -314,6 +344,8 @@ def validate_trial_workflow(
     wf_settings = workflow.get("settings")
     if not isinstance(wf_settings, Mapping):
         raise TrialSafetyError("execution_data_saved")
+    if any(key not in ALLOWED_TRIAL_SETTING_KEYS for key in wf_settings):
+        raise TrialSafetyError("disallowed_setting")
     for key, expected in TRIAL_NO_SAVE_SETTINGS.items():
         value = wf_settings.get(key)
         if value != expected or isinstance(value, bool) != isinstance(expected, bool):
@@ -379,19 +411,12 @@ def validate_trial_workflow(
                 raise TrialSafetyError("disallowed_excel_operation")
             has_excel_append = True
             params = node.get("parameters") or {}
-            workbook = params.get("workbook")
-            if (
-                not isinstance(workbook, Mapping)
-                or workbook.get("value") != expected_workbook_id
-            ):
+            if not _is_id_locator(params.get("workbook"), expected_workbook_id):
                 raise TrialSafetyError("workbook_mismatch")
-            if expected_worksheet_id is not None:
-                worksheet = params.get("worksheet")
-                if (
-                    not isinstance(worksheet, Mapping)
-                    or worksheet.get("value") != expected_worksheet_id
-                ):
-                    raise TrialSafetyError("worksheet_mismatch")
+            if expected_worksheet_id is not None and not _is_id_locator(
+                params.get("worksheet"), expected_worksheet_id
+            ):
+                raise TrialSafetyError("worksheet_mismatch")
 
     if manual_trigger_count != 1:
         raise TrialSafetyError("non_manual_trigger")

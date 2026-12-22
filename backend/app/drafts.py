@@ -104,6 +104,8 @@ def _serialize_draft(doc: dict[str, Any]) -> dict[str, Any]:
         "questions": doc["questions"],
         "trialResult": doc["trialResult"],
         "error": doc["error"],
+        "canRetryTrial": doc["status"] == "failed"
+        and doc.get("failedFrom") == "testing",
     }
 
 
