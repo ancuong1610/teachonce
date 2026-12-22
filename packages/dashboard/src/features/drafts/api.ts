@@ -11,6 +11,7 @@ export type DraftStatus =
   | "testing"
   | "tested"
   | "approved"
+  | "replaced"
   | "rejected"
   | "failed";
 
@@ -70,6 +71,7 @@ export interface Draft {
   error: { code: string; message: string } | null;
   canRetryTrial?: boolean;
   replacesDraftId?: string | null;
+  replacedByDraftId?: string | null;
 }
 
 export interface DraftStatusResponse {
@@ -88,11 +90,18 @@ export class ApiError extends Error {
   readonly kind: "network" | "http";
   readonly status: number;
   readonly code: string | null;
-  constructor(kind: "network" | "http", status: number, code: string | null = null) {
+  readonly detail: string | null;
+  constructor(
+    kind: "network" | "http",
+    status: number,
+    code: string | null = null,
+    detail: string | null = null,
+  ) {
     super(kind === "network" ? "network" : `http ${status}`);
     this.kind = kind;
     this.status = status;
     this.code = code;
+    this.detail = detail;
   }
 }
 
@@ -114,21 +123,24 @@ export async function call<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (!res.ok) {
     let code: string | null = null;
+    let detail: string | null = null;
     try {
-      const body = (await res.json()) as { detail?: { code?: unknown } };
-      if (
-        body &&
-        typeof body === "object" &&
-        body.detail &&
-        typeof body.detail === "object" &&
-        typeof body.detail.code === "string"
-      ) {
-        code = body.detail.code;
+      const body = (await res.json()) as { detail?: unknown };
+      if (body && typeof body === "object") {
+        if (typeof body.detail === "string") {
+          detail = body.detail;
+        } else if (
+          body.detail &&
+          typeof body.detail === "object" &&
+          typeof (body.detail as { code?: unknown }).code === "string"
+        ) {
+          code = (body.detail as { code: string }).code;
+        }
       }
     } catch {
       /* Body may be empty or not JSON. */
     }
-    throw new ApiError("http", res.status, code);
+    throw new ApiError("http", res.status, code, detail);
   }
   try {
     return (await res.json()) as T;

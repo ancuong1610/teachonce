@@ -9,6 +9,7 @@ import fieldStyles from "@/components/ui/Field.module.css";
 import {
   decide,
   forgetRecording,
+  getDraft,
   recordingOfDraft,
   rememberRecordingForDraft,
   requestChange,
@@ -143,6 +144,8 @@ function chipFor(draft: Draft): { tone: BadgeTone; text: string } {
         : { tone: "stopped", text: "Trial did not work" };
     case "approved":
       return { tone: "success", text: "Approved" };
+    case "replaced":
+      return { tone: "neutral", text: "Replaced" };
     case "rejected":
       return { tone: "stopped", text: "Rejected" };
     default:
@@ -164,6 +167,8 @@ function titleFor(draft: Draft): string {
       return draft.trialResult?.status === "succeeded" ? "The trial worked" : "The trial did not work";
     case "approved":
       return "Approved";
+    case "replaced":
+      return "Replaced by a newer version";
     case "rejected":
       return "Rejected";
     default:
@@ -252,7 +257,9 @@ export function DraftScreen() {
   const [runsRefreshKey, setRunsRefreshKey] = useState(0);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [needsReviewRun, setNeedsReviewRun] = useState<RunRecord | null>(null);
+  const [switchUnfinished, setSwitchUnfinished] = useState(false);
   const changeInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const checkedSwitchRef = useRef<string | null>(null);
 
   useEffect(() => {
     setValues({});
@@ -263,6 +270,7 @@ export function DraftScreen() {
     setRunsRefreshKey(0);
     setActiveRunId(null);
     setNeedsReviewRun(null);
+    setSwitchUnfinished(false);
   }, [draftId]);
 
   const bumpRuns = useCallback(() => setRunsRefreshKey((k) => k + 1), []);
@@ -277,6 +285,31 @@ export function DraftScreen() {
   }, [reload]);
 
   const currentDraft = view.kind === "ok" && view.draft.draftId === draftId ? view.draft : null;
+  const switchKey =
+    currentDraft && currentDraft.status === "approved" && currentDraft.replacesDraftId
+      ? `${currentDraft.draftId}:${currentDraft.replacesDraftId}`
+      : null;
+
+  useEffect(() => {
+    if (!switchKey || !currentDraft?.replacesDraftId) {
+      setSwitchUnfinished(false);
+      return;
+    }
+    if (checkedSwitchRef.current === switchKey) return;
+    checkedSwitchRef.current = switchKey;
+    const oldId = currentDraft.replacesDraftId;
+    getDraft(oldId)
+      .then((oldDraft) => {
+        if (checkedSwitchRef.current !== switchKey) return;
+        setSwitchUnfinished(oldDraft.status === "approved");
+      })
+      .catch(() => {
+        /* 404 or any other error: show nothing, offer nothing, keep the page usable. */
+        if (checkedSwitchRef.current !== switchKey) return;
+        setSwitchUnfinished(false);
+      });
+  }, [switchKey, currentDraft?.replacesDraftId]);
+
   useEffect(() => {
     if (!currentDraft || currentDraft.status !== "needs_answers") return;
     const qs = currentDraft.questions.slice(0, MAX_QUESTIONS);
@@ -353,8 +386,12 @@ export function DraftScreen() {
   const invalidAnswer = draft.status === "needs_answers" && draft.error?.code === "invalid_answer";
   const replacesDraftId = draft.replacesDraftId || null;
   const showBackLink =
-    replacesDraftId !== null && draft.status !== "needs_answers" && draft.status !== "failed";
-  const showReplaceNote = replacesDraftId !== null && draft.status !== "approved";
+    replacesDraftId !== null &&
+    draft.status !== "needs_answers" &&
+    draft.status !== "failed" &&
+    draft.status !== "replaced";
+  const showReplaceNote =
+    replacesDraftId !== null && draft.status !== "approved" && draft.status !== "replaced";
   const canRequestChange =
     draft.status === "ready" || draft.status === "tested" || draft.status === "approved";
 
@@ -418,7 +455,11 @@ export function DraftScreen() {
   const approve = () => {
     /* Only a trial that worked can be approved, whatever the server allows. */
     if (draft.status !== "tested" || !trialOk) return;
-    void run(() => decide(draft.draftId, draft.revision, "approve"));
+    void run(() => decide(draft.draftId, draft.revision, "approve"), { reloadOn503: true });
+  };
+  const finishSwitching = async () => {
+    const r = await run(() => decide(draft.draftId, draft.revision, "approve"), { reloadOn503: true });
+    if (r === "ok") setSwitchUnfinished(false);
   };
 
   const announce =
@@ -433,6 +474,15 @@ export function DraftScreen() {
       announce={announce}
       focusKey={`${draft.status}:${draft.trialResult?.status ?? ""}`}
     >
+      {switchUnfinished && (
+        <p role="alert" className={`${styles.problem} ${styles.switchBanner}`}>
+          <Icon name="info" size={16} />
+          <span>Almost done. Your old version is still switched on.</span>
+          <Button variant="primary" size="sm" disabled={busy} onClick={() => void finishSwitching()}>
+            Finish switching
+          </Button>
+        </p>
+      )}
       {lostContact && (
         <p role="status" className={styles.note}>
           <Icon name="info" size={16} />
@@ -594,21 +644,25 @@ export function DraftScreen() {
               </Button>
             </div>
           </Surface>
-          <RunItSection
-            draftId={draft.draftId}
-            revision={draft.revision}
-            activeRunId={activeRunId}
-            needsReviewRun={needsReviewRun}
-            onRunStarted={bumpRuns}
-            onRunFinished={bumpRuns}
-            onRunAcknowledged={handleRunAcknowledged}
-            onConflict={handleConflictReload}
-          />
-          <ScheduleSection
-            draftId={draft.draftId}
-            revision={draft.revision}
-            onConflict={handleConflictReload}
-          />
+          {!switchUnfinished && (
+            <>
+              <RunItSection
+                draftId={draft.draftId}
+                revision={draft.revision}
+                activeRunId={activeRunId}
+                needsReviewRun={needsReviewRun}
+                onRunStarted={bumpRuns}
+                onRunFinished={bumpRuns}
+                onRunAcknowledged={handleRunAcknowledged}
+                onConflict={handleConflictReload}
+              />
+              <ScheduleSection
+                draftId={draft.draftId}
+                revision={draft.revision}
+                onConflict={handleConflictReload}
+              />
+            </>
+          )}
           <LastRunsSection
             draftId={draft.draftId}
             refreshKey={runsRefreshKey}
@@ -617,6 +671,25 @@ export function DraftScreen() {
           />
           <ConnectionsSection />
         </>
+      )}
+
+      {draft.status === "replaced" && (
+        <Surface padding="lg" className={styles.card}>
+          <p className={styles.body}>
+            This version no longer runs. Your newer version took over.
+          </p>
+          <div className={styles.actions}>
+            {draft.replacedByDraftId && (
+              <Button
+                variant="primary"
+                size="lg"
+                onClick={() => navigate(`/drafts/${encodeURIComponent(draft.replacedByDraftId!)}`)}
+              >
+                Open the newer version
+              </Button>
+            )}
+          </div>
+        </Surface>
       )}
 
       {draft.status === "rejected" && (

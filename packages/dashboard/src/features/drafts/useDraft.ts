@@ -46,20 +46,21 @@ export function useDraft(draftId: string) {
   const current = useRef(draftId);
   current.current = draftId;
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<Draft | null> => {
     const id = draftId;
     try {
       const draft = await getDraft(id);
-      if (current.current !== id) return;
+      if (current.current !== id) return null;
       setLostContact(false);
       setView((prev) =>
         prev.kind === "ok" && prev.draft.revision > draft.revision ? prev : { kind: "ok", draft },
       );
+      return draft;
     } catch (e) {
-      if (current.current !== id) return;
+      if (current.current !== id) return null;
       if (e instanceof ApiError && e.kind === "http" && e.status === 404) {
         setView({ kind: "notfound" });
-        return;
+        return null;
       }
       setView((prev) => {
         if (prev.kind === "ok") {
@@ -68,6 +69,7 @@ export function useDraft(draftId: string) {
         }
         return { kind: "unreachable" };
       });
+      return null;
     }
   }, [draftId]);
 
@@ -89,7 +91,7 @@ export function useDraft(draftId: string) {
   const run = useCallback(
     async (
       action: () => Promise<unknown>,
-      options?: { skipReload?: boolean; rejectedMessage?: string },
+      options?: { skipReload?: boolean; rejectedMessage?: string; reloadOn503?: boolean },
     ): Promise<ActionResult> => {
       if (busyRef.current) return "busy";
       const id = draftId;
@@ -123,9 +125,17 @@ export function useDraft(draftId: string) {
         if (e instanceof ApiError && e.kind === "http" && e.status === 409) {
           await load();
           setNotice(
-            "This workflow changed in the meantime, so we loaded the latest version. Please check it and try again.",
+            e.detail === "Another change was approved in the meantime."
+              ? "Another change was approved in the meantime. This one was not switched on."
+              : "This workflow changed in the meantime, so we loaded the latest version. Please check it and try again.",
           );
           return "conflict";
+        }
+        if (e instanceof ApiError && e.kind === "http" && e.status === 503 && options?.reloadOn503) {
+          const refreshed = await load();
+          if (refreshed?.status === "approved") {
+            return "failed";
+          }
         }
         if (e instanceof ApiError && e.kind === "network") {
           setNotice("TeachOnce isn't responding, so we can't tell if that worked. Check your connection and try again.");

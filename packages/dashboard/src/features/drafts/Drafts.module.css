@@ -154,6 +154,15 @@
   margin-top: 2px;
 }
 
+.switchBanner {
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.switchBanner > span {
+  flex: 1 1 200px;
+}
+
 .note > span {
   flex: 1;
 }

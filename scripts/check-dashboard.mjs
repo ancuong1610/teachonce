@@ -91,6 +91,7 @@ function makeBackend() {
   const state = {
     creates: {},
     gets: 0,
+    getsByDraft: new Map(),
     posts: [],
     trialPosts: 0,
     answerPosts: 0,
@@ -108,6 +109,8 @@ function makeBackend() {
     delayFirstGet: new Set(),
     failNextGet: new Set(),
     staleNextGet: new Map(),
+    decisionMode: new Map(),
+    getStatusOverride: new Map(),
   };
   let n = 0;
   let rn = 0;
@@ -116,6 +119,7 @@ function makeBackend() {
     draftId: d.draftId, revision: d.revision, status: d.status, goal: d.goal,
     steps: d.steps, questions: d.questions, trialResult: d.trialResult, error: d.error,
     replacesDraftId: d.replacesDraftId ?? null,
+    replacedByDraftId: d.replacedByDraftId ?? null,
     ...(d.canRetryTrial !== undefined ? { canRetryTrial: d.canRetryTrial } : {}),
   });
   const go = (d, patch) => Object.assign(d, patch, { revision: d.revision + 1 });
@@ -318,6 +322,10 @@ function makeBackend() {
     }
     if (req.method === "GET") {
       state.gets++;
+      state.getsByDraft.set(d.draftId, (state.getsByDraft.get(d.draftId) ?? 0) + 1);
+      if (state.getStatusOverride.has(d.draftId)) {
+        return send(state.getStatusOverride.get(d.draftId), { detail: "override error" });
+      }
       if (state.failNextGet.delete(d.draftId)) {
         return send(503, { detail: "temporarily unavailable" });
       }
@@ -358,6 +366,16 @@ function makeBackend() {
       return send(202, { draftId: d.draftId, revision: d.revision, status: d.status });
     }
     if (action === "decision") {
+      const mode = state.decisionMode.get(d.draftId);
+      if (mode === "503_after_approve") {
+        state.decisionMode.delete(d.draftId);
+        go(d, { status: "approved" });
+        return send(503, { detail: "could not retire old draft" });
+      }
+      if (mode === "409_other_approved") {
+        state.decisionMode.delete(d.draftId);
+        return send(409, { detail: "Another change was approved in the meantime." });
+      }
       /* Deliberately lax: approves even after a failed trial. The screen must not rely on this. */
       go(d, { status: body.decision === "approve" ? "approved" : "rejected" });
       return send(200, view(d));
@@ -1351,6 +1369,249 @@ async function runErrorsAndIsolation(browser, be) {
 
 /* ------------------------------------------------------------------ */
 
+async function replacedAndSwitchRecovery(browser, be) {
+  console.log("replaced status, unfinished switch, 503 approve, 409 another change approved");
+  be.state.failMode = {};
+  const { ctx, page, problems } = await newPage(browser);
+
+  const seed = (d) => {
+    be.drafts.set(d.draftId, {
+      questions: [],
+      trialResult: null,
+      error: null,
+      replacesDraftId: null,
+      replacedByDraftId: null,
+      attempts: 0,
+      first409: false,
+      ...d,
+    });
+    return d.draftId;
+  };
+
+  // 1. Replaced draft: title, text, primary button to newer version, steps readable, no controls, no polling.
+  const newerId = seed({
+    draftId: "dnewer1a2b3c",
+    recordingId: "rec-switch",
+    revision: 3,
+    status: "approved",
+    goal: "Read Acme invoice emails and list them in Excel.",
+    steps: STEPS,
+    trialResult: TRIAL_OK,
+  });
+  const replacedId = seed({
+    draftId: "dreplaced1a2",
+    recordingId: "rec-switch",
+    revision: 4,
+    status: "replaced",
+    goal: "Read invoice emails and list them in Excel.",
+    steps: STEPS,
+    trialResult: TRIAL_OK,
+    replacedByDraftId: newerId,
+  });
+
+  await page.goto(`${WEB}/drafts/${replacedId}`);
+  await expectTitle(page, "Replaced by a newer version");
+  assert.ok(await page.getByText("This version no longer runs. Your newer version took over.").isVisible());
+  const openBtn = page.getByRole("button", { name: "Open the newer version" });
+  assert.ok(await openBtn.isVisible());
+  assert.equal((await page.locator("ol li").allTextContents()).length, 3, "steps must stay readable");
+  assert.equal(await page.getByRole("heading", { name: "Run it" }).count(), 0);
+  assert.equal(await page.getByRole("heading", { name: "Every day at" }).count(), 0);
+  assert.equal(await page.getByRole("heading", { name: "Change something" }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Try it" }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Approve" }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Reject" }).count(), 0);
+  const g0 = be.state.gets;
+  await sleep(4500);
+  assert.equal(be.state.gets, g0, "replaced draft must not poll");
+  await noJargon(page);
+  await shot(page, "replaced-1");
+  await openBtn.click();
+  await until(() => draftIdFromUrl(page) === newerId, "navigate to newer draft");
+  await expectTitle(page, "Approved");
+  step("replaced status shows title, text, readable steps, no controls, no polling, and Open the newer version navigates");
+
+  // 2a. Approved draft with replacesDraftId where old draft is still approved.
+  const oldStillApproved = seed({
+    draftId: "doldappr1a2b",
+    recordingId: "rec-switch",
+    revision: 3,
+    status: "approved",
+    goal: "Old workflow.",
+    steps: STEPS,
+    trialResult: TRIAL_OK,
+  });
+  const newUnfinished = seed({
+    draftId: "dnewunfin1a2",
+    recordingId: "rec-switch",
+    revision: 4,
+    status: "approved",
+    goal: "New workflow.",
+    steps: STEPS,
+    trialResult: TRIAL_OK,
+    replacesDraftId: oldStillApproved,
+  });
+
+  await page.goto(`${WEB}/drafts/${newUnfinished}`);
+  await expectTitle(page, "Approved");
+  await until(async () => (await page.getByText("Almost done. Your old version is still switched on.").count()) > 0, "unfinished switch banner");
+  assert.ok(await page.getByRole("button", { name: "Finish switching" }).isVisible());
+  assert.equal(be.state.getsByDraft.get(oldStillApproved), 1, "old draft must be loaded once");
+  // Banner must appear above everything else (before goal/steps/cards).
+  const bannerIsFirst = await page.evaluate(() => {
+    const alert = [...document.querySelectorAll('[role="alert"]')].find((el) =>
+      el.textContent.includes("Almost done. Your old version is still switched on."),
+    );
+    const goal = [...document.querySelectorAll("p")].find((el) => el.textContent.includes("What it does"));
+    return !!alert && !!goal && !!(alert.compareDocumentPosition(goal) & Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+  assert.ok(bannerIsFirst, "unfinished switch banner must appear above everything else");
+  assert.equal(await page.getByRole("heading", { name: "Run it" }).count(), 0, "Run it must be hidden while switching is unfinished");
+  assert.equal(await page.getByRole("heading", { name: "Every day at" }).count(), 0, "schedule must be hidden while switching is unfinished");
+  await noJargon(page);
+  await shot(page, "switch-1-unfinished");
+
+  const decBefore = be.state.posts.filter((p) => p.path === `/api/v1/drafts/${newUnfinished}/decision`).length;
+  await page.getByRole("button", { name: "Finish switching" }).click();
+  await until(async () => (await page.getByText("Almost done. Your old version is still switched on.").count()) === 0, "unfinished banner cleared after 200");
+  const decAfter = be.state.posts.filter((p) => p.path === `/api/v1/drafts/${newUnfinished}/decision`);
+  assert.equal(decAfter.length, decBefore + 1);
+  assert.deepEqual(decAfter.at(-1).body, { revision: 4, decision: "approve" });
+  await until(async () => (await page.getByRole("heading", { name: "Run it" }).isVisible()) && (await page.getByRole("heading", { name: "Every day at" }).isVisible()), "Run it and schedule return after Finish switching");
+  step("unfinished switch loads old draft once, shows banner above everything, hides Run it & schedule, Finish switching posts approve and restores controls");
+
+  // 2b. Old draft returns 404 -> show nothing.
+  const newOld404 = seed({
+    draftId: "dnewold404aa",
+    recordingId: "rec-switch",
+    revision: 4,
+    status: "approved",
+    goal: "New workflow with missing old draft.",
+    steps: STEPS,
+    trialResult: TRIAL_OK,
+    replacesDraftId: "dmissing404a",
+  });
+  await page.goto(`${WEB}/drafts/${newOld404}`);
+  await expectTitle(page, "Approved");
+  await until(async () => (await page.getByRole("heading", { name: "Run it" }).isVisible()), "Run it visible when old draft is 404");
+  await sleep(300);
+  assert.equal(await page.getByText("Almost done. Your old version is still switched on.").count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Finish switching" }).count(), 0);
+  step("approved draft whose old draft is 404 shows nothing extra");
+
+  // 2c. Old draft has another status (replaced) -> show nothing.
+  const newOldReplaced = seed({
+    draftId: "dnewoldrep11",
+    recordingId: "rec-switch",
+    revision: 4,
+    status: "approved",
+    goal: "New workflow with already replaced old draft.",
+    steps: STEPS,
+    trialResult: TRIAL_OK,
+    replacesDraftId: replacedId,
+  });
+  await page.goto(`${WEB}/drafts/${newOldReplaced}`);
+  await expectTitle(page, "Approved");
+  await until(async () => (await page.getByRole("heading", { name: "Run it" }).isVisible()), "Run it visible when old draft is replaced");
+  await sleep(300);
+  assert.equal(await page.getByText("Almost done. Your old version is still switched on.").count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Finish switching" }).count(), 0);
+  step("approved draft whose old draft is already replaced shows nothing extra");
+
+  // 2d. Old draft load fails with 500 -> do not claim anything, offer nothing, keep page usable.
+  const old500 = seed({
+    draftId: "dold500err11",
+    recordingId: "rec-switch",
+    revision: 3,
+    status: "approved",
+    goal: "Old workflow failing load.",
+    steps: STEPS,
+    trialResult: TRIAL_OK,
+  });
+  be.state.getStatusOverride.set(old500, 500);
+  const newOld500 = seed({
+    draftId: "dnewold50011",
+    recordingId: "rec-switch",
+    revision: 4,
+    status: "approved",
+    goal: "New workflow with 500 on old draft.",
+    steps: STEPS,
+    trialResult: TRIAL_OK,
+    replacesDraftId: old500,
+  });
+  await page.goto(`${WEB}/drafts/${newOld500}`);
+  await expectTitle(page, "Approved");
+  await until(async () => (await page.getByRole("heading", { name: "Run it" }).isVisible()), "page stays usable when old draft load returns 500");
+  await sleep(300);
+  assert.equal(await page.getByText("Almost done. Your old version is still switched on.").count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Finish switching" }).count(), 0);
+  be.state.getStatusOverride.delete(old500);
+  step("old draft 500 error claims nothing, offers nothing, keeps page usable");
+
+  // 3. Approving answers 503 after setting status to approved -> reload shows point 2 instead of generic error.
+  const old503 = seed({
+    draftId: "dold503apprv",
+    recordingId: "rec-switch",
+    revision: 3,
+    status: "approved",
+    goal: "Old workflow for 503 approve.",
+    steps: STEPS,
+    trialResult: TRIAL_OK,
+  });
+  const tested503 = seed({
+    draftId: "dtested503aa",
+    recordingId: "rec-switch",
+    revision: 2,
+    status: "tested",
+    goal: "New workflow for 503 approve.",
+    steps: STEPS,
+    trialResult: TRIAL_OK,
+    replacesDraftId: old503,
+  });
+  be.state.decisionMode.set(tested503, "503_after_approve");
+  await page.goto(`${WEB}/drafts/${tested503}`);
+  await expectTitle(page, "The trial worked");
+  await page.getByRole("button", { name: "Approve" }).click();
+  await expectTitle(page, "Approved");
+  await until(async () => (await page.getByText("Almost done. Your old version is still switched on.").count()) > 0, "503 approve reloaded into unfinished switch state");
+  assert.equal(await page.getByText("Something went wrong on our side").count(), 0, "generic error must not be shown");
+  assert.equal(await page.getByRole("heading", { name: "Run it" }).count(), 0);
+  assert.equal(await page.getByRole("heading", { name: "Every day at" }).count(), 0);
+  await page.getByRole("button", { name: "Finish switching" }).click();
+  await until(async () => (await page.getByText("Almost done. Your old version is still switched on.").count()) === 0, "Finish switching after 503 clears banner");
+  await until(async () => (await page.getByRole("heading", { name: "Run it" }).isVisible()), "Run it visible after Finish switching");
+  step("approve 503 reloads draft and shows unfinished switch state instead of generic error");
+
+  // 4. 409 with detail "Another change was approved in the meantime." -> specific message, draft stays open.
+  const tested409 = seed({
+    draftId: "dtested409aa",
+    recordingId: "rec-switch",
+    revision: 2,
+    status: "tested",
+    goal: "Competing change workflow.",
+    steps: STEPS,
+    trialResult: TRIAL_OK,
+    replacesDraftId: old503,
+  });
+  be.state.decisionMode.set(tested409, "409_other_approved");
+  await page.goto(`${WEB}/drafts/${tested409}`);
+  await expectTitle(page, "The trial worked");
+  await page.getByRole("button", { name: "Approve" }).click();
+  await until(async () => (await page.getByRole("alert").count()) > 0, "409 other approved alert");
+  assert.match(
+    await page.getByRole("alert").first().textContent(),
+    /Another change was approved in the meantime\. This one was not switched on\./,
+  );
+  assert.equal((await page.locator("ol li").allTextContents()).length, 3, "draft must stay open for reading");
+  assert.ok(await page.getByText("Competing change workflow.").isVisible());
+  await noJargon(page);
+  await shot(page, "switch-2-409-other-approved");
+  step("409 'Another change was approved in the meantime.' shows plain message and keeps draft open");
+
+  assert.deepEqual(problems, []);
+  await ctx.close();
+}
+
 async function main() {
   const be = makeBackend();
   await be.start();
@@ -1371,6 +1632,7 @@ async function main() {
     await changeErrorsAndFailed(browser, be);
     await runAndScheduleFlow(browser, be);
     await runErrorsAndIsolation(browser, be);
+    await replacedAndSwitchRecovery(browser, be);
     await conflict(browser, be);
     await failedTrial(browser, be);
     await failedDraft(browser, be);
