@@ -1,0 +1,107 @@
+{
+  "name": "TeachOnce synthetic Gmail invoice trial",
+  "id": "TeachOnceTrial20",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "11874a98-94e1-4f20-a50e-91de6bf1dd01",
+      "name": "Run manually after approval",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "getAll",
+        "returnAll": false,
+        "limit": 10,
+        "simple": true,
+        "filters": {
+          "q": "label:teachonce-trial-invoices subject:\"TeachOnce Trial Invoice\"",
+          "readStatus": "both",
+          "includeSpamTrash": false
+        },
+        "options": {}
+      },
+      "id": "11874a98-94e1-4f20-a50e-91de6bf1dd02",
+      "name": "Read synthetic Gmail metadata",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [240, 0]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            {
+              "id": "11874a98-94e1-4f20-a50e-91de6bf1dd06",
+              "leftValue": "={{ typeof $json.id === 'string' && /^[a-f0-9]{1,32}(?![\\s\\S])/.test($json.id) && typeof $json.Subject === 'string' && /^TeachOnce Trial Invoice INV-[0-9]{4}(?![\\s\\S])/.test($json.Subject) && Array.isArray($json.labels) && $json.labels.some(label => label?.name === 'teachonce-trial-invoices') }}",
+              "rightValue": "",
+              "operator": { "type": "boolean", "operation": "true", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": { "ignoreCase": false }
+      },
+      "id": "11874a98-94e1-4f20-a50e-91de6bf1dd03",
+      "name": "Keep only labeled synthetic invoices",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [480, 0]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            { "id": "11874a98-94e1-4f20-a50e-91de6bf1dd07", "name": "message_id", "value": "={{ 'gmail:' + $json.id }}", "type": "string" },
+            { "id": "11874a98-94e1-4f20-a50e-91de6bf1dd08", "name": "invoice_ref", "value": "={{ $json.Subject.slice(-8) }}", "type": "string" }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "11874a98-94e1-4f20-a50e-91de6bf1dd04",
+      "name": "Build the two-column trial row",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [720, 0]
+    },
+    {
+      "parameters": {
+        "authentication": "microsoftExcelOAuth2Api",
+        "resource": "worksheet",
+        "operation": "upsert",
+        "workbook": { "__rl": true, "mode": "list", "value": "" },
+        "worksheet": { "__rl": true, "mode": "list", "value": "" },
+        "useRange": false,
+        "dataMode": "autoMap",
+        "columnToMatchOn": "message_id",
+        "options": {}
+      },
+      "id": "11874a98-94e1-4f20-a50e-91de6bf1dd05",
+      "name": "Upsert into the confirmed test workbook",
+      "type": "n8n-nodes-base.microsoftExcel",
+      "typeVersion": 2.2,
+      "disabled": true,
+      "position": [960, 0]
+    }
+  ],
+  "connections": {
+    "Run manually after approval": { "main": [[{ "node": "Read synthetic Gmail metadata", "type": "main", "index": 0 }]] },
+    "Read synthetic Gmail metadata": { "main": [[{ "node": "Keep only labeled synthetic invoices", "type": "main", "index": 0 }]] },
+    "Keep only labeled synthetic invoices": { "main": [[{ "node": "Build the two-column trial row", "type": "main", "index": 0 }]] },
+    "Build the two-column trial row": { "main": [[{ "node": "Upsert into the confirmed test workbook", "type": "main", "index": 0 }]] }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false
+  },
+  "pinData": {}
+}

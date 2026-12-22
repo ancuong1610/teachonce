@@ -1,0 +1,42 @@
+name: teachonce-trial
+
+services:
+  n8n:
+    image: n8nio/n8n:2.38.7
+    ports:
+      - '127.0.0.1:5688:5688'
+    environment:
+      N8N_HOST: localhost
+      N8N_PORT: '5688'
+      N8N_PROTOCOL: http
+      N8N_EDITOR_BASE_URL: http://localhost:5688/
+      N8N_WEBHOOK_URL: http://localhost:5688/
+      N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: 'true'
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: 'true'
+      N8N_PUBLIC_API_DISABLED: 'true'
+      N8N_SSRF_PROTECTION_ENABLED: 'true'
+      N8N_COMMUNITY_PACKAGES_ENABLED: 'false'
+      N8N_UNVERIFIED_PACKAGES_ENABLED: 'false'
+      N8N_DIAGNOSTICS_ENABLED: 'false'
+      N8N_VERSION_NOTIFICATIONS_ENABLED: 'false'
+      N8N_TEMPLATES_ENABLED: 'false'
+      N8N_PERSONALIZATION_ENABLED: 'false'
+      N8N_DISABLED_MODULES: mcp-registry
+      NODES_INCLUDE: '["n8n-nodes-base.manualTrigger","n8n-nodes-base.gmail","n8n-nodes-base.filter","n8n-nodes-base.set","n8n-nodes-base.microsoftExcel"]'
+      EXECUTIONS_DATA_SAVE_ON_ERROR: none
+      EXECUTIONS_DATA_SAVE_ON_SUCCESS: none
+      EXECUTIONS_DATA_SAVE_ON_PROGRESS: 'false'
+      EXECUTIONS_DATA_SAVE_MANUAL_EXECUTIONS: 'false'
+      EXECUTIONS_DATA_PRUNE: 'true'
+      EXECUTIONS_DATA_MAX_AGE: '24'
+    volumes:
+      - trial-data:/home/node/.n8n
+    networks:
+      - trial
+
+volumes:
+  trial-data:
+
+networks:
+  trial:
+    driver: bridge
