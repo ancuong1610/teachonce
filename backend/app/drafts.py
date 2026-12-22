@@ -126,21 +126,33 @@ def _created_at_iso(doc: dict[str, Any]) -> str | None:
     return None
 
 
+def _created_at_sort_key(doc: dict[str, Any]) -> float:
+    raw = _created_at_iso(doc)
+    if not raw:
+        return float("-inf")
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return float("-inf")
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return dt.timestamp()
+
+
 def _serialize_draft_summary(doc: dict[str, Any]) -> dict[str, Any]:
-    data = _serialize_draft(doc)
-    trial_result = data.get("trialResult")
+    trial_result = doc.get("trialResult")
     trial_summary = (
         {"status": trial_result["status"]}
         if isinstance(trial_result, dict) and isinstance(trial_result.get("status"), str)
         else None
     )
     return {
-        "draftId": data["draftId"],
-        "revision": data["revision"],
-        "status": data["status"],
-        "goal": data["goal"],
-        "steps": data["steps"],
-        "replacesDraftId": data["replacesDraftId"],
+        "draftId": doc["draftId"],
+        "revision": doc["revision"],
+        "status": doc["status"],
+        "goal": doc["goal"],
+        "steps": doc["steps"],
+        "replacesDraftId": doc.get("replacesDraftId"),
         "trialResult": trial_summary,
         "createdAt": _created_at_iso(doc),
     }
@@ -624,19 +636,37 @@ def create_draft(body: CreateDraftRequest, background_tasks: BackgroundTasks):
 
 
 LIST_LIMIT = 100
+LIST_PROJECTION = {
+    "draftId": 1,
+    "revision": 1,
+    "status": 1,
+    "goal": 1,
+    "steps": 1,
+    "replacesDraftId": 1,
+    "trialResult.status": 1,
+    "createdAt": 1,
+    "startedAt": 1,
+    "failedFrom": 1,
+}
 
 
 @router.get("/drafts")
 def list_drafts():
     collection = drafts_collection()
     try:
-        docs = list(collection.find({"status": {"$nin": ["rejected", "replaced"]}}))
+        docs = list(collection.find({"status": {"$nin": ["rejected", "replaced"]}}, LIST_PROJECTION))
     except PyMongoError:
         raise HTTPException(503, STORAGE_UNAVAILABLE_DETAIL) from None
-    docs = [_expire_if_interrupted(collection, doc) for doc in docs]
-    docs = [doc for doc in docs if doc.get("status") not in ("rejected", "replaced")]
-    docs.sort(key=lambda doc: _created_at_iso(doc) or "", reverse=True)
-    return [_serialize_draft_summary(doc) for doc in docs[:LIST_LIMIT]]
+    result_docs = []
+    for doc in docs:
+        created_at = _created_at_iso(doc)
+        updated = _expire_if_interrupted(collection, doc)
+        if not updated.get("createdAt") and created_at:
+            updated["createdAt"] = created_at
+        if updated.get("status") not in ("rejected", "replaced"):
+            result_docs.append(updated)
+    result_docs.sort(key=_created_at_sort_key, reverse=True)
+    return [_serialize_draft_summary(doc) for doc in result_docs[:LIST_LIMIT]]
 
 
 @router.get("/drafts/{draft_id}")

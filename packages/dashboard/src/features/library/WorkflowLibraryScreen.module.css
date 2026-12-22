@@ -75,6 +75,24 @@
   margin-top: 2px;
 }
 
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-subtle);
+  border: 1px solid var(--color-border-default);
+  color: var(--color-text-secondary);
+  font: var(--type-caption);
+}
+
+.notice svg {
+  flex: none;
+  margin-top: 1px;
+}
+
 /* ---------- State cards (loading / error / empty) ---------- */
 
 .stateCard {

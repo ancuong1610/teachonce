@@ -35,7 +35,7 @@ class FakeDraftsCollection:
         with self._lock:
             self._docs[doc["draftId"]] = copy.deepcopy(doc)
 
-    def find(self, query: dict):
+    def find(self, query: dict, projection: dict | None = None):
         with self._lock:
             results = []
             for doc in self._docs.values():
@@ -50,7 +50,24 @@ class FakeDraftsCollection:
                         matched = False
                         break
                 if matched:
-                    results.append(copy.deepcopy(doc))
+                    if projection is None:
+                        results.append(copy.deepcopy(doc))
+                    else:
+                        projected = {}
+                        if projection.get("_id", 1) and "_id" in doc:
+                            projected["_id"] = copy.deepcopy(doc["_id"])
+                        for path, inc in projection.items():
+                            if not inc or path == "_id":
+                                continue
+                            parts = path.split(".")
+                            if len(parts) == 1:
+                                if path in doc:
+                                    projected[path] = copy.deepcopy(doc[path])
+                            elif len(parts) == 2:
+                                parent = doc.get(parts[0])
+                                if isinstance(parent, dict) and parts[1] in parent:
+                                    projected.setdefault(parts[0], {})[parts[1]] = copy.deepcopy(parent[parts[1]])
+                        results.append(projected)
             return results
 
     def find_one(self, query: dict):
@@ -768,13 +785,15 @@ def test_can_retry_trial_flag(status, failed_from, expected):
     assert _serialize_draft(doc)["canRetryTrial"] is expected
 
 
-def test_list_drafts_filters_sorts_expires_and_hides_secrets(env):
+def test_list_drafts_filters_sorts_expires_and_hides_secrets(env, monkeypatch):
     from datetime import UTC, datetime
 
     from bson import ObjectId
 
     collection, _, client = env
-    now_ms = int(datetime.now(UTC).timestamp() * 1000)
+    fixed_now_ms = int(datetime(2026, 12, 22, 12, 0, 0, tzinfo=UTC).timestamp() * 1000)
+    monkeypatch.setattr("app.drafts._now_ms", lambda: fixed_now_ms)
+    stale_started_at = int(datetime(2026, 12, 21, 11, 45, 0, tzinfo=UTC).timestamp() * 1000)
 
     def seed(draft_id: str, status: str, **extra):
         doc = {
@@ -805,15 +824,15 @@ def test_list_drafts_filters_sorts_expires_and_hides_secrets(env):
     seed("d_oid", "ready", _id=ObjectId.from_datetime(oid_time))
 
     # Older doc using startedAt ms fallback (stale drafting -> gets expired)
-    seed("d_stale", "drafting", startedAt=now_ms - 900_000)
+    seed("d_stale", "drafting", startedAt=stale_started_at)
 
     # Newest approved doc + pending change draft referencing it
-    seed("d_approved", "approved", createdAt="2026-12-22T08:00:00+00:00")
+    seed("d_approved", "approved", createdAt="2026-12-22T08:00:00Z")
     seed(
         "d_change",
         "needs_answers",
         replacesDraftId="d_approved",
-        createdAt="2026-12-22T09:00:00+00:00",
+        createdAt="2026-12-22T10:00:00+01:00",
     )
 
     resp = client.get("/api/v1/drafts")
@@ -830,6 +849,7 @@ def test_list_drafts_filters_sorts_expires_and_hides_secrets(env):
 
     by_id = {i["draftId"]: i for i in items}
     assert by_id["d_stale"]["status"] == "failed"
+    assert by_id["d_stale"]["createdAt"] == datetime.fromtimestamp(stale_started_at / 1000, UTC).isoformat()
     assert by_id["d_change"]["replacesDraftId"] == "d_approved"
     assert by_id["d_oid"]["createdAt"] == oid_time.isoformat()
 

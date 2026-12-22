@@ -13,6 +13,7 @@ import {
 } from "@/components/ui";
 import { useFocusTrap } from "@/components/ui/useFocusTrap";
 import {
+  ApiError,
   decide,
   listDrafts,
   type DraftListItem,
@@ -101,6 +102,16 @@ function formatLastRun(run: RunRecord | null): string {
   return when ? `${when} — ${outcome}` : outcome;
 }
 
+function formatSchedule(schedule: ScheduleState): string {
+  if (!schedule.enabled) return "Runs only when you start it";
+  const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const tz = schedule.timezone?.trim();
+  if (tz && browserTz && tz !== browserTz) {
+    return `Every day at ${schedule.time} (${tz})`;
+  }
+  return `Every day at ${schedule.time}`;
+}
+
 interface ApprovedMeta {
   schedule?: ScheduleState | null;
   lastRun?: RunRecord | null;
@@ -110,6 +121,7 @@ interface ApprovedMeta {
 export function WorkflowLibraryScreen() {
   const [items, setItems] = useState<DraftListItem[]>([]);
   const [view, setView] = useState<"loading" | "ready" | "error">("loading");
+  const [refreshError, setRefreshError] = useState(false);
   const [query, setQuery] = useState("");
   const [metaById, setMetaById] = useState<Record<string, ApprovedMeta>>({});
 
@@ -122,25 +134,53 @@ export function WorkflowLibraryScreen() {
   const [newName, setNewName] = useState("");
   const [newGoal, setNewGoal] = useState("");
   const modalRef = useRef<HTMLDivElement>(null);
+  const preparedRef = useRef<HTMLDivElement>(null);
+  const prepareListenerRef = useRef<((e: MessageEvent) => void) | null>(null);
+  const prepareTimerRef = useRef<number | null>(null);
 
   const mountedRef = useRef(true);
+  const hasLoadedRef = useRef(false);
+  const loadSeqRef = useRef(0);
+
+  const clearPrepare = useCallback(() => {
+    if (prepareListenerRef.current) {
+      window.removeEventListener("message", prepareListenerRef.current);
+      prepareListenerRef.current = null;
+    }
+    if (prepareTimerRef.current !== null) {
+      window.clearTimeout(prepareTimerRef.current);
+      prepareTimerRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      clearPrepare();
     };
-  }, []);
+  }, [clearPrepare]);
 
   const loadList = useCallback(async (showSpinner = false) => {
-    if (showSpinner) setView("loading");
+    const seq = ++loadSeqRef.current;
+    if (showSpinner) {
+      setView("loading");
+      setRefreshError(false);
+    }
     try {
       const data = await listDrafts();
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || seq !== loadSeqRef.current) return;
+      hasLoadedRef.current = true;
       setItems(Array.isArray(data) ? data : []);
       setView("ready");
+      setRefreshError(false);
     } catch {
-      if (!mountedRef.current) return;
-      setView("error");
+      if (!mountedRef.current || seq !== loadSeqRef.current) return;
+      if (showSpinner || !hasLoadedRef.current) {
+        setView("error");
+      } else {
+        setRefreshError(true);
+      }
     }
   }, []);
 
@@ -204,6 +244,12 @@ export function WorkflowLibraryScreen() {
   useFocusTrap(modalRef, creating);
 
   useEffect(() => {
+    if (creating && (prepare === "ready" || prepare === "missing")) {
+      preparedRef.current?.focus();
+    }
+  }, [creating, prepare]);
+
+  useEffect(() => {
     if (!creating) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") closeCreateModal();
@@ -213,25 +259,27 @@ export function WorkflowLibraryScreen() {
   }, [creating]);
 
   function openCreateModal() {
+    clearPrepare();
     setPrepare("idle");
     setCreating(true);
   }
 
   function closeCreateModal() {
+    clearPrepare();
     setCreating(false);
     setPrepare("idle");
   }
 
   function startCreating() {
+    clearPrepare();
     setPrepare("waiting");
-    let answered = false;
     const onMessage = (e: MessageEvent) => {
       if (e.source !== window || e.origin !== window.location.origin) return;
       if ((e.data as { type?: string } | null)?.type !== "teachonce:prepared") return;
-      answered = true;
-      window.removeEventListener("message", onMessage);
+      clearPrepare();
       setPrepare("ready");
     };
+    prepareListenerRef.current = onMessage;
     window.addEventListener("message", onMessage);
     window.postMessage(
       {
@@ -241,9 +289,8 @@ export function WorkflowLibraryScreen() {
       },
       window.location.origin,
     );
-    window.setTimeout(() => {
-      if (answered) return;
-      window.removeEventListener("message", onMessage);
+    prepareTimerRef.current = window.setTimeout(() => {
+      clearPrepare();
       setPrepare("missing");
     }, 1200);
   }
@@ -255,14 +302,17 @@ export function WorkflowLibraryScreen() {
       await decide(item.draftId, item.revision, "reject");
       setConfirmRemoveId(null);
       await loadList(false);
-    } catch {
+    } catch (err) {
       setRemoveError("We couldn't remove that workflow right now. Please try again.");
+      if (err instanceof ApiError && err.status === 409) {
+        setConfirmRemoveId(null);
+        await loadList(false);
+      }
     } finally {
       if (mountedRef.current) setRemovingId(null);
     }
   }
 
-  const allIds = useMemo(() => new Set(items.map((i) => i.draftId)), [items]);
   const showSearch = items.length > 5;
   const trimmedQuery = query.trim().toLowerCase();
   const filtered = useMemo(() => {
@@ -294,11 +344,19 @@ export function WorkflowLibraryScreen() {
           <div className={styles.searchRow}>
             <SearchInput
               placeholder="Search your workflows"
+              aria-label="Search your workflows"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               className={styles.search}
             />
           </div>
+        )}
+
+        {view === "ready" && refreshError && (
+          <p role="status" className={styles.notice}>
+            <Icon name="info" size={16} />
+            <span>Couldn&apos;t refresh your workflows. Showing the last list we loaded.</span>
+          </p>
         )}
 
         {removeError && (
@@ -374,8 +432,9 @@ export function WorkflowLibraryScreen() {
               const title = item.goal.trim() || "Untitled workflow";
               const isChangeWaiting =
                 Boolean(item.replacesDraftId) &&
-                item.status !== "approved" &&
-                allIds.has(item.replacesDraftId!);
+                (item.status === "needs_answers" ||
+                  item.status === "ready" ||
+                  (item.status === "tested" && item.trialResult?.status === "succeeded"));
               const canRemove = REMOVABLE_STATUSES.has(item.status);
               const confirming = confirmRemoveId === item.draftId;
               const removing = removingId === item.draftId;
@@ -415,9 +474,7 @@ export function WorkflowLibraryScreen() {
                           <div className={styles.metaRow}>
                             <dt className={styles.metaLabel}>Schedule</dt>
                             <dd className={styles.metaValue}>
-                              {approvedMeta!.schedule!.enabled
-                                ? `Every day at ${approvedMeta!.schedule!.time}`
-                                : "Runs only when you start it"}
+                              {formatSchedule(approvedMeta!.schedule!)}
                             </dd>
                           </div>
                         )}
@@ -440,6 +497,7 @@ export function WorkflowLibraryScreen() {
                         <div className={styles.confirmActions}>
                           <Button
                             variant="primary"
+                            aria-label={`Yes, remove ${title}`}
                             disabled={removing}
                             onClick={() => void confirmRemove(item)}
                           >
@@ -447,6 +505,7 @@ export function WorkflowLibraryScreen() {
                           </Button>
                           <Button
                             variant="secondary"
+                            aria-label={`Cancel removing ${title}`}
                             disabled={removing}
                             onClick={() => setConfirmRemoveId(null)}
                           >
@@ -458,6 +517,7 @@ export function WorkflowLibraryScreen() {
                       <div className={styles.cardActions}>
                         <Link
                           to={`/drafts/${encodeURIComponent(item.draftId)}`}
+                          aria-label={`${meta.action} ${title}`}
                           className={styles.primaryLink}
                         >
                           {meta.action}
@@ -465,6 +525,7 @@ export function WorkflowLibraryScreen() {
                         {canRemove && (
                           <Button
                             variant="ghost"
+                            aria-label={`Remove ${title}`}
                             onClick={() => {
                               setRemoveError(null);
                               setConfirmRemoveId(item.draftId);
@@ -495,7 +556,7 @@ export function WorkflowLibraryScreen() {
           }}
         >
           {prepare === "ready" || prepare === "missing" ? (
-            <div className={styles.prepared} role="status">
+            <div ref={preparedRef} tabIndex={-1} className={styles.prepared} role="status">
               <h2 className={styles.preparedTitle}>
                 {prepare === "ready"
                   ? "Ready to record"
