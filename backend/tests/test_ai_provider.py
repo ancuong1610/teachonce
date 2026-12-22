@@ -111,77 +111,19 @@ def _load_ai_test_helpers():
     ai_tests_dir = str(Path(__file__).resolve().parents[2] / "ai" / "tests")
     if ai_tests_dir not in sys.path:
         sys.path.insert(0, ai_tests_dir)
-    from test_gmail_to_excel_e2e import (
-        PLAN_RESPONSE,
-        DeterministicExcelModel,
-        ExcelReviewMcp,
-    )
+    from intent_helpers import DESCRIBED, FakeIntentModel
+    from test_gmail_to_excel_e2e import ExcelReviewMcp
 
-    return PLAN_RESPONSE, DeterministicExcelModel, ExcelReviewMcp
+    return DESCRIBED, FakeIntentModel, ExcelReviewMcp
 
 
-def _two_question_plan(base_plan: dict) -> dict:
-    plan = copy.deepcopy(base_plan)
-    action_map = {
-        "action_gmail_search": "action_0",
-        "action_excel_append": "action_1",
-        "action_gmail_notify": "action_0",
-    }
-    evidence_map = {
-        "evt_gmail_message": "evt_0",
-        "evt_excel_append": "evt_1",
-    }
-
-    def remap_tree(node):
-        if isinstance(node, dict):
-            for key, value in list(node.items()):
-                if key == "evidenceActionIds" and isinstance(value, list):
-                    node[key] = list(dict.fromkeys(action_map.get(item, "action_0") for item in value))
-                elif key == "evidenceRefIds" and isinstance(value, list):
-                    node[key] = list(dict.fromkeys(evidence_map.get(item, "evt_0") for item in value))
-                else:
-                    remap_tree(value)
-        elif isinstance(node, list):
-            for item in node:
-                remap_tree(item)
-
-    remap_tree(plan)
-    for step in plan["steps"]:
-        if step["stepId"] == "step_search":
-            for field in step["config"]:
-                if field["fieldPath"] == "query":
-                    field["value"] = None
-                    field["provenance"] = [{"kind": "inferred"}]
-        if step["stepId"] == "step_notify":
-            for field in step["config"]:
-                if field["fieldPath"] == "sendTo":
-                    field["value"] = None
-                    field["provenance"] = [{"kind": "inferred"}]
-    plan["readiness"] = {
-        "status": "draft_valid",
-        "issues": [
-            {
-                "issueId": "TECHNICAL_CAPABILITY_REVIEW",
-                "severity": "blocking",
-                "message": "Review inferred steps.",
-            },
-            {
-                "issueId": "MISSING_QUERY",
-                "severity": "blocking",
-                "message": "Missing query.",
-                "stepId": "step_search",
-                "fieldPath": "query",
-            },
-            {
-                "issueId": "MISSING_SEND_TO",
-                "severity": "blocking",
-                "message": "Missing recipient.",
-                "stepId": "step_notify",
-                "fieldPath": "sendTo",
-            },
-        ],
-    }
-    return plan
+def _two_question_intent(base_intent: dict) -> dict:
+    """Described columns, but no search and no address: two questions remain."""
+    intent = copy.deepcopy(base_intent)
+    intent["emailSearch"] = None
+    intent["emailSearchSource"] = "guessed"
+    intent["summaryEmailTo"] = None
+    return intent
 
 
 def _assert_no_workflow_leak(payload: dict | str) -> None:
@@ -203,11 +145,11 @@ def ai_env(monkeypatch):
 
 
 def test_full_path_ai_provider_and_trial_not_configured(ai_env, monkeypatch, caplog):
-    PLAN_RESPONSE, DeterministicExcelModel, ExcelReviewMcp = _load_ai_test_helpers()
+    INTENT, FakeIntentModel, ExcelReviewMcp = _load_ai_test_helpers()
     from teachonce_ai import drafting
 
     collection, _, client = ai_env
-    model = DeterministicExcelModel(_two_question_plan(PLAN_RESPONSE))
+    model = FakeIntentModel(_two_question_intent(INTENT))
     mcp = ExcelReviewMcp()
     deps = replace(drafting.load_drafting_dependencies("gmail-to-excel", model=model), mcp=mcp)
 
@@ -377,11 +319,11 @@ def test_map_drafting_error_for_config_code():
 
 
 def test_invalid_answer_restores_needs_answers_and_allows_retry(ai_env, monkeypatch):
-    PLAN_RESPONSE, DeterministicExcelModel, ExcelReviewMcp = _load_ai_test_helpers()
+    INTENT, FakeIntentModel, ExcelReviewMcp = _load_ai_test_helpers()
     from teachonce_ai import drafting
 
     collection, _, client = ai_env
-    model = DeterministicExcelModel(_two_question_plan(PLAN_RESPONSE))
+    model = FakeIntentModel(_two_question_intent(INTENT))
     mcp = ExcelReviewMcp()
     deps = replace(drafting.load_drafting_dependencies("gmail-to-excel", model=model), mcp=mcp)
 

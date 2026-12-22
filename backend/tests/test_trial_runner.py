@@ -115,42 +115,47 @@ def _load_ai_test_helpers():
     ai_tests_dir = str(Path(__file__).resolve().parents[2] / "ai" / "tests")
     if ai_tests_dir not in sys.path:
         sys.path.insert(0, ai_tests_dir)
-    from test_gmail_to_excel_e2e import (
-        PLAN_RESPONSE,
-        DeterministicExcelModel,
-        ExcelReviewMcp,
+    from intent_helpers import DESCRIBED, FakeIntentModel
+    from test_gmail_to_excel_e2e import ExcelReviewMcp
+
+    return DESCRIBED, FakeIntentModel, ExcelReviewMcp
+
+
+SUMMARY_ADDRESS = "owner@example.com"
+
+
+def _ready_intent(base_intent: dict) -> dict:
+    """Described search and columns; the summary address is answered by the user later."""
+    intent = copy.deepcopy(base_intent)
+    intent["summaryEmailTo"] = None
+    return intent
+
+
+def _summary_answers(questions, address: str = SUMMARY_ADDRESS) -> list[dict]:
+    assert [q["id"].split("_", 2)[2] for q in questions] == ["summary_email"]
+    return [{"questionId": questions[0]["id"], "value": address}]
+
+
+def _answer_summary_via_api(client, draft_id: str) -> dict:
+    draft = client.get(f"/api/v1/drafts/{draft_id}").json()
+    assert draft["status"] == "needs_answers"
+    resp = client.post(
+        f"/api/v1/drafts/{draft_id}/answers",
+        json={"revision": draft["revision"], "answers": _summary_answers(draft["questions"])},
     )
+    assert resp.status_code == 202
+    return client.get(f"/api/v1/drafts/{draft_id}").json()
 
-    return PLAN_RESPONSE, DeterministicExcelModel, ExcelReviewMcp
 
-
-def _ready_plan(base_plan: dict) -> dict:
-    plan = copy.deepcopy(base_plan)
-    action_map = {
-        "action_gmail_search": "action_0",
-        "action_excel_append": "action_1",
-        "action_gmail_notify": "action_0",
-    }
-    evidence_map = {
-        "evt_gmail_message": "evt_0",
-        "evt_excel_append": "evt_1",
-    }
-
-    def remap_tree(node):
-        if isinstance(node, dict):
-            for key, value in list(node.items()):
-                if key == "evidenceActionIds" and isinstance(value, list):
-                    node[key] = list(dict.fromkeys(action_map.get(item, "action_0") for item in value))
-                elif key == "evidenceRefIds" and isinstance(value, list):
-                    node[key] = list(dict.fromkeys(evidence_map.get(item, "evt_0") for item in value))
-                else:
-                    remap_tree(value)
-        elif isinstance(node, list):
-            for item in node:
-                remap_tree(item)
-
-    remap_tree(plan)
-    return plan
+def _ready_state_via_provider(provider, packet, draft_id: str):
+    """create_draft, then answer the summary question like a user; returns the ready result."""
+    draft_res = provider.create_draft(packet, draft_id=draft_id)
+    assert [q.id.split("_", 2)[2] for q in draft_res.questions] == ["summary_email"]
+    return provider.answer_questions(
+        draft_res.state,
+        [{"questionId": draft_res.questions[0].id, "value": SUMMARY_ADDRESS}],
+        packet=packet,
+    )
 
 
 def _valid_trial_workflow(workbook_id: str = "wb-TEST-SECRETID-789") -> dict:
@@ -364,7 +369,7 @@ def test_prepare_trial_workflow_does_not_mutate_original():
 
 
 def test_missing_trial_settings_raises_and_restores_draft(monkeypatch):
-    PLAN_RESPONSE, DeterministicExcelModel, ExcelReviewMcp = _load_ai_test_helpers()
+    INTENT, FakeIntentModel, ExcelReviewMcp = _load_ai_test_helpers()
     from teachonce_ai import drafting
 
     collection = FakeDraftsCollection()
@@ -375,13 +380,13 @@ def test_missing_trial_settings_raises_and_restores_draft(monkeypatch):
     monkeypatch.setattr(ai_provider, "_cached_deps", {})
     _configure_trial_settings(monkeypatch, {"trial_workbook_id": ""})
 
-    model = DeterministicExcelModel(_ready_plan(PLAN_RESPONSE))
+    model = FakeIntentModel(_ready_intent(INTENT))
     deps = replace(drafting.load_drafting_dependencies("gmail-to-excel", model=model), mcp=ExcelReviewMcp())
     monkeypatch.setattr(drafting, "load_drafting_dependencies", lambda task="gmail-to-excel": deps)
 
     client = TestClient(app)
     draft_id = client.post("/api/v1/drafts", json={"recordingId": RECORDING_ID}).json()["draftId"]
-    ready = client.get(f"/api/v1/drafts/{draft_id}").json()
+    ready = _answer_summary_via_api(client, draft_id)
     assert ready["status"] == "ready"
 
     provider = ai_provider.AiDraftProvider(dependencies=deps)
@@ -402,7 +407,7 @@ def test_missing_trial_settings_raises_and_restores_draft(monkeypatch):
 
 
 def _setup_ai_ready_draft(monkeypatch, runner: FakeDockerRunner):
-    PLAN_RESPONSE, DeterministicExcelModel, ExcelReviewMcp = _load_ai_test_helpers()
+    INTENT, FakeIntentModel, ExcelReviewMcp = _load_ai_test_helpers()
     from teachonce_ai import drafting
 
     collection = FakeDraftsCollection()
@@ -413,7 +418,7 @@ def _setup_ai_ready_draft(monkeypatch, runner: FakeDockerRunner):
     monkeypatch.setattr(ai_provider, "_cached_deps", {})
     _configure_trial_settings(monkeypatch)
 
-    model = DeterministicExcelModel(_ready_plan(PLAN_RESPONSE))
+    model = FakeIntentModel(_ready_intent(INTENT))
     deps = replace(drafting.load_drafting_dependencies("gmail-to-excel", model=model), mcp=ExcelReviewMcp())
     monkeypatch.setattr(drafting, "load_drafting_dependencies", lambda task="gmail-to-excel": deps)
     monkeypatch.setattr(
@@ -423,7 +428,7 @@ def _setup_ai_ready_draft(monkeypatch, runner: FakeDockerRunner):
 
     client = TestClient(app)
     draft_id = client.post("/api/v1/drafts", json={"recordingId": RECORDING_ID}).json()["draftId"]
-    ready = client.get(f"/api/v1/drafts/{draft_id}").json()
+    ready = _answer_summary_via_api(client, draft_id)
     assert ready["status"] == "ready"
     return client, collection, draft_id, ready
 
@@ -576,18 +581,18 @@ def test_trial_no_matching_emails(monkeypatch):
         return {"returncode": 0, "stdout": "", "stderr": ""}
 
     runner = FakeDockerRunner({"returncode": 0, "stdout": "", "stderr": ""})
-    PLAN_RESPONSE, DeterministicExcelModel, ExcelReviewMcp = _load_ai_test_helpers()
+    INTENT, FakeIntentModel, ExcelReviewMcp = _load_ai_test_helpers()
     from teachonce_ai import drafting
 
     _configure_trial_settings(monkeypatch)
-    model = DeterministicExcelModel(_ready_plan(PLAN_RESPONSE))
+    model = FakeIntentModel(_ready_intent(INTENT))
     deps = replace(drafting.load_drafting_dependencies("gmail-to-excel", model=model), mcp=ExcelReviewMcp())
     provider = ai_provider.AiDraftProvider(dependencies=deps, trial_runner=run_with_dynamic_names)
     from app.packet import build_packet
     from app.recordings import RecordedSession
 
     packet = build_packet(RecordedSession.model_validate(_make_approved_session()), RECORDING_ID)
-    draft_res = provider.create_draft(packet, draft_id="draft_no_emails")
+    draft_res = _ready_state_via_provider(provider, packet, "draft_no_emails")
     result = provider.run_trial(draft_res.state, confirmation={"confirmed": True})
     assert result.trialResult.status == "succeeded"
     assert result.trialResult.rowsWritten == 0
@@ -644,18 +649,18 @@ def test_trial_counts_rows_written_from_excel_node(monkeypatch):
             return {"returncode": 0, "stdout": json.dumps(payload), "stderr": ""}
         return {"returncode": 0, "stdout": "", "stderr": ""}
 
-    PLAN_RESPONSE, DeterministicExcelModel, ExcelReviewMcp = _load_ai_test_helpers()
+    INTENT, FakeIntentModel, ExcelReviewMcp = _load_ai_test_helpers()
     from teachonce_ai import drafting
 
     _configure_trial_settings(monkeypatch)
-    model = DeterministicExcelModel(_ready_plan(PLAN_RESPONSE))
+    model = FakeIntentModel(_ready_intent(INTENT))
     deps = replace(drafting.load_drafting_dependencies("gmail-to-excel", model=model), mcp=ExcelReviewMcp())
     provider = ai_provider.AiDraftProvider(dependencies=deps, trial_runner=run_with_rows)
     from app.packet import build_packet
     from app.recordings import RecordedSession
 
     packet = build_packet(RecordedSession.model_validate(_make_approved_session()), RECORDING_ID)
-    draft_res = provider.create_draft(packet, draft_id="draft_with_rows")
+    draft_res = _ready_state_via_provider(provider, packet, "draft_with_rows")
     result = provider.run_trial(draft_res.state, confirmation={"confirmed": True})
     assert result.trialResult.status == "succeeded"
     assert result.trialResult.rowsWritten == 3
@@ -881,11 +886,11 @@ def test_trial_timeout_minimum_and_inner_plus_kill_grace():
 
 
 def test_ai_provider_validates_container_name_before_build_trial_workflow(monkeypatch):
-    PLAN_RESPONSE, DeterministicExcelModel, ExcelReviewMcp = _load_ai_test_helpers()
+    INTENT, FakeIntentModel, ExcelReviewMcp = _load_ai_test_helpers()
     from teachonce_ai import drafting
 
     _configure_trial_settings(monkeypatch, {"trial_container_name": "-invalid;name"})
-    model = DeterministicExcelModel(_ready_plan(PLAN_RESPONSE))
+    model = FakeIntentModel(_ready_intent(INTENT))
     deps = replace(drafting.load_drafting_dependencies("gmail-to-excel", model=model), mcp=ExcelReviewMcp())
     build_called = False
 
@@ -902,7 +907,7 @@ def test_ai_provider_validates_container_name_before_build_trial_workflow(monkey
     from app.recordings import RecordedSession
 
     packet = build_packet(RecordedSession.model_validate(_make_approved_session()), RECORDING_ID)
-    draft_res = provider.create_draft(packet, draft_id="draft_bad_container")
+    draft_res = _ready_state_via_provider(provider, packet, "draft_bad_container")
     result = provider.run_trial(draft_res.state, confirmation={"confirmed": True})
 
     assert build_called is False
@@ -1066,11 +1071,11 @@ def test_settings_enforces_draft_timeout_exceeds_trial():
 
 
 def test_ai_provider_passes_configured_container_never_n8n(monkeypatch):
-    PLAN_RESPONSE, DeterministicExcelModel, ExcelReviewMcp = _load_ai_test_helpers()
+    INTENT, FakeIntentModel, ExcelReviewMcp = _load_ai_test_helpers()
     from teachonce_ai import drafting
 
     _configure_trial_settings(monkeypatch, {"trial_container_name": "teachonce-trial-custom"})
-    model = DeterministicExcelModel(_ready_plan(PLAN_RESPONSE))
+    model = FakeIntentModel(_ready_intent(INTENT))
     deps = replace(drafting.load_drafting_dependencies("gmail-to-excel", model=model), mcp=ExcelReviewMcp())
     captured_containers: list[str | None] = []
     real_build = drafting.build_trial_workflow
@@ -1087,7 +1092,7 @@ def test_ai_provider_passes_configured_container_never_n8n(monkeypatch):
     from app.recordings import RecordedSession
 
     packet = build_packet(RecordedSession.model_validate(_make_approved_session()), RECORDING_ID)
-    draft_res = provider.create_draft(packet, draft_id="draft_container_check")
+    draft_res = _ready_state_via_provider(provider, packet, "draft_container_check")
     provider.run_trial(draft_res.state, confirmation={"confirmed": True})
 
     assert captured_containers == ["teachonce-trial-custom"]
