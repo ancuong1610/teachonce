@@ -13,7 +13,6 @@ import {
   BACKEND_URL,
   CLEANED_SESSION_STORAGE_KEY,
   DASHBOARD_URL,
-  ENABLED_STORAGE_KEY,
   NOTICE_STORAGE_KEY,
   SAVED_SESSION_ID_KEY,
   SEND_STATE_STORAGE_KEY,
@@ -220,11 +219,6 @@ async function recoverOnStartup(): Promise<void> {
 const startupReady: Promise<void> = recoverOnStartup();
 
 chrome.runtime.onInstalled.addListener(() => {
-  void chrome.storage.local.get(ENABLED_STORAGE_KEY).then((v) => {
-    if (v[ENABLED_STORAGE_KEY] === undefined) {
-      void chrome.storage.local.set({ [ENABLED_STORAGE_KEY]: true });
-    }
-  });
   void chrome.sidePanel
     ?.setPanelBehavior?.({ openPanelOnActionClick: true })
     .catch(() => undefined);
@@ -478,7 +472,7 @@ async function handlePhaseCut(): Promise<{ ok: boolean; error?: string }> {
   const marker: PhaseMarker = {
     id: uid(),
     at,
-    title: `Phase ${active.phases.length + 1}`,
+    title: `Step ${active.phases.length + 1}`,
   };
   const updated = await updateRecording(active.id, (rec) => {
     rec.phases.push(marker);
@@ -835,6 +829,28 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
       const m = msg as Extract<ExtensionMessage, { type: "TEACHONCE_DISCARD_RECORDING" }>;
       startupReady
         .then(() => discardRecording(m.sessionId))
+        .then(sendResponse, (e: unknown) => sendResponse({ ok: false, error: errorMessage(e) }));
+      return true;
+    }
+
+    case "TEACHONCE_OPEN_REVIEW": {
+      const m = msg as Extract<ExtensionMessage, { type: "TEACHONCE_OPEN_REVIEW" }>;
+      startupReady
+        .then(async () => {
+          const id =
+            m.sessionId ||
+            ((await chrome.storage.local.get(SAVED_SESSION_ID_KEY))[SAVED_SESSION_ID_KEY] as
+              | string
+              | undefined);
+          if (!id) {
+            return { ok: false, error: "No recorded session found." };
+          }
+          const url = chrome.runtime.getURL(
+            `src/review/index.html?session=${encodeURIComponent(id)}`,
+          );
+          await chrome.tabs.create({ url });
+          return { ok: true };
+        })
         .then(sendResponse, (e: unknown) => sendResponse({ ok: false, error: errorMessage(e) }));
       return true;
     }

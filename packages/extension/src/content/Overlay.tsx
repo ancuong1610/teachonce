@@ -11,11 +11,15 @@ import {
   Icon,
   type ExtensionMessage,
   type RecorderState,
+  type SendState,
 } from "@teachonce/shared";
 
 import {
   PENDING_WORKFLOW_KEY,
+  SAVED_SESSION_ID_KEY,
+  SEND_STATE_STORAGE_KEY,
   STATE_STORAGE_KEY,
+  TOOLBAR_HIDDEN_KEY,
   TOOLBAR_POSITION_KEY,
 } from "../config";
 
@@ -24,7 +28,10 @@ type ToolbarPos = { left: number; top: number };
 /** Gap kept between a moved toolbar and the viewport edge. */
 const EDGE_PX = 8;
 const BAR_HEIGHT = 72;
-/** Where the toolbar lives by default — top 14, horizontally centred. */
+/** Toolbar widths computed so no button label is clipped. */
+const BAR_WIDTH_IDLE = 500;
+const BAR_WIDTH_REVIEW = 628;
+const BAR_WIDTH_LIVE = 572;
 const HOME_TOP = 14;
 /** Dropped this close to home, it snaps back to the centre. */
 const SNAP_PX = 28;
@@ -144,6 +151,13 @@ export function Overlay() {
   const toastToken = useRef(0);
   /* Shutter flash after a successful capture. */
   const [flash, setFlash] = useState(0);
+  /* Toolbar hidden flag (synced across tabs via storage). */
+  const [hidden, setHidden] = useState(false);
+  const [revealing, setRevealing] = useState(false);
+  const prevHiddenRef = useRef(false);
+  /* Saved session & send state for showing "Review & send" when idle. */
+  const [savedSessionId, setSavedSessionId] = useState<string | null>(null);
+  const [sendState, setSendState] = useState<SendState>({ phase: "idle" });
 
   const flashConfirm = useCallback(
     (kind: "capture-confirmed" | "phasecut-confirmed") => {
@@ -156,13 +170,22 @@ export function Overlay() {
     [],
   );
 
-  // Sync live state from background storage so every tab's toolbar stays in sync.
+  // Sync live state, hidden flag, saved session id, and send state from storage
+  // so every tab's toolbar stays in sync.
   useEffect(() => {
     void chrome.storage?.local
-      ?.get(STATE_STORAGE_KEY)
+      ?.get([
+        STATE_STORAGE_KEY,
+        TOOLBAR_HIDDEN_KEY,
+        SAVED_SESSION_ID_KEY,
+        SEND_STATE_STORAGE_KEY,
+      ])
       .then((v) => {
         const next = v?.[STATE_STORAGE_KEY] as RecorderState | undefined;
         if (next) setState(next);
+        setHidden(v?.[TOOLBAR_HIDDEN_KEY] === true);
+        setSavedSessionId((v?.[SAVED_SESSION_ID_KEY] as string | undefined) ?? null);
+        setSendState((v?.[SEND_STATE_STORAGE_KEY] as SendState | undefined) ?? { phase: "idle" });
       })
       .catch(() => undefined);
 
@@ -170,13 +193,59 @@ export function Overlay() {
       changes: Record<string, chrome.storage.StorageChange>,
       area: string,
     ) => {
-      if (area !== "local" || !changes[STATE_STORAGE_KEY]) return;
-      const next = changes[STATE_STORAGE_KEY].newValue as RecorderState | undefined;
-      setState(next ?? IDLE);
+      if (area !== "local") return;
+      if (changes[STATE_STORAGE_KEY]) {
+        const next = changes[STATE_STORAGE_KEY].newValue as RecorderState | undefined;
+        setState(next ?? IDLE);
+      }
+      if (changes[TOOLBAR_HIDDEN_KEY]) {
+        setHidden(changes[TOOLBAR_HIDDEN_KEY].newValue === true);
+      }
+      if (changes[SAVED_SESSION_ID_KEY]) {
+        setSavedSessionId(
+          (changes[SAVED_SESSION_ID_KEY].newValue as string | undefined) ?? null,
+        );
+      }
+      if (changes[SEND_STATE_STORAGE_KEY]) {
+        setSendState(
+          (changes[SEND_STATE_STORAGE_KEY].newValue as SendState | undefined) ?? {
+            phase: "idle",
+          },
+        );
+      }
     };
     chrome.storage?.onChanged?.addListener(onChange);
     return () => chrome.storage?.onChanged?.removeListener(onChange);
   }, []);
+
+  // Trigger a short slide-up animation when returning from hidden.
+  useEffect(() => {
+    if (prevHiddenRef.current && !hidden) {
+      setRevealing(true);
+      const id = window.setTimeout(() => setRevealing(false), 320);
+      prevHiddenRef.current = hidden;
+      return () => window.clearTimeout(id);
+    }
+    prevHiddenRef.current = hidden;
+    return undefined;
+  }, [hidden]);
+
+  const setToolbarHidden = useCallback((next: boolean) => {
+    setHidden(next);
+    void chrome.storage?.local
+      ?.set({ [TOOLBAR_HIDDEN_KEY]: next })
+      .catch(() => undefined);
+  }, []);
+
+  const openReview = useCallback(() => {
+    if (!savedSessionId) return;
+    void chrome.runtime
+      ?.sendMessage({
+        type: "TEACHONCE_OPEN_REVIEW",
+        sessionId: savedSessionId,
+      } satisfies ExtensionMessage)
+      .catch(() => undefined);
+  }, [savedSessionId]);
 
   const showToast = useCallback((text: string) => {
     const token = ++toastToken.current;
@@ -350,7 +419,17 @@ export function Overlay() {
      search box of many pages — the very controls a person is trying to teach.
      It still starts there, snaps back when dropped near it, and remembers where
      it was put on each site. Logged as a deviation in docs/handover.md. */
-  const barWidth = live ? 492 : 412;
+  const hasReviewable =
+    !live &&
+    !counting &&
+    Boolean(savedSessionId) &&
+    !(sendState.phase === "sent" && sendState.sessionId === savedSessionId);
+  const barWidth = live
+    ? BAR_WIDTH_LIVE
+    : hasReviewable
+      ? BAR_WIDTH_REVIEW
+      : BAR_WIDTH_IDLE;
+  const barMode = live ? "live" : hasReviewable ? "review" : "idle";
   const barRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<ToolbarPos | null>(null);
   const posRef = useRef<ToolbarPos | null>(null);
@@ -534,9 +613,9 @@ export function Overlay() {
   const announcement = counting
     ? ""
     : phaseCutConfirmed
-      ? "Phase cut"
+      ? "Step added"
       : captureConfirmed
-        ? "Evidence captured"
+        ? "Screenshot captured"
         : live
           ? "Recording"
           : "Recorder ready";
@@ -596,22 +675,8 @@ export function Overlay() {
         </div>
       )}
 
-      {/* Recorder Ready Hint 173:1987 — only before a session starts; Live
-          Session 70:119 does not draw it. */}
-      {!live && !counting && pos === null && (
-        <div className="to-ready-hint">
-          <span className="to-ready-title">Ready to teach</span>
-          <span className="to-ready-desc">
-            Open the target page, then press Start.
-          </span>
-        </div>
-      )}
-
-      {/* TeachOnce / Context Hint 173:1944. Drawn inside the page in both
-          frames, but the overlay cannot place anything inside someone else's
-          layout, so it anchors to the viewport corner it sits in. It says what
-          is and is not being captured, so it stays up for the whole session. */}
-      {!counting && (
+      {/* Context Hint — shown only while recording and not hidden. */}
+      {live && !hidden && !counting && (
         <div className="to-context-hint">
           Recording across tabs · Sensitive fields are redacted
         </div>
@@ -651,104 +716,151 @@ export function Overlay() {
         {announcement}
       </span>
 
-      <div
-        className="to-root"
-        data-moved={pos ? true : undefined}
-        data-dragging={dragging || undefined}
-        data-settling={settling || undefined}
-        style={pos ? { left: pos.left, top: pos.top } : undefined}
-      >
-        {/* Compact 412 (Idle/Inert) vs live 492: the REC pill is 76 + 4 gap = 80,
-            exactly the delta, so width is the only thing that moves. */}
-        <div
-          className="to-bar"
-          /* Two independent axes: `data-state` is the visual treatment
-             (Inert dims), `data-compact` is the layout. They diverge during a
-             re-record, where the bar is dimmed but still 492 wide because REC
-             is still on screen. */
-          data-state={counting ? "inert" : live ? "live" : "idle"}
-          data-compact={live ? undefined : true}
-          role="toolbar"
-          aria-label="TeachOnce recorder"
-          ref={barRef}
-          onPointerDown={beginDrag}
-          onPointerMove={moveDrag}
-          onPointerUp={endDrag}
-          onPointerCancel={endDrag}
+      {hidden ? (
+        <button
+          type="button"
+          className="to-show-fab"
+          data-live={live || undefined}
+          aria-label="Show TeachOnce toolbar"
+          title="Show TeachOnce toolbar"
+          onClick={() => setToolbarHidden(false)}
         >
-          {/* The grip sits in the bar's top padding, outside the flex row, so
-              every Figma region keeps its width. */}
-          <button
-            type="button"
-            className="to-grip"
-            aria-label="Move toolbar. Arrow keys move it; Home or double-click puts it back at the top centre."
-            title="Drag to move. Double-click to put it back."
-            onDoubleClick={resetPos}
-            onKeyDown={nudge}
-          />
-          {live && (
-            <span className="to-rec">
-              <span className="to-rec-dot" />
-              REC
+          {live ? (
+            <>
+              <span className="to-rec-dot" aria-hidden="true" />
+              <span className="to-show-time">{fmtElapsed(state.startedAt)}</span>
+            </>
+          ) : (
+            <span className="to-show-glyph" aria-hidden="true">
+              <Icon name="record" size={16} />
             </span>
           )}
-
-          <span className="to-time">
-            {live ? fmtElapsed(state.startedAt) : "00:00"}
-          </span>
-
-          <button
-            type="button"
-            className="to-action"
-            data-confirmed={phaseCutConfirmed || undefined}
-            onClick={phaseCut}
-            disabled={!live}
+        </button>
+      ) : (
+        <div
+          className="to-root"
+          data-moved={pos ? true : undefined}
+          data-dragging={dragging || undefined}
+          data-settling={settling || undefined}
+          data-revealing={revealing || undefined}
+          style={pos ? { left: pos.left, top: pos.top } : undefined}
+        >
+          <div
+            className="to-bar"
+            data-state={counting ? "inert" : live ? "live" : "idle"}
+            data-mode={barMode}
+            role="toolbar"
+            aria-label="TeachOnce recorder"
+            ref={barRef}
+            onPointerDown={beginDrag}
+            onPointerMove={moveDrag}
+            onPointerUp={endDrag}
+            onPointerCancel={endDrag}
           >
-            <Icon name={phaseCutConfirmed ? "check" : "scissors"} size={16} />
-            <span>{phaseCutConfirmed ? "Phase cut" : "Phase Cut"}</span>
-          </button>
+            <button
+              type="button"
+              className="to-grip"
+              aria-label="Move toolbar. Arrow keys move it; Home or double-click puts it back at the top centre."
+              title="Drag to move. Double-click to put it back."
+              onDoubleClick={resetPos}
+              onKeyDown={nudge}
+            >
+              <svg width="10" height="16" viewBox="0 0 10 16" fill="currentColor" aria-hidden="true">
+                <circle cx="2.5" cy="3" r="1.25" />
+                <circle cx="7.5" cy="3" r="1.25" />
+                <circle cx="2.5" cy="8" r="1.25" />
+                <circle cx="7.5" cy="8" r="1.25" />
+                <circle cx="2.5" cy="13" r="1.25" />
+                <circle cx="7.5" cy="13" r="1.25" />
+              </svg>
+            </button>
+            {live && (
+              <span className="to-rec">
+                <span className="to-rec-dot" />
+                REC
+              </span>
+            )}
 
-          <button
-            type="button"
-            className="to-action"
-            data-confirmed={captureConfirmed || undefined}
-            data-failed={shotFailed || undefined}
-            onClick={() => void capture()}
-            disabled={!live}
-            title={
-              shotFailed
-                ? "Bring this tab to the front, then capture again."
-                : undefined
-            }
-          >
-            <Icon
-              name={shotFailed ? "info" : captureConfirmed ? "check" : "camera"}
-              size={16}
-            />
-            <span>
-              {shotFailed
-                ? "Tab not in front"
-                : captureConfirmed
-                  ? "Captured"
-                  : "Capture"}
+            <span className="to-time">
+              {live ? fmtElapsed(state.startedAt) : "00:00"}
             </span>
-          </button>
 
-          {/* One toggle, never two buttons: Start in compact, Stop when live.
-              27:146 — Start routes through the countdown, it does not record
-              directly. Stop never becomes a solid red button. */}
-          <button
-            type="button"
-            className="to-toggle"
-            data-live={live || undefined}
-            onClick={live ? () => void stop() : () => void startWithCountdown()}
-            disabled={counting}
-          >
-            <Icon name={live ? "stop" : "play"} size={14} />
-            <span>{live ? "Stop" : "Start"}</span>
-          </button>
+            <button
+              type="button"
+              className="to-action to-step"
+              data-confirmed={phaseCutConfirmed || undefined}
+              onClick={phaseCut}
+              disabled={!live}
+              title="Mark the start of a new step"
+            >
+              <Icon name={phaseCutConfirmed ? "check" : "scissors"} size={16} />
+              <span>{phaseCutConfirmed ? "Step added" : "New step"}</span>
+            </button>
+
+            <button
+              type="button"
+              className="to-action to-shot"
+              data-confirmed={captureConfirmed || undefined}
+              data-failed={shotFailed || undefined}
+              onClick={() => void capture()}
+              disabled={!live}
+              title={
+                shotFailed
+                  ? "Bring this tab to the front, then take the screenshot again."
+                  : "Take a screenshot for the current step"
+              }
+            >
+              <Icon
+                name={shotFailed ? "info" : captureConfirmed ? "check" : "camera"}
+                size={16}
+              />
+              <span>
+                {shotFailed
+                  ? "Tab not in front"
+                  : captureConfirmed
+                    ? "Captured"
+                    : live && state.captureCount > 0
+                      ? `Screenshot · ${state.captureCount}`
+                      : "Screenshot"}
+              </span>
+            </button>
+
+            {hasReviewable && (
+              <button
+                type="button"
+                className="to-review"
+                onClick={openReview}
+                title="Open the review page to check and send this recording"
+              >
+                Review &amp; send
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="to-toggle"
+              data-live={live || undefined}
+              data-secondary={hasReviewable || undefined}
+              onClick={live ? () => void stop() : () => void startWithCountdown()}
+              disabled={counting}
+              title={live ? "Stop recording and review" : "Start recording this task"}
+            >
+              <Icon name={live ? "stop" : "play"} size={14} />
+              <span>{live ? "Stop" : "Record"}</span>
+            </button>
+
+            <button
+              type="button"
+              className="to-hide"
+              aria-label="Hide TeachOnce toolbar"
+              title="Hide toolbar to the bottom right corner"
+              onClick={() => setToolbarHidden(true)}
+            >
+              Hide
+            </button>
+          </div>
         </div>
-      </div>
+      )}
     </>
   );
 }

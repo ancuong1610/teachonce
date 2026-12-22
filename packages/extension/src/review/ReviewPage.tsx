@@ -72,6 +72,7 @@ export function ReviewPage() {
   const [streams, setStreams] = useState<RecordingStream[]>([]);
   const [captureMetaById, setCaptureMetaById] = useState<Record<string, CaptureFrameMetadata>>({});
   const [customEvents, setCustomEvents] = useState<unknown[]>([]);
+  const [workflowName, setWorkflowName] = useState("");
   const [taskDescription, setTaskDescription] = useState("");
   const [redactions, setRedactions] = useState<Record<string, CensorRegion[]>>({});
   const [availableLabels, setAvailableLabels] = useState<string[]>([]);
@@ -140,6 +141,7 @@ export function ReviewPage() {
         setStreams(loaded.streams);
         setCaptureMetaById(loaded.captureMetaById);
         setCustomEvents(loaded.recording.customEvents ?? []);
+        setWorkflowName(loaded.session.workflowName);
         setTaskDescription(loaded.session.review?.taskDescription ?? "");
         setLoadStatus("ready");
       })
@@ -291,10 +293,16 @@ export function ReviewPage() {
     setDownloadError(null);
     setCleaning(true);
 
+    const trimmedName = workflowName.trim() || session.workflowName;
+    const sessionToClean: RecordedSession = {
+      ...session,
+      workflowName: trimmedName,
+    };
+
     let cleaned: RecordedSession;
     try {
       cleaned = await cleanMultiStreamSessionInBrowser(
-        session,
+        sessionToClean,
         streams,
         captureMetaById,
         redactions,
@@ -373,7 +381,7 @@ export function ReviewPage() {
     } finally {
       if (timer !== undefined) window.clearTimeout(timer);
     }
-  }, [session, isBusy, redactions, taskDescription, removedLabels]);
+  }, [session, isBusy, redactions, workflowName, taskDescription, removedLabels, streams, captureMetaById, customEvents]);
 
   const handleDownloadCleaned = useCallback(async () => {
     setDownloadError(null);
@@ -475,7 +483,7 @@ export function ReviewPage() {
           <div className={styles.statusRow}>
             <StatusPill tone="success">Sent</StatusPill>
           </div>
-          <h1 className={styles.title}>{session.workflowName}</h1>
+          <h1 className={styles.title}>{workflowName.trim() || session.workflowName}</h1>
           <p className={styles.subtitle}>
             Your recording was sent to TeachOnce. The copy in this browser was deleted.
           </p>
@@ -504,24 +512,66 @@ export function ReviewPage() {
                 : "Not sent"}
           </StatusPill>
         </div>
-        <h1 className={styles.title}>{session.workflowName}</h1>
+        <h1 className={styles.title}>{workflowName.trim() || session.workflowName}</h1>
+        <p className={styles.progressLine} aria-label="Progress">
+          <span className={styles.progressDone}>1 Record (done)</span>
+          <span aria-hidden="true"> · </span>
+          <strong className={styles.progressCurrent}>2 Check</strong>
+          <span aria-hidden="true"> · </span>
+          <span>3 Send</span>
+        </p>
         <p className={styles.subtitle}>
           <strong>Nothing has been sent yet.</strong> Page text such as emails is not
           sent. Button names and your screenshots are.
         </p>
       </header>
 
+      <section className={styles.section} aria-labelledby="desc-heading">
+        <h2 id="desc-heading" className={styles.sectionTitle}>
+          Task details
+        </h2>
+        <div className={styles.fieldGroup}>
+          <label htmlFor="workflow-name" className={styles.fieldLabel}>
+            Task name
+          </label>
+          <input
+            id="workflow-name"
+            type="text"
+            className={styles.nameInput}
+            placeholder="Name this task"
+            value={workflowName}
+            onChange={(e) => setWorkflowName(e.target.value)}
+            disabled={isBusy}
+          />
+        </div>
+        <TextAreaField
+          label="What should TeachOnce automate? (optional)"
+          hint="Optional notes to accompany your cleaned recording."
+          placeholder="e.g. Copy new invoice emails into the monthly tracking sheet."
+          value={taskDescription}
+          maxLength={MAX_TASK_DESCRIPTION_LENGTH}
+          onChange={(e) => setTaskDescription(e.target.value)}
+          disabled={isBusy}
+        />
+      </section>
+
       <section className={styles.section} aria-labelledby="captures-heading">
         <div className={styles.sectionHead}>
           <h2 id="captures-heading" className={styles.sectionTitle}>
-            Phases &amp; screenshots
+            Steps &amp; screenshots
           </h2>
           <span className={styles.meta}>
-            {plural(session.phases.length, "phase")} ·{" "}
+            {plural(session.phases.length, "step")} ·{" "}
             {plural(session.captures.length, "screenshot")}
             {totalMasks > 0 ? ` · ${plural(totalMasks, "redaction mask")}` : ""}
           </span>
         </div>
+
+        {session.captures.length === 0 && (
+          <p className={styles.noCapturesBanner}>
+            No screenshots. They are taken only when you press Screenshot on the toolbar while recording. You can send without them.
+          </p>
+        )}
 
         <ol className={styles.phaseList}>
           {phaseGroups.map(({ phase, index, captures }) => (
@@ -532,7 +582,7 @@ export function ReviewPage() {
                 <span className={styles.meta}>{plural(captures.length, "image")}</span>
               </div>
 
-              {captures.length > 0 ? (
+              {captures.length > 0 && (
                 <div className={styles.thumbGrid}>
                   {captures.map((cap, ci) => {
                     const capRegions = (redactions[cap.id] ?? []).filter(
@@ -545,7 +595,7 @@ export function ReviewPage() {
                           src={cap.thumb}
                           redacted={count > 0}
                           regions={capRegions}
-                          label={`Phase ${index} · ${phase.title}, image ${ci + 1}${
+                          label={`Step ${index} · ${phase.title}, image ${ci + 1}${
                             count > 0 ? ` (${plural(count, "mask")} applied)` : ""
                           }`}
                           onClick={() =>
@@ -560,58 +610,41 @@ export function ReviewPage() {
                     );
                   })}
                 </div>
-              ) : (
-                <p className={styles.noCaptures}>No screenshots in this phase.</p>
               )}
             </li>
           ))}
         </ol>
       </section>
 
-      <section className={styles.section} aria-labelledby="labels-heading">
-        <div className={styles.sectionHead}>
-          <h2 id="labels-heading" className={styles.sectionTitle}>
-            Button names that will be sent
-          </h2>
-          <span className={styles.meta}>
-            {plural(visibleLabels.length, "name")}
-          </span>
-        </div>
-        {visibleLabels.length === 0 ? (
-          <p className={styles.noCaptures}>No button names will be sent.</p>
-        ) : (
-          <ul className={styles.labelList}>
-            {visibleLabels.map((label) => (
-              <li key={label} className={styles.labelChip}>
-                <span className={styles.labelText}>{label}</span>
-                <button
-                  type="button"
-                  className={styles.labelRemove}
-                  aria-label={`Remove ${label}`}
-                  disabled={isBusy}
-                  onClick={() => handleRemoveLabel(label)}
-                >
-                  Remove
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section className={styles.section} aria-labelledby="desc-heading">
-        <h2 id="desc-heading" className={styles.sectionTitle}>
-          Describe this task (optional)
-        </h2>
-        <TextAreaField
-          label="What should TeachOnce automate?"
-          hint="Optional notes to accompany your cleaned recording."
-          placeholder="e.g. Copy new invoice emails into the monthly tracking sheet."
-          value={taskDescription}
-          maxLength={MAX_TASK_DESCRIPTION_LENGTH}
-          onChange={(e) => setTaskDescription(e.target.value)}
-          disabled={isBusy}
-        />
+      <section className={styles.section}>
+        <details className={styles.details}>
+          <summary className={styles.detailsSummary}>
+            What else is sent: {visibleLabels.length}{" "}
+            {visibleLabels.length === 1 ? "button name" : "button names"} (optional check)
+          </summary>
+          <div className={styles.detailsBody}>
+            {visibleLabels.length === 0 ? (
+              <p className={styles.noCaptures}>No button names will be sent.</p>
+            ) : (
+              <ul className={styles.labelList}>
+                {visibleLabels.map((label) => (
+                  <li key={label} className={styles.labelChip}>
+                    <span className={styles.labelText}>{label}</span>
+                    <button
+                      type="button"
+                      className={styles.labelRemove}
+                      aria-label={`Remove ${label}`}
+                      disabled={isBusy}
+                      onClick={() => handleRemoveLabel(label)}
+                    >
+                      Remove
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </details>
       </section>
 
       {cleanError && (
@@ -639,17 +672,15 @@ export function ReviewPage() {
       )}
 
       <footer className={styles.footer}>
-        <p className={styles.consent}>
-          TeachOnce and its AI will receive the cleaned recording.
-        </p>
+        <button
+          type="button"
+          className={styles.deleteLink}
+          disabled={isBusy}
+          onClick={() => void handleDiscard()}
+        >
+          Delete recording
+        </button>
         <div className={styles.footerActions}>
-          <Button
-            variant="secondary"
-            disabled={isBusy}
-            onClick={() => void handleDiscard()}
-          >
-            Discard recording
-          </Button>
           {isFailed && (
             <Button
               variant="secondary"
@@ -670,7 +701,7 @@ export function ReviewPage() {
                 ? "Sending…"
                 : isFailed
                   ? "Try again"
-                  : "Send"}
+                  : "Send to TeachOnce"}
           </Button>
         </div>
       </footer>
@@ -680,7 +711,7 @@ export function ReviewPage() {
           key={activeCapture.id}
           captureId={activeCapture.id}
           src={activeCapture.thumb}
-          context={`Phase ${active.phaseIndex} · ${active.phaseTitle}`}
+          context={`Step ${active.phaseIndex} · ${active.phaseTitle}`}
           index={active.captureIndex + 1}
           total={activeGroup.captures.length}
           regions={redactions[activeCapture.id] ?? []}

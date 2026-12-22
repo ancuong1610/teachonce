@@ -44,10 +44,10 @@
    inherits that instead of the product font. */
 .to-root,
 .to-root *,
+.to-show-fab,
+.to-show-fab *,
 .to-countdown,
 .to-countdown *,
-.to-ready-hint,
-.to-ready-hint *,
 .to-context-hint,
 .to-toast,
 .to-toast * {
@@ -78,6 +78,18 @@
     transform 340ms var(--spring);
 }
 
+/* Short slide-up animation when restored from the corner button. */
+.to-root[data-revealing] .to-bar {
+  animation: to-slide-up 240ms var(--ease-out) backwards;
+}
+
+@keyframes to-slide-up {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.98);
+  }
+}
+
 /* ---------- the bar ---------- */
 
 .to-bar {
@@ -103,11 +115,9 @@
      is backwards so the finished animation never pins `transform` over the
      drag lift below. */
   animation: to-enter 420ms var(--spring) backwards;
-  /* Width is the ONE property allowed to animate: every region below is a fixed
-     width, so nothing reflows when REC appears. 412 -> 492 is exactly the REC
-     pill (76) plus its gap (4). Width follows whether REC is on screen, not the
-     state name — during a re-record the bar is Inert but still live-width. */
-  width: 492px;
+  /* Widths match BAR_WIDTH_IDLE / BAR_WIDTH_REVIEW / BAR_WIDTH_LIVE in Overlay.tsx. */
+  width: 572px;
+  max-width: calc(100vw - 16px);
   transition:
     width var(--standard) var(--ease-out),
     opacity var(--fast) var(--ease-out),
@@ -165,49 +175,34 @@
   }
 }
 
-/* ---------- grip ---------- */
+/* ---------- grip (visible dotted handle at left end) ---------- */
 
 .to-grip {
-  position: absolute;
-  top: 3px;
-  left: 50%;
-  width: 36px;
-  height: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 40px;
   padding: 0;
   border: 0;
-  border-radius: 999px;
-  background: rgba(32, 35, 40, 0.18);
-  transform: translateX(-50%);
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(32, 35, 40, 0.45);
+  flex: none;
   cursor: grab;
-  opacity: 0;
   transition:
-    opacity var(--fast) var(--ease-out),
-    background var(--fast) var(--ease-out),
-    width var(--fast) var(--ease-out);
-}
-
-/* The hit area reaches above the bar, not down over the buttons, which start
-   16px below the bar's top edge. */
-.to-grip::before {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 64px;
-  height: 24px;
-  transform: translate(-50%, -50%);
-}
-
-.to-bar:hover .to-grip,
-.to-grip:focus-visible,
-.to-root[data-dragging] .to-grip {
-  opacity: 1;
+    color var(--fast) var(--ease-out),
+    background var(--fast) var(--ease-out);
 }
 
 .to-grip:hover,
 .to-root[data-dragging] .to-grip {
-  width: 44px;
-  background: rgba(32, 35, 40, 0.34);
+  color: rgba(32, 35, 40, 0.85);
+  background: rgba(17, 17, 20, 0.06);
+}
+
+.to-root[data-dragging] .to-grip {
+  cursor: grabbing;
 }
 
 .to-grip:focus-visible {
@@ -217,7 +212,9 @@
     0 0 0 4px #4b5563;
 }
 
-.to-bar[data-compact] { width: 412px; }
+.to-bar[data-mode="idle"] { width: 500px; }
+.to-bar[data-mode="review"] { width: 628px; }
+.to-bar[data-mode="live"] { width: 572px; }
 
 /* Inert 27:128 — the toolbar during the countdown, above the scrim. */
 .to-bar[data-state="inert"] { opacity: 0.62; }
@@ -230,7 +227,7 @@
   align-items: center;
   justify-content: center;
   gap: 7px;
-  width: 76px;
+  width: 68px;
   height: 40px;
   flex: none;
   border-radius: 10px;
@@ -239,6 +236,7 @@
   font-size: 12px;
   font-weight: 600;
   line-height: 17px;
+  white-space: nowrap;
   cursor: grab;
   /* Appears when recording starts — the answer to pressing Start. */
   animation: to-pop 280ms var(--spring) backwards;
@@ -279,7 +277,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 70px;
+  width: 64px;
   height: 40px;
   flex: none;
   border-left: 1px solid var(--divider);
@@ -288,6 +286,7 @@
   font-weight: 600;
   line-height: 19px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   color: var(--text);
 }
 
@@ -300,8 +299,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  width: 112px;
+  gap: 6px;
+  padding: 0 8px;
   height: 40px;
   flex: none;
   border: 1px solid transparent;
@@ -311,6 +310,7 @@
   font-size: 12px;
   font-weight: 500;
   line-height: 17px;
+  white-space: nowrap;
   cursor: pointer;
   position: relative;
   /* Only tint and elevation animate on hover (195:4). */
@@ -319,6 +319,9 @@
     border-color var(--fast) var(--ease-out),
     color var(--fast) var(--ease-out);
 }
+
+.to-step { width: 106px; }
+.to-shot { width: 128px; }
 
 .to-action > svg { color: currentColor; }
 
@@ -382,14 +385,61 @@
   color: var(--rec);
 }
 
-/* ---------- the single Start/Stop toggle ---------- */
+/* ---------- Review & send (primary when idle & recording saved) ---------- */
+
+.to-review {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 124px;
+  height: 40px;
+  padding: 0 12px;
+  flex: none;
+  border: 1px solid var(--ink);
+  border-radius: 12px;
+  background: var(--ink);
+  color: var(--on-dark);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 17px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background var(--fast) var(--ease-out),
+    border-color var(--fast) var(--ease-out),
+    box-shadow var(--fast) var(--ease-out);
+}
+
+.to-review:hover {
+  background: var(--ink-hover);
+  border-color: var(--ink-hover);
+  box-shadow: 0 6px 14px rgba(20, 26, 41, 0.24);
+}
+
+.to-review:active {
+  background: var(--ink-pressed);
+  border-color: var(--ink-pressed);
+  transform: translateY(1px);
+  transition-timing-function: var(--ease-in);
+}
+
+.to-review:focus-visible,
+.to-hide:focus-visible,
+.to-show-fab:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px #ffffff,
+    0 0 0 4px #4b5563;
+}
+
+/* ---------- the single Record/Stop toggle ---------- */
 
 .to-toggle {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  width: 82px;
+  gap: 6px;
+  width: 86px;
   height: 40px;
   flex: none;
   margin-left: auto;           /* anchored to the right edge */
@@ -400,6 +450,7 @@
   font-size: 12px;
   font-weight: 500;
   line-height: 17px;
+  white-space: nowrap;
   cursor: pointer;
   transition:
     background var(--fast) var(--ease-out),
@@ -409,6 +460,113 @@
 }
 
 .to-toggle > svg { color: var(--on-dark); }
+
+/* Secondary Record when "Review & send" is the primary CTA. */
+.to-toggle[data-secondary] {
+  background: rgba(255, 255, 255, 0.9);
+  border-color: rgba(32, 35, 40, 0.2);
+  color: var(--text);
+}
+
+.to-toggle[data-secondary] > svg { color: var(--text); }
+
+.to-toggle[data-secondary]:hover:not(:disabled) {
+  background: rgba(17, 17, 20, 0.06);
+  border-color: rgba(32, 35, 40, 0.32);
+  box-shadow: none;
+}
+
+/* ---------- Hide button ---------- */
+
+.to-hide {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 50px;
+  height: 40px;
+  padding: 0 8px;
+  flex: none;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-idle);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 17px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background var(--fast) var(--ease-out),
+    color var(--fast) var(--ease-out);
+}
+
+.to-hide:hover {
+  background: rgba(17, 17, 20, 0.06);
+  color: var(--text);
+}
+
+/* ---------- Hidden corner button ---------- */
+
+.to-show-fab {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 2147483647;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 44px;
+  height: 44px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--surface-border);
+  background: var(--surface);
+  -webkit-backdrop-filter: blur(16px) saturate(1.4);
+  backdrop-filter: blur(16px) saturate(1.4);
+  box-shadow:
+    0 4px 12px rgba(97, 122, 173, 0.16),
+    0 12px 28px rgba(20, 26, 41, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    transform var(--fast) var(--ease-out),
+    box-shadow var(--fast) var(--ease-out);
+}
+
+.to-show-fab:not([data-live]) {
+  width: 44px;
+  padding: 0;
+}
+
+.to-show-fab[data-live] {
+  border-color: rgba(217, 45, 54, 0.35);
+  background: var(--rec-bg);
+  color: var(--rec);
+}
+
+.to-show-fab:hover {
+  transform: translateY(-1px);
+  box-shadow:
+    0 6px 16px rgba(97, 122, 173, 0.2),
+    0 16px 34px rgba(20, 26, 41, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+.to-show-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink);
+}
+
+.to-show-time {
+  white-space: nowrap;
+}
 
 /* Start Hover 27:20 */
 .to-toggle:hover:not(:disabled) {
@@ -603,55 +761,6 @@
   .to-count-halo { display: none; }
 }
 
-/* ---------- Recorder Ready Hint 173:1987 ---------- */
-
-/* 330x72 at the top right, level with the toolbar. */
-.to-ready-hint {
-  position: fixed;
-  top: 14px;
-  right: 30px;
-  z-index: 2147483647;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 4px;
-  width: 330px;
-  height: 72px;
-  padding: 12px 16px;
-  border: 1px solid #d7dde6;
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.88);
-  /* Figma blur 12; its background-blur radius runs about twice the CSS one. */
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
-  box-shadow: 0 12px 28px rgba(13, 18, 26, 0.12);
-  box-sizing: border-box;
-  animation: to-fade 320ms var(--ease-out) 160ms backwards;
-}
-
-.to-ready-title {
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 16px;
-  color: #1d2433;
-}
-
-.to-ready-desc {
-  font-size: 12px;
-  font-weight: 400;
-  line-height: 15px;
-  color: #667085;
-}
-
-/* The toolbar is centred and 412 wide, so the hint needs 412 + 2x(330 + 30)
-   to sit beside it without touching. Below that it goes: it is a sentence of
-   guidance, and the toolbar is the thing that has to survive a narrow page. */
-@media (max-width: 1131px) {
-  .to-ready-hint {
-    display: none;
-  }
-}
-
 /* ---------- Context Hint 173:1944 ---------- */
 
 .to-context-hint {
@@ -779,14 +888,20 @@
 
 @media (prefers-reduced-motion: reduce) {
   .to-bar,
+  .to-root[data-revealing] .to-bar,
   .to-rec,
   .to-action[data-confirmed] > svg,
   .to-countdown,
   .to-count,
   .to-count-halo,
-  .to-ready-hint,
   .to-toast {
     animation: none;
+  }
+  .to-show-fab {
+    transition-duration: 1ms;
+  }
+  .to-show-fab:hover {
+    transform: none;
   }
   /* Still says "recording", without moving. */
   .to-bar[data-state="live"]::after {

@@ -296,6 +296,7 @@ export type ExtensionMessage =
       startedAt: number;
     }
   | { type: "TEACHONCE_DISCARD_RECORDING"; sessionId: string }
+  | { type: "TEACHONCE_OPEN_REVIEW"; sessionId?: string }
   /** Success toast 136:723 — a sentence the overlay shows and then drops. */
   | { type: "TEACHONCE_TOAST"; text: string };
 

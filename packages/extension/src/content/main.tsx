@@ -1,6 +1,6 @@
 import { createRoot, type Root } from "react-dom/client";
 
-import { DASHBOARD_ORIGIN, ENABLED_STORAGE_KEY } from "../config";
+import { DASHBOARD_ORIGIN } from "../config";
 import { FrameRecorder } from "./frameRecorder";
 import overlayCss from "./overlay.css?inline";
 import { Overlay } from "./Overlay";
@@ -8,7 +8,8 @@ import { runHandoffBridge } from "./handoff-bridge";
 
 /*
  * Injected in every frame of every page.
- * - On the dashboard origin (top frame): act as the handoff bridge (no overlay).
+ * - On the dashboard origin (top frame): act as the handoff bridge and mount
+ *   the toolbar (do NOT record the dashboard with FrameRecorder).
  * - Everywhere else: start a FrameRecorder (per-document rrweb stream).
  * - Mount the Shadow-DOM recorder toolbar in the TOP frame only.
  */
@@ -64,23 +65,6 @@ function mountOverlay(): void {
   overlayRoot.render(<Overlay />);
 }
 
-/** Take the overlay off the page entirely — no host node, no listeners. */
-function unmountOverlay(): void {
-  overlayRoot?.unmount();
-  overlayRoot = null;
-  document.getElementById("teachonce-overlay-host")?.remove();
-}
-
-/** Absent or unreadable storage means on: the overlay is opt-out. */
-async function isEnabled(): Promise<boolean> {
-  try {
-    const v = await chrome.storage?.local?.get(ENABLED_STORAGE_KEY);
-    return v?.[ENABLED_STORAGE_KEY] !== false;
-  } catch {
-    return true;
-  }
-}
-
 function boot(): void {
   const g = globalThis as { __teachonceFrameBooted?: boolean };
   if (g.__teachonceFrameBooted) return;
@@ -89,6 +73,7 @@ function boot(): void {
   const isTopFrame = window === window.top;
   if (isTopFrame && window.location.origin === DASHBOARD_ORIGIN) {
     runHandoffBridge();
+    mountOverlay();
     return;
   }
 
@@ -102,19 +87,7 @@ function boot(): void {
   // The toolbar is shown in the top frame only.
   if (!isTopFrame) return;
 
-  // The side panel switch flips this key; every tab follows it live.
-  chrome.storage?.onChanged?.addListener((changes, area) => {
-    if (area !== "local") return;
-    const change = changes[ENABLED_STORAGE_KEY];
-    if (!change) return;
-    if (change.newValue === false) unmountOverlay();
-    else mountOverlay();
-  });
-
-  void isEnabled().then((enabled) => {
-    if (!enabled) return;
-    mountOverlay();
-  });
+  mountOverlay();
 }
 
 if (document.readyState === "loading") {

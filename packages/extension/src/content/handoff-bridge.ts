@@ -1,5 +1,4 @@
 import {
-  ENABLED_STORAGE_KEY,
   PENDING_WORKFLOW_KEY,
   PREPARED_MESSAGE,
   PREPARE_MESSAGE,
@@ -26,7 +25,6 @@ function listenForPrepare(): void {
     void chrome.storage.local
       .set({
         [PENDING_WORKFLOW_KEY]: { name, goal, at: Date.now() },
-        [ENABLED_STORAGE_KEY]: true,
       })
       .then(() => window.postMessage({ type: PREPARED_MESSAGE }, window.location.origin));
   });

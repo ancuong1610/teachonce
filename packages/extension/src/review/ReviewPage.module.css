@@ -36,6 +36,114 @@
   color: var(--color-text-primary);
 }
 
+.progressLine {
+  margin: 0;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}
+
+.progressDone {
+  color: var(--color-text-muted, var(--color-text-secondary));
+}
+
+.progressCurrent {
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.fieldGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fieldLabel {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.nameInput {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--color-border-default);
+  background: var(--color-surface-default, #ffffff);
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: 14px;
+}
+
+.nameInput:focus-visible {
+  outline: none;
+  box-shadow: var(--effect-focus-ring, 0 0 0 2px #4b5563);
+}
+
+.nameInput:disabled {
+  opacity: 0.6;
+}
+
+.noCapturesBanner {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--color-border-subtle, #e5e8ec);
+  background: var(--color-surface-subtle, #f8fafc);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--color-text-secondary);
+}
+
+.details {
+  margin: 0;
+}
+
+.detailsSummary {
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  list-style-position: outside;
+  padding: 2px 0;
+}
+
+.detailsSummary:focus-visible {
+  outline: none;
+  box-shadow: var(--effect-focus-ring, 0 0 0 2px #4b5563);
+  border-radius: 6px;
+}
+
+.detailsBody {
+  margin-top: 12px;
+}
+
+.deleteLink {
+  padding: 6px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.deleteLink:hover:not(:disabled) {
+  color: #b42318;
+  text-decoration: underline;
+}
+
+.deleteLink:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.deleteLink:focus-visible {
+  outline: none;
+  box-shadow: var(--effect-focus-ring, 0 0 0 2px #4b5563);
+  border-radius: 6px;
+}
+
 .subtitle {
   margin: 0;
   font-size: 14px;

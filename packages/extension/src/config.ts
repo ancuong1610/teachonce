@@ -22,8 +22,8 @@ export const SEND_STATE_STORAGE_KEY = "teachonce:send-state";
 /** Storage key holding a one-line notice for the side panel (e.g. limit reached). */
 export const NOTICE_STORAGE_KEY = "teachonce:recorder-notice";
 
-/** Storage key holding the on/off switch for the in-page recorder overlay. */
-export const ENABLED_STORAGE_KEY = "teachonce:enabled";
+/** Storage key holding whether the in-page recorder toolbar is hidden to a corner pill. */
+export const TOOLBAR_HIDDEN_KEY = "teachonce:toolbar-hidden";
 
 /** Storage key for the workflow the dashboard set up but has not recorded yet. */
 export const PENDING_WORKFLOW_KEY = "teachonce:pending-workflow";
