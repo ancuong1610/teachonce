@@ -60,7 +60,7 @@ export function LayerPage() {
     initializedRef.current = true;
 
     if (!token) {
-      setAuthorized(false);
+      void closeLayer();
       return;
     }
 
@@ -73,7 +73,7 @@ export function LayerPage() {
           | ActiveLayerRecord
           | undefined;
         if (!record || !record.token || record.token !== token) {
-          if (!cancelled) setAuthorized(false);
+          if (!cancelled) await closeLayer();
           return;
         }
 
@@ -115,7 +115,7 @@ export function LayerPage() {
         setMode("editing");
         setAuthorized(true);
       } catch {
-        if (!cancelled) setAuthorized(false);
+        if (!cancelled) await closeLayer();
       }
     })();
 
@@ -201,9 +201,13 @@ export function LayerPage() {
   const handleSave = useCallback(
     async (regions: CensorRegion[]) => {
       if (session && activeCapture) {
-        await saveCaptureRedactions(session.id, activeCapture.id, regions).catch(
-          () => undefined,
-        );
+        try {
+          await saveCaptureRedactions(session.id, activeCapture.id, regions);
+        } catch {
+          /* Stay open: closing would let Send go out without this box. */
+          window.alert("Could not save the boxes. Please press Save again.");
+          return;
+        }
         const valid = regions.filter((r) => r.w > 0 && r.h > 0);
         setRedactions((prev) => ({
           ...prev,

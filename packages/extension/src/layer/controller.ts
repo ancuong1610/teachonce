@@ -4,6 +4,7 @@ import {
   ACTIVE_LAYER_SESSION_KEY,
   REVIEW_LAYER_IFRAME_ID,
   STATE_STORAGE_KEY,
+  SEND_STATE_STORAGE_KEY,
 } from "../config";
 
 export interface ActiveLayerRecord {
@@ -179,6 +180,13 @@ export async function openReviewLayer(
   const run = (async (): Promise<{ mode: "iframe" | "tab"; tabId?: number }> => {
     if (!(await isRecorderIdle())) {
       throw new Error("Cannot edit screenshots while recording.");
+    }
+
+    /* A box saved after the upload copy is fixed would never be applied. */
+    const stored = await chrome.storage.local.get(SEND_STATE_STORAGE_KEY);
+    const send = stored?.[SEND_STATE_STORAGE_KEY] as { phase?: string } | undefined;
+    if (send?.phase === "sending") {
+      throw new Error("Sending now. Pictures cannot be changed.");
     }
 
     await removeAllReviewLayers();

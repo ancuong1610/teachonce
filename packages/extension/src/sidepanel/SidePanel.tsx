@@ -843,7 +843,9 @@ function ReviewStepCard({
                     label={`Step ${index} · ${title}, screenshot ${ci + 1}${
                       maskCount > 0 ? ` (${plural(maskCount, "redaction")})` : ""
                     }`}
-                    onClick={() => onOpenCapture(cap.id)}
+                    onClick={() => {
+                      if (!busy) onOpenCapture(cap.id);
+                    }}
                   />
                 </div>
                 <div className="sp__gridMeta">
