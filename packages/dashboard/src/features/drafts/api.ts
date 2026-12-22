@@ -42,6 +42,7 @@ export interface DraftQuestion {
   options?: OptionValue[] | null;
   required?: boolean;
   suggestedAnswer?: unknown;
+  currentAnswer?: unknown;
 }
 
 export interface TrialStep {
@@ -68,6 +69,7 @@ export interface Draft {
   trialResult: TrialResult | null;
   error: { code: string; message: string } | null;
   canRetryTrial?: boolean;
+  replacesDraftId?: string | null;
 }
 
 export interface DraftStatusResponse {
@@ -135,6 +137,12 @@ export const startTrial = (draftId: string, revision: number) =>
 export const decide = (draftId: string, revision: number, decision: "approve" | "reject") =>
   post(`/drafts/${encodeURIComponent(draftId)}/decision`, { revision, decision }) as Promise<Draft>;
 
+export const requestChange = (draftId: string, revision: number, message: string) =>
+  post(`/drafts/${encodeURIComponent(draftId)}/changes`, { revision, message }) as Promise<{
+    draftId: string;
+    status: DraftStatus;
+  }>;
+
 /* ---------- which draft belongs to which recording ---------- */
 
 const KEY_FOR = (recordingId: string) => `teachonce:draft-for:${recordingId}`;
@@ -150,6 +158,10 @@ function store(): Storage | null {
 
 export const draftForRecording = (recordingId: string) => store()?.getItem(KEY_FOR(recordingId)) ?? null;
 export const recordingOfDraft = (draftId: string) => store()?.getItem(KEY_OF(draftId)) ?? null;
+
+export function rememberRecordingForDraft(draftId: string, recordingId: string) {
+  store()?.setItem(KEY_OF(draftId), recordingId);
+}
 
 export function forgetRecording(recordingId: string) {
   const s = store();

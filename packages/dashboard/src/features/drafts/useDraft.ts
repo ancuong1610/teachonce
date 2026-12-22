@@ -96,7 +96,10 @@ export function useDraft(draftId: string) {
 
   /** Runs one button action. A second call while one is running does nothing. */
   const run = useCallback(
-    async (action: () => Promise<unknown>): Promise<ActionResult> => {
+    async (
+      action: () => Promise<unknown>,
+      options?: { skipReload?: boolean; rejectedMessage?: string },
+    ): Promise<ActionResult> => {
       if (busyRef.current) return "busy";
       const id = draftId;
       busyRef.current = true;
@@ -105,6 +108,7 @@ export function useDraft(draftId: string) {
       try {
         const result = await action();
         if (current.current !== id) return "ok";
+        if (options?.skipReload) return "ok";
         if (isFullDraft(result)) {
           setView((prev) =>
             prev.kind === "ok" && prev.draft.revision > result.revision ? prev : { kind: "ok", draft: result },
@@ -137,7 +141,10 @@ export function useDraft(draftId: string) {
           return "offline";
         }
         if (e instanceof ApiError && e.status === 422) {
-          setNotice("TeachOnce could not accept that. Please check your answers and try again.");
+          setNotice(
+            options?.rejectedMessage ??
+              "TeachOnce could not accept that. Please check your answers and try again.",
+          );
           return "rejected";
         }
         setNotice("Something went wrong on our side. Nothing was changed. Please try again in a moment.");

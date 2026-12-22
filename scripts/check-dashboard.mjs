@@ -94,6 +94,7 @@ function makeBackend() {
     posts: [],
     trialPosts: 0,
     answerPosts: 0,
+    changePosts: 0,
     delayFirstGet: new Set(),
     failNextGet: new Set(),
     staleNextGet: new Map(),
@@ -103,6 +104,7 @@ function makeBackend() {
   const view = (d) => ({
     draftId: d.draftId, revision: d.revision, status: d.status, goal: d.goal,
     steps: d.steps, questions: d.questions, trialResult: d.trialResult, error: d.error,
+    replacesDraftId: d.replacesDraftId ?? null,
     ...(d.canRetryTrial !== undefined ? { canRetryTrial: d.canRetryTrial } : {}),
   });
   const go = (d, patch) => Object.assign(d, patch, { revision: d.revision + 1 });
@@ -129,8 +131,12 @@ function makeBackend() {
       later(300, () => go(d, { status: "needs_answers", goal, steps: STEPS, questions: QUESTIONS_TYPED }));
     else if (rec === "rec-reload" || rec === "rec-down")
       later(rec === "rec-down" ? 6500 : 4000, () => go(d, { status: "needs_answers", goal, steps: STEPS, questions: QUESTIONS }));
-    else if (rec === "rec-409" || rec === "rec-failtrial" || rec === "rec-reject" || rec === "rec-postfail")
+    else if (rec === "rec-409" || rec === "rec-failtrial" || rec === "rec-reject" || rec === "rec-postfail" || rec === "rec-change-ready" || rec === "rec-change-409" || rec === "rec-change-422")
       later(300, () => go(d, { status: "ready", goal, steps: rec === "rec-failtrial" ? STEPS_SEND : STEPS }));
+    else if (rec === "rec-change-approved")
+      later(300, () => go(d, { status: "approved", goal, steps: STEPS, trialResult: TRIAL_OK }));
+    else if (rec === "rec-change-fail")
+      later(300, () => go(d, { status: "tested", goal, steps: STEPS, trialResult: TRIAL_OK }));
     else if (rec === "rec-tested-err")
       later(300, () => go(d, {
         status: "tested", goal, steps: STEPS, trialResult: TRIAL_BAD,
@@ -221,6 +227,44 @@ function makeBackend() {
       /* Deliberately lax: approves even after a failed trial. The screen must not rely on this. */
       go(d, { status: body.decision === "approve" ? "approved" : "rejected" });
       return send(200, view(d));
+    }
+    if (action === "changes") {
+      if (d.recordingId === "rec-change-409" && d.first409) {
+        d.first409 = false;
+        go(d, { goal: "Read new invoice emails and list them in your test Excel file (updated elsewhere)." });
+        return send(409, { detail: "Draft revision is stale" });
+      }
+      if (d.recordingId === "rec-change-422" || typeof body.message !== "string" || !body.message.trim() || body.message.length > 500) {
+        return send(422, { detail: "Invalid change message" });
+      }
+      state.changePosts++;
+      const next = {
+        draftId: `d${++n}x${Math.random().toString(16).slice(2, 8)}`,
+        recordingId: d.recordingId,
+        revision: 1,
+        status: "drafting",
+        goal: "Read Acme invoice emails and list them in your test Excel file.",
+        steps: STEPS,
+        questions: [],
+        trialResult: null,
+        error: null,
+        replacesDraftId: d.draftId,
+        attempts: 0,
+        first409: false,
+      };
+      drafts.set(next.draftId, next);
+      if (body.message.includes("fail-change")) {
+        later(400, () => go(next, { status: "failed", error: { code: "change_failed", message: "We could not apply that change." } }));
+      } else {
+        const changeQuestions = QUESTIONS.map((q) => ({
+          ...q,
+          currentAnswer: q.suggestedAnswer,
+          suggestedAnswer:
+            q.id === "q1" ? "Acme invoices.xlsx" : q.id === "q2" ? 10 : q.id === "q3" ? false : "Invoices",
+        }));
+        later(600, () => go(next, { status: "needs_answers", questions: changeQuestions }));
+      }
+      return send(202, { draftId: next.draftId, status: next.status });
     }
     return send(404, { detail: "nope" });
   }
@@ -787,6 +831,155 @@ async function testedErrorAndRetryFailed(browser, be) {
   await ctx.close();
 }
 
+async function changeFlow(browser, be) {
+  console.log("change workflow by message");
+  const { ctx, page, problems } = await newPage(browser);
+  await page.goto(`${WEB}/library?recording=rec-change-ready`);
+  await expectTitle(page, "Your workflow is ready to try");
+  const oldId = draftIdFromUrl(page);
+
+  assert.ok(await page.getByRole("heading", { name: "Change something" }).isVisible());
+  assert.ok(await page.getByText("For example: only invoices from Acme, or leave out the subject column").isVisible());
+  const box = page.getByLabel("What would you like to change?");
+  assert.equal(await page.getByText(/\/ 500$/).count(), 0, "counter should stay hidden well below limit");
+
+  // Empty / whitespace text refused with clear message and focus on box.
+  const c0 = be.state.changePosts;
+  await box.fill("   ");
+  await page.getByRole("button", { name: "Show me the change" }).click();
+  await until(async () => (await page.getByText("Write what you would like to change first.").count()) > 0, "empty change error");
+  assert.equal(be.state.changePosts, c0);
+  await until(
+    () => page.evaluate(() => document.activeElement?.tagName === "TEXTAREA"),
+    "focus on change textarea",
+    3000,
+  );
+
+  // Counter appears near the limit and enforces 500 max.
+  await box.fill("a".repeat(450));
+  assert.ok(await page.getByText("450 / 500").isVisible());
+  await box.fill("a".repeat(520));
+  assert.equal((await box.inputValue()).length, 500);
+  assert.ok(await page.getByText("500 / 500").isVisible());
+
+  // Valid message: double click sends one request and navigates to new draft.
+  await box.fill("Only invoices from Acme");
+  await shot(page, "change-0-ready-with-box");
+  await page.getByRole("button", { name: "Show me the change" }).dblclick();
+  await until(() => {
+    const id = draftIdFromUrl(page);
+    return /\/drafts\/[^/]+$/.test(new URL(page.url()).pathname) && id !== oldId;
+  }, "navigation to new change draft");
+  await sleep(400);
+  assert.equal(be.state.changePosts, c0 + 1, "double click sent change request twice");
+  const newId = draftIdFromUrl(page);
+  const remembered = await page.evaluate((id) => window.sessionStorage.getItem(`teachonce:recording-of:${id}`), newId);
+  assert.equal(remembered, "rec-change-ready", "recording should be remembered for new draft");
+  step("change section validates empty text, shows counter near 500, double click sends once, remembers recording");
+
+  // While drafting a replacement: small link and banner are visible.
+  if ((await h1(page).first().textContent()) === "Working out your workflow") {
+    assert.ok(await page.getByRole("link", { name: "Back to your current workflow" }).isVisible());
+    assert.ok(await page.getByText("Your current workflow stays as it is until you approve this one.").isVisible());
+    await shot(page, "change-1-drafting");
+  }
+
+  // needs_answers on replacement draft.
+  await expectTitle(page, "Check this change");
+  assert.ok(await page.getByText("Your current workflow stays as it is until you approve this one.").isVisible());
+  assert.ok(await page.getByText("Now: Test invoices.xlsx").isVisible());
+  assert.ok(await page.getByText("Now: 5").isVisible());
+  assert.ok(await page.getByText("Now: Yes").isVisible());
+  assert.ok(await page.getByText("Now: Inbox").isVisible());
+  assert.equal(await page.getByLabel(/Which Excel file/).inputValue(), "Acme invoices.xlsx");
+  await noJargon(page);
+  await shot(page, "change-2-questions");
+
+  // "Keep it as it was" rejects new draft and returns to old one.
+  await page.getByRole("button", { name: "Keep it as it was" }).click();
+  await until(() => draftIdFromUrl(page) === oldId, "return to old draft after Keep it as it was");
+  await expectTitle(page, "Your workflow is ready to try");
+  assert.equal(be.drafts.get(newId).status, "rejected");
+  step("replacement needs_answers shows Check this change, Now: values, and Keep it as it was");
+
+  // Second change -> confirm -> ready -> trial -> approve.
+  await page.getByLabel("What would you like to change?").fill("Only invoices from Acme");
+  await page.getByRole("button", { name: "Show me the change" }).click();
+  await expectTitle(page, "Check this change");
+  await page.getByRole("button", { name: "Confirm and continue" }).click();
+  await expectTitle(page, "Your workflow is ready to try");
+  assert.ok(await page.getByRole("link", { name: "Back to your current workflow" }).isVisible());
+  assert.ok(await page.getByText("Your current workflow stays as it is until you approve this one.").isVisible());
+  await shot(page, "change-3-ready");
+
+  await page.getByRole("button", { name: "Try it", exact: true }).click();
+  await expectTitle(page, "The trial worked");
+  assert.ok(await page.getByText("Your current workflow stays as it is until you approve this one.").isVisible());
+  await page.getByRole("button", { name: "Approve" }).click();
+  await expectTitle(page, "Approved. It is not switched on yet.");
+  assert.equal(await page.getByText("Your current workflow stays as it is until you approve this one.").count(), 0);
+  assert.ok(await page.getByRole("link", { name: "Back to your current workflow" }).isVisible());
+  await shot(page, "change-4-approved");
+  step("replacement draft shows back link and banner until approved");
+
+  assert.deepEqual(problems, []);
+  await ctx.close();
+}
+
+async function changeErrorsAndFailed(browser, be) {
+  console.log("change 409, 422, failed, and approved entry");
+  const { ctx, page, problems } = await newPage(browser);
+
+  // 409 keeps message and loads latest draft.
+  await page.goto(`${WEB}/library?recording=rec-change-409`);
+  await expectTitle(page, "Your workflow is ready to try");
+  await page.getByLabel("What would you like to change?").fill("Leave out the subject column");
+  await page.getByRole("button", { name: "Show me the change" }).click();
+  await until(async () => (await page.getByRole("alert").count()) > 0, "change 409 alert");
+  assert.match(await page.getByRole("alert").first().textContent(), /changed in the meantime/);
+  assert.ok(await page.getByText("updated elsewhere").isVisible());
+  assert.equal(await page.getByLabel("What would you like to change?").inputValue(), "Leave out the subject column");
+  await shot(page, "change-5-409");
+  step("change 409 reloads draft and keeps message text");
+
+  // 422 keeps message and shows message-specific alert.
+  await page.goto(`${WEB}/library?recording=rec-change-422`);
+  await expectTitle(page, "Your workflow is ready to try");
+  await page.getByLabel("What would you like to change?").fill("Make it magical");
+  await page.getByRole("button", { name: "Show me the change" }).click();
+  await until(async () => (await page.getByRole("alert").count()) > 0, "change 422 alert");
+  assert.match(await page.getByRole("alert").first().textContent(), /could not use that message/);
+  assert.equal(await page.getByLabel("What would you like to change?").inputValue(), "Make it magical");
+  await shot(page, "change-6-422");
+  step("change 422 shows plain message and keeps text");
+
+  // Failed replacement draft shows error and "Back to your workflow", not "Start again".
+  await page.goto(`${WEB}/library?recording=rec-change-fail`);
+  await expectTitle(page, "The trial worked");
+  const oldId = draftIdFromUrl(page);
+  assert.ok(await page.getByRole("heading", { name: "Change something" }).isVisible());
+  await page.getByLabel("What would you like to change?").fill("Please fail-change this");
+  await page.getByRole("button", { name: "Show me the change" }).click();
+  await expectTitle(page, "This didn't work");
+  assert.ok(await page.getByText("We could not apply that change.").isVisible());
+  assert.ok(await page.getByRole("button", { name: "Back to your workflow" }).isVisible());
+  assert.equal(await page.getByRole("button", { name: "Start again" }).count(), 0);
+  await noJargon(page);
+  await shot(page, "change-7-failed");
+  await page.getByRole("button", { name: "Back to your workflow" }).click();
+  await until(() => draftIdFromUrl(page) === oldId, "back to old draft from failed change");
+  step("failed replacement draft shows error and Back to your workflow, not Start again");
+
+  // Approved draft also shows Change something.
+  await page.goto(`${WEB}/library?recording=rec-change-approved`);
+  await expectTitle(page, "Approved. It is not switched on yet.");
+  assert.ok(await page.getByRole("heading", { name: "Change something" }).isVisible());
+  step("approved draft shows Change something section");
+
+  assert.deepEqual(problems, []);
+  await ctx.close();
+}
+
 /* ------------------------------------------------------------------ */
 
 async function main() {
@@ -805,6 +998,8 @@ async function main() {
     await typedAndNumbersAndFocus(browser, be);
     await postReturnAndStaleGet(browser, be);
     await testedErrorAndRetryFailed(browser, be);
+    await changeFlow(browser, be);
+    await changeErrorsAndFailed(browser, be);
     await conflict(browser, be);
     await failedTrial(browser, be);
     await failedDraft(browser, be);

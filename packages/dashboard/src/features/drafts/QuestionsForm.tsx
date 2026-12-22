@@ -135,6 +135,18 @@ export function suggestionValue(q: DraftQuestion): string | string[] | null {
 const show = (q: DraftQuestion, v: string | string[]) =>
   q.answerType === "boolean" ? (v === "yes" ? "Yes" : "No") : Array.isArray(v) ? v.join(", ") : v;
 
+function formatCurrentAnswer(q: DraftQuestion): string | null {
+  const c = q.currentAnswer;
+  if (c === undefined || c === null || c === "") return null;
+  if (q.answerType === "boolean") {
+    if (typeof c === "boolean") return c ? "Yes" : "No";
+    if (c === "yes" || c === "no") return c === "yes" ? "Yes" : "No";
+  }
+  if (Array.isArray(c)) return c.length > 0 ? c.map(String).join(", ") : null;
+  if (typeof c === "object") return null;
+  return String(c);
+}
+
 const same = (a: string | string[] | undefined, b: string | string[]) =>
   Array.isArray(b)
     ? Array.isArray(a) && a.length === b.length && b.every((x) => a.includes(x))
@@ -147,11 +159,21 @@ interface Props {
   /** Message above the form: a rejected answer or a failed send. */
   problem: string | null;
   busy: boolean;
+  secondaryAction?: { label: string; onClick: () => void };
   onChange: (id: string, value: string | string[]) => void;
   onSubmit: () => void;
 }
 
-export function QuestionsForm({ questions, values, errors, problem, busy, onChange, onSubmit }: Props) {
+export function QuestionsForm({
+  questions,
+  values,
+  errors,
+  problem,
+  busy,
+  secondaryAction,
+  onChange,
+  onSubmit,
+}: Props) {
   const form = useRef<HTMLFormElement>(null);
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -180,6 +202,11 @@ export function QuestionsForm({ questions, values, errors, problem, busy, onChan
         <Button type="submit" variant="primary" size="lg" disabled={busy}>
           {busy ? "Sending…" : "Confirm and continue"}
         </Button>
+        {secondaryAction && (
+          <Button type="button" size="lg" disabled={busy} onClick={secondaryAction.onClick}>
+            {secondaryAction.label}
+          </Button>
+        )}
       </div>
     </form>
   );
@@ -199,7 +226,11 @@ function Question({ q, index, value, error, disabled, onChange }: QProps) {
   const controlRef = useRef<HTMLInputElement | HTMLSelectElement | null>(null);
   const reasonId = `${id}-reason`;
   const errorId = `${id}-error`;
-  const describedBy = [error ? errorId : "", q.reason ? reasonId : ""].filter(Boolean).join(" ") || undefined;
+  const nowId = `${id}-now`;
+  const nowText = formatCurrentAnswer(q);
+  const describedBy =
+    [error ? errorId : "", nowText ? nowId : "", q.reason ? reasonId : ""].filter(Boolean).join(" ") ||
+    undefined;
   const label = `${index}. ${q.text}${isOptional(q) ? " (optional)" : ""}`;
   const options = q.options ?? [];
   const sug = suggestionValue(q);
@@ -310,6 +341,11 @@ function Question({ q, index, value, error, disabled, onChange }: QProps) {
 
   return (
     <div className={styles.question} data-invalid={error ? "true" : undefined}>
+      {nowText && (
+        <p id={nowId} className={styles.currentAnswer}>
+          Now: {nowText}
+        </p>
+      )}
       {control}
       {error && (
         <p id={errorId} className={`${fieldStyles.helper} ${fieldStyles.helperError}`}>

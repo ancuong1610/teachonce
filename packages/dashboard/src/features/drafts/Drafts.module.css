@@ -297,6 +297,37 @@
   overflow-wrap: anywhere;
 }
 
+.currentAnswer {
+  font: var(--type-caption);
+  line-height: 16px;
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.backLink {
+  align-self: flex-start;
+  font: var(--type-caption);
+  color: var(--color-text-secondary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  border-radius: 4px;
+}
+
+.backLink:hover {
+  color: var(--color-text-primary);
+}
+
+.backLink:focus-visible {
+  outline: none;
+  box-shadow: var(--effect-focus-ring);
+}
+
+.changeForm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
 .choices {
   margin: 0;
   padding: 0;

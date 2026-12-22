@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { Icon } from "@teachonce/shared";
 
 import { Button, Surface, type BadgeTone } from "@/components/ui";
+import fieldStyles from "@/components/ui/Field.module.css";
 
 import {
   decide,
   forgetRecording,
   recordingOfDraft,
+  rememberRecordingForDraft,
+  requestChange,
   sendAnswers,
   startTrial,
   type Draft,
@@ -27,6 +30,11 @@ import {
 import { useDraft } from "./useDraft";
 
 const MAX_QUESTIONS = 5;
+const MAX_CHANGE_LENGTH = 500;
+const SHOW_COUNTER_AT = 400;
+
+const CHANGE_HINT = "For example: only invoices from Acme, or leave out the subject column";
+const REPLACE_BANNER = "Your current workflow stays as it is until you approve this one.";
 
 const TRY_IT_SENTENCE =
   "This reads up to 5 emails and adds rows to your test Excel file. It does not send email or change your inbox.";
@@ -142,7 +150,7 @@ function titleFor(draft: Draft): string {
     case "drafting":
       return "Working out your workflow";
     case "needs_answers":
-      return "Check these before you try it";
+      return draft.replacesDraftId ? "Check this change" : "Check these before you try it";
     case "ready":
       return "Your workflow is ready to try";
     case "testing":
@@ -158,6 +166,72 @@ function titleFor(draft: Draft): string {
   }
 }
 
+interface ChangeSectionProps {
+  message: string;
+  error: string | null;
+  busy: boolean;
+  onChange: (value: string) => void;
+  onSubmit: () => void;
+  inputRef: React.RefObject<HTMLTextAreaElement | null>;
+}
+
+function ChangeSection({ message, error, busy, onChange, onSubmit, inputRef }: ChangeSectionProps) {
+  const id = useId();
+  const helpId = `${id}-help`;
+  const countId = `${id}-count`;
+  const showCounter = message.length >= SHOW_COUNTER_AT;
+  const describedBy = showCounter ? `${helpId} ${countId}` : helpId;
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    onSubmit();
+  };
+
+  return (
+    <section aria-labelledby="change-h" className={styles.section}>
+      <h2 id="change-h" className={styles.h2}>
+        Change something
+      </h2>
+      <Surface padding="lg" className={styles.card}>
+        <form noValidate onSubmit={handleSubmit} className={styles.changeForm}>
+          <div className={fieldStyles.field} data-disabled={busy ? "true" : undefined}>
+            <label className={fieldStyles.label} htmlFor={id}>
+              What would you like to change?
+            </label>
+            <textarea
+              ref={inputRef}
+              id={id}
+              className={`${fieldStyles.control} ${fieldStyles.textarea}`}
+              maxLength={MAX_CHANGE_LENGTH}
+              value={message}
+              disabled={busy}
+              aria-invalid={error ? true : undefined}
+              aria-describedby={describedBy}
+              data-error={error ? "true" : undefined}
+              onChange={(e) => onChange(e.target.value)}
+            />
+            <div className={fieldStyles.textareaFoot}>
+              <p id={helpId} className={`${fieldStyles.helper} ${error ? fieldStyles.helperError : ""}`}>
+                {error ?? CHANGE_HINT}
+              </p>
+              {showCounter && (
+                <span id={countId} className={fieldStyles.counter} aria-live="polite">
+                  {message.length} / {MAX_CHANGE_LENGTH}
+                </span>
+              )}
+            </div>
+          </div>
+          <div className={styles.actions}>
+            <Button type="submit" variant="secondary" size="lg" disabled={busy}>
+              Show me the change
+            </Button>
+          </div>
+        </form>
+      </Surface>
+    </section>
+  );
+}
+
 export function DraftScreen() {
   const { draftId = "" } = useParams();
   const navigate = useNavigate();
@@ -168,11 +242,16 @@ export function DraftScreen() {
   const [values, setValues] = useState<FormValues>({});
   const [errors, setErrors] = useState<FormErrors>({});
   const [formProblem, setFormProblem] = useState<string | null>(null);
+  const [changeMessage, setChangeMessage] = useState("");
+  const [changeError, setChangeError] = useState<string | null>(null);
+  const changeInputRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
     setValues({});
     setErrors({});
     setFormProblem(null);
+    setChangeMessage("");
+    setChangeError(null);
   }, [draftId]);
 
   const currentDraft = view.kind === "ok" && view.draft.draftId === draftId ? view.draft : null;
@@ -250,6 +329,49 @@ export function DraftScreen() {
   const trialOk = draft.trialResult?.status === "succeeded";
   const questions = draft.questions.slice(0, MAX_QUESTIONS);
   const invalidAnswer = draft.status === "needs_answers" && draft.error?.code === "invalid_answer";
+  const replacesDraftId = draft.replacesDraftId || null;
+  const showBackLink =
+    replacesDraftId !== null && draft.status !== "needs_answers" && draft.status !== "failed";
+  const showReplaceNote = replacesDraftId !== null && draft.status !== "approved";
+  const canRequestChange =
+    draft.status === "ready" || draft.status === "tested" || draft.status === "approved";
+
+  const backToOld = () => {
+    if (!replacesDraftId) return;
+    navigate(`/drafts/${encodeURIComponent(replacesDraftId)}`);
+  };
+
+  const keepAsItWas = async () => {
+    if (!replacesDraftId) return;
+    const r = await run(() => decide(draft.draftId, draft.revision, "reject"), { skipReload: true });
+    if (r === "ok") navigate(`/drafts/${encodeURIComponent(replacesDraftId)}`);
+  };
+
+  const submitChange = async () => {
+    const trimmed = changeMessage.trim();
+    if (!trimmed) {
+      setChangeError("Write what you would like to change first.");
+      requestAnimationFrame(() => changeInputRef.current?.focus());
+      return;
+    }
+    setChangeError(null);
+    let newDraftId: string | null = null;
+    const r = await run(
+      async () => {
+        const res = await requestChange(draft.draftId, draft.revision, trimmed);
+        newDraftId = res.draftId;
+        return res;
+      },
+      {
+        skipReload: true,
+        rejectedMessage: "TeachOnce could not use that message. Please check what you wrote and try again.",
+      },
+    );
+    if (r === "ok" && newDraftId) {
+      if (recording) rememberRecordingForDraft(newDraftId, recording);
+      navigate(`/drafts/${encodeURIComponent(newDraftId)}`);
+    }
+  };
 
   const submitAnswers = async () => {
     const found = validate(questions, values);
@@ -304,6 +426,17 @@ export function DraftScreen() {
           <span>{notice}</span>
         </p>
       )}
+      {showReplaceNote && (
+        <p role="status" className={styles.note}>
+          <Icon name="info" size={16} />
+          <span>{REPLACE_BANNER}</span>
+        </p>
+      )}
+      {showBackLink && replacesDraftId && (
+        <Link to={`/drafts/${encodeURIComponent(replacesDraftId)}`} className={styles.backLink}>
+          Back to your current workflow
+        </Link>
+      )}
 
       {draft.goal && (
         <p className={styles.goal}>
@@ -356,6 +489,11 @@ export function DraftScreen() {
                 });
               }}
               onSubmit={() => void submitAnswers()}
+              secondaryAction={
+                replacesDraftId
+                  ? { label: "Keep it as it was", onClick: () => void keepAsItWas() }
+                  : undefined
+              }
             />
           </Surface>
         </section>
@@ -457,7 +595,16 @@ export function DraftScreen() {
             {draft.error?.message || "TeachOnce could not finish. Nothing was switched on."}
           </p>
           <div className={styles.actions}>
-            {draft.canRetryTrial === true ? (
+            {replacesDraftId ? (
+              <>
+                <Button variant="primary" size="lg" onClick={backToOld}>
+                  Back to your workflow
+                </Button>
+                <Button size="lg" variant="secondary" onClick={toLibrary}>
+                  Go to library
+                </Button>
+              </>
+            ) : draft.canRetryTrial === true ? (
               <>
                 <Button variant="primary" size="lg" icon="flask" disabled={busy} onClick={tryIt}>
                   Try again
@@ -480,6 +627,20 @@ export function DraftScreen() {
             )}
           </div>
         </Surface>
+      )}
+
+      {canRequestChange && (
+        <ChangeSection
+          message={changeMessage}
+          error={changeError}
+          busy={busy}
+          inputRef={changeInputRef}
+          onChange={(v) => {
+            setChangeMessage(v);
+            if (changeError) setChangeError(null);
+          }}
+          onSubmit={() => void submitChange()}
+        />
       )}
     </DraftPage>
   );
