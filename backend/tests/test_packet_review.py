@@ -520,6 +520,24 @@ def test_description_removes_only_the_secret(text, expected):
     assert described(text)["summary"] == expected
 
 
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("password: login-test@example.test, then Excel!", "password is [removed] then Excel!"),
+        ("password is a@b.com ok", "password is [removed] ok"),
+        ('token = "a@b.com" ok', "token is [removed] ok"),
+        ("token =a@b.com ok", "token is [removed] ok"),
+        ("pin a@b.com ok", "pin is [removed] ok"),
+        ("Send it to anna@example.com", "Send it to anna@example.com"),
+        ("Send the password reset to anna@example.com", "Send the password reset to anna@example.com"),
+    ],
+)
+def test_secret_removal_wins_over_keeping_addresses(text, expected):
+    from app.packet import description_text
+
+    assert description_text(text) == expected
+
+
 def test_description_with_removed_parts_passes_the_ai_contract():
     for text in ("Token: abc123 for Gmail", "password=hunter2hunter", "Bearer abcdef123456", "api_key=x1"):
         adapt_backend_packet(described_packet(text))

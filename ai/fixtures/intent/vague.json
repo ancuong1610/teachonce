@@ -240,13 +240,11 @@
   "fakeModelOutput": {
     "match": "gmail_invoices_to_excel",
     "emailSearch": "invoice",
-    "emailSearchSource": "guessed",
     "columns": [
       "From",
       "Subject",
       "Received date"
     ],
-    "columnsSource": "guessed",
     "summaryEmailTo": null
   },
   "expect": {

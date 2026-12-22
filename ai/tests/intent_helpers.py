@@ -9,21 +9,17 @@ DESCRIPTION_WITH_ADDRESS = (
     "Send the summary to anna.meyer@example.com"
 )
 
-# What a good model answers for DESCRIPTION_WITH_ADDRESS.
+# What a good model answers (all of it only a suggestion) for DESCRIPTION_WITH_ADDRESS.
 DESCRIBED = {
     "match": "gmail_invoices_to_excel",
     "emailSearch": "from:acme subject:invoice",
-    "emailSearchSource": "described",
     "columns": ["From", "Subject", "Received date"],
-    "columnsSource": "described",
     "summaryEmailTo": "anna.meyer@example.com",
 }
 EMPTY = {
     "match": "gmail_invoices_to_excel",
     "emailSearch": None,
-    "emailSearchSource": "guessed",
     "columns": [],
-    "columnsSource": "guessed",
     "summaryEmailTo": None,
 }
 

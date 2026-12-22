@@ -240,9 +240,7 @@
   "fakeModelOutput": {
     "match": "other_task",
     "emailSearch": null,
-    "emailSearchSource": "guessed",
     "columns": [],
-    "columnsSource": "guessed",
     "summaryEmailTo": null
   },
   "expect": {

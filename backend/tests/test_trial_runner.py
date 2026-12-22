@@ -125,15 +125,22 @@ SUMMARY_ADDRESS = "owner@example.com"
 
 
 def _ready_intent(base_intent: dict) -> dict:
-    """Described search and columns; the summary address is answered by the user later."""
+    """The model only suggests; the user answers search, columns and address later."""
     intent = copy.deepcopy(base_intent)
     intent["summaryEmailTo"] = None
     return intent
 
 
 def _summary_answers(questions, address: str = SUMMARY_ADDRESS) -> list[dict]:
-    assert [q["id"].split("_", 2)[2] for q in questions] == ["summary_email"]
-    return [{"questionId": questions[0]["id"], "value": address}]
+    assert sorted(q["id"].split("_", 2)[2] for q in questions) == [
+        "columns", "query", "summary_email",
+    ]
+    values = {
+        "query": "from:acme subject:invoice",
+        "columns": ["From", "Subject", "Received date"],
+        "summary_email": address,
+    }
+    return [{"questionId": q["id"], "value": values[q["id"].split("_", 2)[2]]} for q in questions]
 
 
 def _answer_summary_via_api(client, draft_id: str) -> dict:
@@ -150,11 +157,9 @@ def _answer_summary_via_api(client, draft_id: str) -> dict:
 def _ready_state_via_provider(provider, packet, draft_id: str):
     """create_draft, then answer the summary question like a user; returns the ready result."""
     draft_res = provider.create_draft(packet, draft_id=draft_id)
-    assert [q.id.split("_", 2)[2] for q in draft_res.questions] == ["summary_email"]
+    questions = [{"id": q.id} for q in draft_res.questions]
     return provider.answer_questions(
-        draft_res.state,
-        [{"questionId": draft_res.questions[0].id, "value": SUMMARY_ADDRESS}],
-        packet=packet,
+        draft_res.state, _summary_answers(questions), packet=packet,
     )
 
 

@@ -14,6 +14,10 @@ class OpenRouterAdapterError(RuntimeError):
     pass
 
 
+class OpenRouterMalformedOutput(OpenRouterAdapterError):
+    """The model answered, but not with a JSON object. Worth one more try."""
+
+
 class OpenRouterStructuredModel:
     def __init__(
         self,
@@ -87,15 +91,15 @@ class OpenRouterStructuredModel:
         try:
             content = response_payload["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError) as error:
-            raise OpenRouterAdapterError("OpenRouter response format is invalid") from error
+            raise OpenRouterMalformedOutput("OpenRouter response format is invalid") from error
         if not isinstance(content, str):
-            raise OpenRouterAdapterError("OpenRouter response format is invalid")
+            raise OpenRouterMalformedOutput("OpenRouter response format is invalid")
         try:
             output = json.loads(content)
         except json.JSONDecodeError as error:
-            raise OpenRouterAdapterError("OpenRouter response is not valid JSON") from error
+            raise OpenRouterMalformedOutput("OpenRouter response is not valid JSON") from error
         if not isinstance(output, dict):
-            raise OpenRouterAdapterError("OpenRouter response must be a JSON object")
+            raise OpenRouterMalformedOutput("OpenRouter response must be a JSON object")
         return output
 
 

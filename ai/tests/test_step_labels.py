@@ -23,11 +23,17 @@ def _labels(draft):
     return [s.label for s in draft.steps]
 
 
-def test_known_values_appear_in_the_labels():
-    draft = create_draft(
-        packet(DESCRIPTION_WITH_ADDRESS), draft_id="d", dependencies=_deps(DESCRIBED)
+def test_suggestions_do_not_reach_the_labels_until_answered():
+    deps = _deps(DESCRIBED)
+    p = packet(DESCRIPTION_WITH_ADDRESS)
+    draft = create_draft(p, draft_id="d", dependencies=deps)
+    assert set(_labels(draft)) >= GENERIC
+    assert "anna.meyer" not in " ".join(_labels(draft))
+    after = answer_questions(
+        draft, [{"id": q.id, "value": q.suggested_answer} for q in draft.questions],
+        packet=p, dependencies=deps,
     )
-    labels = _labels(draft)
+    labels = _labels(after)
     assert "Search Gmail for: from:acme subject:invoice" in labels
     assert "Take from each email: From, Subject, Received date" in labels
     assert "Send the summary to anna.meyer@example.com" in labels
@@ -35,8 +41,7 @@ def test_known_values_appear_in_the_labels():
 
 
 def test_open_values_keep_generic_text_and_answers_fill_them_in():
-    deps = _deps({**DESCRIBED, "summaryEmailTo": None, "emailSearch": "invoice",
-                  "emailSearchSource": "guessed", "columnsSource": "guessed"})
+    deps = _deps({**DESCRIBED, "summaryEmailTo": None, "emailSearch": "invoice"})
     p = packet(DESCRIPTION_WITH_ADDRESS)
     draft = create_draft(p, draft_id="d", dependencies=deps)
     assert set(_labels(draft)) >= GENERIC  # a guess is not yet the user's value
@@ -60,11 +65,10 @@ def test_open_values_keep_generic_text_and_answers_fill_them_in():
 
 def test_hostile_values_make_plain_short_single_line_labels():
     p = packet(DESCRIPTION_WITH_ADDRESS)
-    deps = _deps({**DESCRIBED, "summaryEmailTo": None, "emailSearchSource": "guessed",
-                  "columnsSource": "guessed"})
+    deps = _deps({**DESCRIBED, "summaryEmailTo": None})
     draft = create_draft(p, draft_id="d", dependencies=deps)
     by_slug = {q.id.split("_", 2)[2]: q for q in draft.questions}
-    query = "from:acme\n\x00subject:\u202einvoice\t" + "x" * 500
+    query = "from:acme \u200bsubject:\u202einvoice " + "x" * 500
     after = answer_questions(
         draft, [{"id": by_slug["query"].id, "value": query}], packet=p, dependencies=deps
     )

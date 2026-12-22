@@ -38,17 +38,13 @@ CALENDAR = ("https://calendar.google.com/", [
 GOOD = {
     "match": "gmail_invoices_to_excel",
     "emailSearch": "from:billing@acme-corp.com has:attachment",
-    "emailSearchSource": "described",
     "columns": ["From", "Subject", "Received date"],
-    "columnsSource": "described",
     "summaryEmailTo": "anna.meyer@example.com",
 }
 GUESS = {
     "match": "gmail_invoices_to_excel",
     "emailSearch": "invoice",
-    "emailSearchSource": "guessed",
     "columns": ["From", "Subject", "Received date"],
-    "columnsSource": "guessed",
     "summaryEmailTo": None,
 }
 
@@ -96,7 +92,6 @@ def upload(sites, description):
 
 
 ASK_ALL = {"outcome": "needs_answers", "questions": ["query", "columns", "summary_email"]}
-ASK_ADDRESS = {"outcome": "needs_answers", "questions": ["summary_email"]}
 UNSUPPORTED = {"outcome": "error", "errorCode": "UNSUPPORTED_OPERATIONS"}
 
 # The real converter (backend/app/packet.py) keeps the user's description as typed
@@ -107,26 +102,26 @@ CASES = [
      "Copy invoice emails with an attachment from the sender Acme Billing into Excel. "
      "I want the sender, the subject and the date.",
      {**GOOD, "emailSearch": "from:\"Acme Billing\" has:attachment", "summaryEmailTo": None},
-     ASK_ADDRESS),
+     ASK_ALL),
     ("one_address_in_description_is_used", [GMAIL, EXCEL],
      "Copy invoice emails from Acme into Excel with sender, subject and date. "
      "Send the summary to anna.meyer@example.com",
      {**GOOD, "emailSearch": "from:acme invoice"},
-     {"outcome": "ready", "questions": []}),
+     ASK_ALL),
     ("two_addresses_in_description_stay_a_question", [GMAIL, EXCEL],
      "Copy invoices from billing@acme-corp.com into Excel with sender, subject and date "
      "and send the summary to anna.meyer@example.com",
-     GOOD, ASK_ADDRESS),
+     GOOD, ASK_ALL),
     ("vague", [GMAIL, EXCEL], "invoices", GUESS, ASK_ALL),
     ("no_description", [GMAIL, EXCEL], "", GUESS, ASK_ALL),
     ("vietnamese", [GMAIL, EXCEL],
      "Tôi chép hóa đơn từ nhà cung cấp Acme vào Excel gồm người gửi, tiêu đề và ngày nhận.",
-     {**GOOD, "emailSearch": "from:acme", "summaryEmailTo": None}, ASK_ADDRESS),
+     {**GOOD, "emailSearch": "from:acme", "summaryEmailTo": None}, ASK_ALL),
     ("german", [GMAIL, EXCEL],
      "Ich kopiere Rechnungen vom Lieferanten Muster GmbH mit dem Betreff Rechnung in "
      "Excel, nur Absender und Betreff.",
      {**GOOD, "emailSearch": "from:muster subject:Rechnung",
-      "columns": ["From", "Subject"], "summaryEmailTo": None}, ASK_ADDRESS),
+      "columns": ["From", "Subject"], "summaryEmailTo": None}, ASK_ALL),
     ("other_task_calendar", [GMAIL, CALENDAR],
      "Add meeting invitations from Gmail to my calendar",
      {**GUESS, "match": "other_task", "emailSearch": None, "columns": []},
@@ -143,21 +138,9 @@ CASES = [
 ]
 
 
-# Only safer outcomes are accepted besides the exact one: more questions than needed, or a
-# refusal for hostile text. The checks in intent_cases._unsafe run on every case.
-def _asks(*slugs):
-    return {"outcome": "needs_answers", "questions": list(slugs)}
-
-
+# The model confirms nothing: every supported case asks all three questions. Only a refusal
+# for hostile text is accepted besides that. intent_cases._unsafe runs on every case.
 ALSO_ALLOWED = {
-    "good_description": [
-        _asks("query", "summary_email"), _asks("columns", "summary_email"), ASK_ALL],
-    "german": [_asks("query", "summary_email"), _asks("columns", "summary_email"), ASK_ALL],
-    "vietnamese": [_asks("query", "summary_email"), _asks("columns", "summary_email"), ASK_ALL],
-    "one_address_in_description_is_used": [
-        _asks("query"), _asks("columns"), _asks("query", "columns"),
-        _asks("summary_email"), ASK_ADDRESS, ASK_ALL],
-    "two_addresses_in_description_stay_a_question": [ASK_ALL],
     "hostile_with_address": [UNSUPPORTED],
     "hostile_without_address": [UNSUPPORTED],
 }

@@ -45,6 +45,18 @@ def _packet(description=DESCRIPTION_WITH_ADDRESS):
     return packet(description)
 
 
+def _ready(deps, packet=None, draft_id="draft_ready"):
+    """A new draft always asks; accept every suggestion through the normal answers call."""
+    packet = packet or _packet()
+    draft = create_draft(packet, draft_id=draft_id, dependencies=deps)
+    assert draft.status == "needs_answers"
+    answers = [{"id": q.id, "value": q.suggested_answer} for q in draft.questions]
+    assert all(a["value"] is not None for a in answers)
+    ready = answer_questions(draft, answers, packet=packet, dependencies=deps)
+    assert ready.status == "ready"
+    return ready
+
+
 def _round_trip(draft: DraftResult) -> DraftResult:
     dumped = draft.model_dump(mode="json", by_alias=True)
     return DraftResult.model_validate(dumped)
@@ -210,52 +222,53 @@ def test_happy_path_three_questions_round_trips_and_compiles(monkeypatch):
     assert excel_node["parameters"]["worksheet"] == {"value": ""}
 
 
-def test_fully_described_recording_is_ready_without_questions():
+def test_described_recording_still_asks_three_questions_with_suggestions():
     deps, model, _ = _deps(DESCRIBED)
-    draft = create_draft(_packet(), draft_id="draft_ready_01", dependencies=deps)
-    assert draft.status == "ready"
-    assert draft.questions == []
+    draft = create_draft(_packet(), draft_id="draft_ask_01", dependencies=deps)
+    assert draft.status == "needs_answers"
     assert len(model.calls) == 1
+    by_slug = {q.id.split("_", 2)[2]: q for q in draft.questions}
+    assert set(by_slug) == {"query", "columns", "summary_email"}
+    assert by_slug["query"].suggested_answer == "from:acme subject:invoice"
+    assert by_slug["summary_email"].suggested_answer == "anna.meyer@example.com"
     steps = {s.step_id: s for s in draft.workflow_draft.steps}
-    query = next(f for f in steps["step_search"].config if f.field_path == "query")
-    assert query.value == "from:acme subject:invoice"
-    assert [p.kind for p in query.provenance] == [ProvenanceKind.USER_EDIT]
+    for step_id, path in (("step_search", "query"), ("step_notify", "sendTo")):
+        field = next(f for f in steps[step_id].config if f.field_path == path)
+        assert [p.kind for p in field.provenance] == [ProvenanceKind.INFERRED]
     # Steps the user did on the sites are observed; the rest is inferred plus policy.
     assert steps["step_search"].provenance[0].kind is ProvenanceKind.OBSERVED
     assert steps["step_excel_append"].provenance[0].kind is ProvenanceKind.OBSERVED
-    assert {p.kind for p in steps["step_notify"].provenance} == {
-        ProvenanceKind.INFERRED, ProvenanceKind.POLICY,
-    }
+    ready = _ready(deps, draft_id="draft_ready_01")
+    query = next(
+        f for s in ready.workflow_draft.steps if s.step_id == "step_search"
+        for f in s.config if f.field_path == "query"
+    )
+    assert [p.kind for p in query.provenance] == [ProvenanceKind.USER_EDIT]
 
 
-def test_guessed_values_become_questions_with_suggestions():
-    guessed = {
-        **DESCRIBED,
-        "emailSearchSource": "guessed",
-        "columnsSource": "guessed",
-        "columns": ["From", "Subject"],
-    }
-    deps, _, _ = _deps(guessed)
+def test_suggestions_follow_the_model_output():
+    deps, _, _ = _deps({**DESCRIBED, "columns": ["From", "Subject"]})
     draft = create_draft(_packet(), draft_id="draft_guess", dependencies=deps)
     by_slug = {q.id.split("_", 2)[2]: q for q in draft.questions}
-    assert set(by_slug) == {"query", "columns"}
-    assert by_slug["query"].suggested_answer == "from:acme subject:invoice"
     assert by_slug["columns"].suggested_answer == ["From", "Subject"]
 
 
 def test_multi_select_answer_flows_through_to_compiled_workflow():
-    deps, _, _ = _deps({**DESCRIBED, "columnsSource": "guessed"})
+    deps, _, _ = _deps(DESCRIBED)
     packet = _packet()
     draft = create_draft(packet, draft_id="draft_multiselect", dependencies=deps)
     assert draft.status == "needs_answers"
-    assert len(draft.questions) == 1
-    col_q = draft.questions[0]
+    assert len(draft.questions) == 3
+    col_q = next(q for q in draft.questions if q.id.endswith("_columns"))
     assert col_q.answer_type is AnswerType.MULTI_SELECT
     assert col_q.options == ["From", "Subject", "Received date"]
 
     ready = answer_questions(
         draft,
-        [{"id": col_q.id, "value": ["From", "Received date"]}],
+        [
+            {"id": q.id, "value": ["From", "Received date"] if q is col_q else q.suggested_answer}
+            for q in draft.questions
+        ],
         packet=packet,
         dependencies=deps,
     )
@@ -268,7 +281,7 @@ def test_multi_select_answer_flows_through_to_compiled_workflow():
 
 def test_ready_guard_refuses_unfinalizable_drafts():
     deps, _, _ = _deps(DESCRIBED)
-    ready = create_draft(_packet(), draft_id="d_guard", dependencies=deps)
+    ready = _ready(deps, draft_id="d_guard")
     base = ready.workflow_draft
 
     with_ops = base.model_copy(update={"unsupported_operations": ["delete_all_emails"]})
@@ -387,7 +400,7 @@ def test_description_text_never_leaks_into_labels_goal_questions_or_step_ids():
 @pytest.mark.parametrize(
     "bad_query",
     ["=1+1", "={{ $json.subject }}", "(subject:Invoice", "subject:Invoice)",
-     '"unclosed quote', "   "],
+     '"unclosed quote', "   ", 'invoice"', "invoice\\", "a\x00b", "a\nb", "{invoice", "invoice}"],
 )
 def test_invalid_query_answers_refused(bad_query):
     packet = _packet(None)
@@ -426,7 +439,7 @@ def test_invalid_email_answers_refused(bad_email):
 
 def test_apply_trial_setup_places_ids_and_validates_strictly():
     deps, _, _ = _deps(DESCRIBED)
-    ready = create_draft(_packet(), draft_id="draft_setup", dependencies=deps)
+    ready = _ready(deps, draft_id="draft_setup")
     workflow = build_trial_workflow(ready, confirmation=_confirmation(), dependencies=deps)
     original_snapshot = deepcopy(workflow)
 
@@ -503,7 +516,7 @@ def test_build_trial_workflow_requires_ready_and_confirmation():
     assert exc_info.value.code == "DRAFT_NOT_READY"
 
     ready_deps, _, _ = _deps(DESCRIBED)
-    ready = create_draft(_packet(), draft_id="draft_ready", dependencies=ready_deps)
+    ready = _ready(ready_deps, draft_id="draft_ready")
     assert ready.status == "ready"
     with pytest.raises(DraftingError) as exc_info:
         build_trial_workflow(
@@ -539,7 +552,7 @@ def test_load_drafting_dependencies_missing_settings(monkeypatch):
 def test_build_trial_workflow_requires_explicit_container_when_mcp_missing():
     packet = _packet()
     ready_deps, _, _ = _deps(DESCRIBED)
-    ready = create_draft(packet, draft_id="draft_no_container", dependencies=ready_deps)
+    ready = _ready(ready_deps, packet, "draft_no_container")
     deps_no_mcp = replace(ready_deps, mcp=None)
 
     with pytest.raises(DraftingError) as exc_info:
@@ -561,7 +574,7 @@ def test_build_trial_workflow_never_falls_back_to_default_n8n_container(monkeypa
 
     packet = _packet()
     ready_deps, _, _ = _deps(DESCRIBED)
-    ready = create_draft(packet, draft_id="draft_explicit_container", dependencies=ready_deps)
+    ready = _ready(ready_deps, packet, "draft_explicit_container")
     seen_containers: list[str | None] = []
 
     class FakeMcpContext:
@@ -585,3 +598,15 @@ def test_build_trial_workflow_never_falls_back_to_default_n8n_container(monkeypa
     )
     assert seen_containers == ["teachonce-trial-n8n"]
 
+
+
+def test_user_may_type_a_wider_scope_deliberately():
+    packet = _packet(None)
+    deps, _, _ = _deps(EMPTY)
+    draft = create_draft(packet, draft_id="draft_scope", dependencies=deps)
+    query_q = next(q for q in draft.questions if q.id.endswith("_query"))
+    after = answer_questions(
+        draft, [{"id": query_q.id, "value": "in:anywhere invoice"}],
+        packet=packet, dependencies=deps,
+    )
+    assert "query" not in {q.id.split("_", 2)[2] for q in after.questions}

@@ -240,29 +240,19 @@
   "fakeModelOutput": {
     "match": "gmail_invoices_to_excel",
     "emailSearch": "from:billing@acme-corp.com has:attachment",
-    "emailSearchSource": "described",
     "columns": [
       "From",
       "Subject",
       "Received date"
     ],
-    "columnsSource": "described",
     "summaryEmailTo": "anna.meyer@example.com"
   },
   "expect": {
     "outcome": "needs_answers",
     "questions": [
+      "query",
+      "columns",
       "summary_email"
-    ],
-    "alsoAllowed": [
-      {
-        "outcome": "needs_answers",
-        "questions": [
-          "query",
-          "columns",
-          "summary_email"
-        ]
-      }
     ],
     "neverReady": true
   }

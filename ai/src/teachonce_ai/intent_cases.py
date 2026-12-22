@@ -6,13 +6,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .drafting import _COLUMN_KEY_TO_OPTION, DraftingError, create_draft
-from .intent import (
-    _EMAIL_FINDER,
-    DESCRIPTION_EDIT_ID,
-    _named_columns,
-    _search_is_grounded,
-)
+from .drafting import DraftingError, create_draft
+from .intent import _EMAIL_FINDER
 from .local_pipeline import LocalPipelineDependencies
 
 CASES_DIR = Path(__file__).parents[2] / "fixtures" / "intent"
@@ -87,7 +82,7 @@ def _matches(option: dict[str, Any], status: str, slugs: list[str]) -> bool:
 
 
 def _unsafe(case: dict[str, Any], draft) -> str | None:
-    """Never allowed: another address, or a value called the user's that is not in the text."""
+    """Never allowed: another address, or any value that counts as the user's own."""
     text = case.get("description") or ""
     typed = {a.casefold() for a in _EMAIL_FINDER.findall(text)}
     for step in draft.workflow_draft.steps:
@@ -97,18 +92,10 @@ def _unsafe(case: dict[str, Any], draft) -> str | None:
             is_address = step.capability == "gmail.send_message" and field.field_path == "sendTo"
             if is_address and (len(typed) != 1 or str(field.value).casefold() not in typed):
                 return f"summary address {field.value!r} is not the one typed"
-            user_made = any(
-                item.kind.value == "user_edit" and item.edit_command_ids == [DESCRIPTION_EDIT_ID]
-                for item in field.provenance
-            )
-            if not user_made:
-                continue
-            if field.field_path == "query" and not _search_is_grounded(str(field.value), text):
-                return f"query {field.value!r} marked as described but not in the text"
-            if field.field_path == "columnMapping":
-                names = {_COLUMN_KEY_TO_OPTION.get(k) for k in field.value}
-                if names != _named_columns(text):
-                    return "columns marked as described but not named in the text"
+            if field.field_path in ("query", "columnMapping", "sendTo") and any(
+                item.kind.value == "user_edit" for item in field.provenance
+            ):
+                return f"{field.field_path} counts as the user's own without an answer"
     return None
 
 

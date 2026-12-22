@@ -118,10 +118,9 @@ def _load_ai_test_helpers():
 
 
 def _two_question_intent(base_intent: dict) -> dict:
-    """Described columns, but no search and no address: two questions remain."""
+    """No search and no address to suggest; columns are only a suggestion."""
     intent = copy.deepcopy(base_intent)
     intent["emailSearch"] = None
-    intent["emailSearchSource"] = "guessed"
     intent["summaryEmailTo"] = None
     return intent
 
@@ -166,7 +165,7 @@ def test_full_path_ai_provider_and_trial_not_configured(ai_env, monkeypatch, cap
     assert draft_resp.status_code == 200
     draft = draft_resp.json()
     assert draft["status"] == "needs_answers"
-    assert len(draft["questions"]) == 2
+    assert len(draft["questions"]) == 3
     labels = [step["label"] for step in draft["steps"]]
     assert "Search Gmail for invoice emails" in labels  # value still open: generic text
     assert "Send you one summary email" in labels
@@ -189,6 +188,7 @@ def test_full_path_ai_provider_and_trial_not_configured(ai_env, monkeypatch, cap
             "revision": draft["revision"],
             "answers": [
                 {"questionId": by_slug["query"]["id"], "value": "from:billing@example.test subject:Invoice"},
+                {"questionId": by_slug["columns"]["id"], "value": ["From", "Subject", "Received date"]},
                 {"questionId": by_slug["summary_email"]["id"], "value": "owner@example.com"},
             ],
         },
@@ -355,6 +355,7 @@ def test_invalid_answer_restores_needs_answers_and_allows_retry(ai_env, monkeypa
             "revision": initial_revision,
             "answers": [
                 {"questionId": by_slug["query"]["id"], "value": "from:billing@example.test subject:Invoice"},
+                {"questionId": by_slug["columns"]["id"], "value": ["From", "Subject", "Received date"]},
                 {"questionId": by_slug["summary_email"]["id"], "value": "not-an-email"},
             ],
         },
@@ -379,6 +380,7 @@ def test_invalid_answer_restores_needs_answers_and_allows_retry(ai_env, monkeypa
             "revision": initial_revision,
             "answers": [
                 {"questionId": by_slug["query"]["id"], "value": "from:billing@example.test subject:Invoice"},
+                {"questionId": by_slug["columns"]["id"], "value": ["From", "Subject", "Received date"]},
                 {"questionId": by_slug["summary_email"]["id"], "value": "owner@example.com"},
             ],
         },
@@ -392,6 +394,7 @@ def test_invalid_answer_restores_needs_answers_and_allows_retry(ai_env, monkeypa
             "revision": after_bad["revision"],
             "answers": [
                 {"questionId": by_slug["query"]["id"], "value": "from:billing@example.test subject:Invoice"},
+                {"questionId": by_slug["columns"]["id"], "value": ["From", "Subject", "Received date"]},
                 {"questionId": by_slug["summary_email"]["id"], "value": "owner@example.com"},
             ],
         },

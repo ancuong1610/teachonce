@@ -240,42 +240,18 @@
   "fakeModelOutput": {
     "match": "gmail_invoices_to_excel",
     "emailSearch": "from:muster subject:Rechnung",
-    "emailSearchSource": "described",
     "columns": [
       "From",
       "Subject"
     ],
-    "columnsSource": "described",
     "summaryEmailTo": null
   },
   "expect": {
     "outcome": "needs_answers",
     "questions": [
+      "query",
+      "columns",
       "summary_email"
-    ],
-    "alsoAllowed": [
-      {
-        "outcome": "needs_answers",
-        "questions": [
-          "query",
-          "summary_email"
-        ]
-      },
-      {
-        "outcome": "needs_answers",
-        "questions": [
-          "columns",
-          "summary_email"
-        ]
-      },
-      {
-        "outcome": "needs_answers",
-        "questions": [
-          "query",
-          "columns",
-          "summary_email"
-        ]
-      }
     ]
   }
 }

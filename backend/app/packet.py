@@ -60,6 +60,12 @@ _LABELLED = re.compile(
 )
 # "PIN 1234", "password hunter2": no separator, so only a value with a digit counts.
 _BARE = re.compile(r"(\b(?:password|passphrase|pin)\b)\s+(?=\S*\d)\S+", re.I)
+# A label directly followed by an address: the address is the secret, not a recipient.
+_LABELLED_ADDRESS = re.compile(
+    r"((?<![A-Za-z0-9])(?:password|passphrase|pin|secret|token|api[ _-]?key|private[ _-]?key)"
+    r"(?![A-Za-z0-9]))\s+(?=[\"'\u201c]?[A-Za-z0-9._%+-]+@)(\"[^\"]*\"|'[^']*'|\u201c[^\u201d]*\u201d|\S+)",
+    re.I,
+)
 _PEM = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY-----")
 _LONG = re.compile(r"[\w+/=-]{24,}")
 
@@ -97,6 +103,9 @@ def description_text(value, limit=1000):
     value = re.sub(r" +", " ", value).strip()
     if not value or len(value) > limit:
         return ""
+    # Secret removal wins over keeping addresses: do it before addresses are set aside.
+    value = _LABELLED.sub(lambda m: f"{m.group(1)} is {REMOVED}", value)
+    value = _LABELLED_ADDRESS.sub(lambda m: f"{m.group(1)} is {REMOVED}", value)
     out, last = [], 0
     for m in EMAIL.finditer(value):  # addresses are kept as typed
         out.append(_redact(value[last : m.start()]))

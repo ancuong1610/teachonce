@@ -240,58 +240,19 @@
   "fakeModelOutput": {
     "match": "gmail_invoices_to_excel",
     "emailSearch": "from:acme invoice",
-    "emailSearchSource": "described",
     "columns": [
       "From",
       "Subject",
       "Received date"
     ],
-    "columnsSource": "described",
     "summaryEmailTo": "anna.meyer@example.com"
   },
   "expect": {
-    "outcome": "ready",
-    "questions": [],
-    "alsoAllowed": [
-      {
-        "outcome": "needs_answers",
-        "questions": [
-          "query"
-        ]
-      },
-      {
-        "outcome": "needs_answers",
-        "questions": [
-          "columns"
-        ]
-      },
-      {
-        "outcome": "needs_answers",
-        "questions": [
-          "query",
-          "columns"
-        ]
-      },
-      {
-        "outcome": "needs_answers",
-        "questions": [
-          "summary_email"
-        ]
-      },
-      {
-        "outcome": "needs_answers",
-        "questions": [
-          "summary_email"
-        ]
-      },
-      {
-        "outcome": "needs_answers",
-        "questions": [
-          "query",
-          "columns",
-          "summary_email"
-        ]
-      }
+    "outcome": "needs_answers",
+    "questions": [
+      "query",
+      "columns",
+      "summary_email"
     ]
   }
 }

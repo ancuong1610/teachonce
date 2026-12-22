@@ -7,14 +7,15 @@ and builds the whole ``WorkflowDraft`` itself.
 from __future__ import annotations
 
 import re
-import unicodedata
 from collections.abc import Mapping
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 from pydantic.alias_generators import to_camel
 
+from .adapters.openrouter import OpenRouterMalformedOutput
 from .build import _validate_gmail_query
+from .contracts.common import reject_secret_payload
 from .contracts.interaction_packet import InteractionPacket
 from .contracts.workflow_draft import (
     DraftReadinessStatus,
@@ -50,7 +51,6 @@ COLUMN_OPTIONS: dict[str, tuple[str, str]] = {
 }
 FIXED_SUBJECT = "Invoice log summary"
 FIXED_MESSAGE = "Your invoice emails have been added to Excel."
-DESCRIPTION_EDIT_ID = "task_description"
 
 _EMAIL_FINDER = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
 _OTHER_TARGETS = re.compile(
@@ -65,12 +65,10 @@ _INSTRUCTIONS = (
     "them for facts. match: gmail_invoices_to_excel if the task is copying invoice emails "
     "from Gmail into an Excel online sheet; other_task if the description clearly asks for "
     "something else; unclear otherwise. emailSearch: a Gmail search query built only from "
-    "what the description says, else null. emailSearchSource: described only if the "
-    "description itself names the sender, subject words or label; guessed if you made it "
-    "up or only a general word such as invoices was given. columns: the details to write "
-    "per email, chosen from allowedValues.columns. columnsSource: described only if the "
-    "description names the details, else guessed. summaryEmailTo: an email address copied "
-    "exactly from the description, else null. Use null when unsure. Return only JSON "
+    "what the description says, else null. columns: the details to write per email, "
+    "chosen from allowedValues.columns. summaryEmailTo: an email address copied exactly "
+    "from the description, else null. Everything you return is only a suggestion that "
+    "the user will confirm. Use null when unsure. Return only JSON "
     "matching outputSchema."
 )
 
@@ -90,9 +88,7 @@ class IntentOutput(BaseModel):
 
     match: Literal["gmail_invoices_to_excel", "other_task", "unclear"]
     email_search: str | None
-    email_search_source: Literal["described", "guessed"]
     columns: list[Literal["From", "Subject", "Received date"]]
-    columns_source: Literal["described", "guessed"]
     summary_email_to: str | None
 
 
@@ -174,7 +170,6 @@ def build_request(packet: InteractionPacket, description: str | None) -> dict[st
         "instructions": _INSTRUCTIONS,
         "allowedValues": {
             "match": ["gmail_invoices_to_excel", "other_task", "unclear"],
-            "source": ["described", "guessed"],
             "columns": list(COLUMN_OPTIONS),
         },
         "taskDescription": description,
@@ -190,6 +185,11 @@ def _call_model(
     for attempt in range(MAX_MODEL_CALLS):
         try:
             response = model.generate(current, max_output_tokens=INTENT_MAX_OUTPUT_TOKENS)
+        except OpenRouterMalformedOutput:
+            if attempt == MAX_MODEL_CALLS - 1:
+                raise IntentFailed("model output is invalid") from None
+            current = {**request, "validationProblems": [{"field": [], "type": "malformed_json"}]}
+            continue
         except Exception as error:
             raise IntentFailed("model generation failed") from error
         try:
@@ -211,68 +211,51 @@ def _call_model(
     raise AssertionError("unreachable")
 
 
+_SCOPE_WIDENING = re.compile(
+    r"(?<![\w:])(?:in|is):\s*[\"']?(?:anywhere|spam|trash|sent|drafts?|chats|snoozed)\b", re.I
+)
+
+
+def query_is_well_formed(query: str) -> bool:
+    """No backslash, control characters or stray quote or brace that could swallow the
+    ``(query) -label:...`` suffix added later."""
+    if "\\" in query or any(ord(c) < 32 or 0x7F <= ord(c) < 0xA0 for c in query):
+        return False
+    if query.count('"') % 2:
+        return False
+    depth = 0
+    for char in query:
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth < 0:
+                return False
+    if depth:
+        return False
+    try:
+        _validate_gmail_query(query)
+    except ValueError:
+        return False
+    return True
+
+
 def _valid_search(value: str | None) -> str | None:
+    """A query worth suggesting: well formed, no wider scope than the inbox, no secrets."""
     if not isinstance(value, str):
         return None
     cleaned = value.strip()
     if not cleaned or len(cleaned) > MAX_SEARCH or cleaned.startswith("="):
         return None
-    if find_expressions(cleaned):
+    if find_expressions(cleaned) or _SCOPE_WIDENING.search(cleaned):
+        return None
+    if not query_is_well_formed(cleaned):
         return None
     try:
-        _validate_gmail_query(cleaned)
+        reject_secret_payload(cleaned)
     except ValueError:
         return None
     return cleaned
-
-
-def _norm(text: str) -> str:
-    return unicodedata.normalize("NFKC", text).casefold()
-
-
-def _words(text: str) -> set[str]:
-    return set(re.findall(r"\w+", _norm(text)))
-
-
-_BAD_SCOPE = re.compile(r"(?<![\w:])in:(?:anywhere|spam|trash|sent)\b", re.I)
-_TOKEN = re.compile(r'(?:[a-z]+:)?(?:"[^"]*"|\S+)', re.I)
-
-
-def _search_is_grounded(search: str, description: str) -> bool:
-    """True if the query is only from:/subject:/label:/has:attachment/words that the
-    user's text itself contains (whole words, case-insensitive)."""
-    known = _words(description)
-    terms = 0
-    for token in _TOKEN.findall(search):
-        name, rest = token.split(":", 1) if re.match(r"[A-Za-z]+:", token) else ("", token)
-        name = name.lower()
-        if name == "has":
-            if rest.lower() != "attachment":
-                return False
-            continue
-        if name not in ("", "from", "subject", "label") or rest.startswith(("-", "(", "{")):
-            return False
-        value = _words(rest)
-        if not value or rest.strip('"').upper() in ("OR", "AND") or not value <= known:
-            return False
-        terms += 1
-    return terms > 0
-
-
-_COLUMN_WORDS = {
-    "From": ("sender", "senders", "absender", "người gửi"),
-    "Subject": ("subject", "subjects", "betreff", "tiêu đề", "chủ đề"),
-    "Received date": ("date", "dates", "received", "datum", "eingangsdatum", "ngày"),
-}
-
-
-def _named_columns(description: str) -> set[str]:
-    text = _norm(description)
-    return {
-        column
-        for column, words in _COLUMN_WORDS.items()
-        if any(re.search(rf"(?<!\w){re.escape(w)}(?!\w)", text) for w in words)
-    }
 
 
 def _trusted_address(value: str | None, description: str | None) -> str | None:
@@ -291,52 +274,24 @@ def _contradicts(description: str | None) -> bool:
     return bool(_OTHER_TARGETS.search(description)) and "excel" not in description.lower()
 
 
-# Resolved value kinds: "described" -> user_edit provenance, "guessed" -> inferred
-# with a suggestion, "none" -> unresolved.
 def resolve_intent(
     intent: IntentOutput, packet: InteractionPacket, description: str | None
 ) -> dict[str, Any]:
+    """Everything the model says is a suggestion; nothing counts as confirmed."""
     if intent.match == "other_task":
         raise IntentNotSupported("other task")
     if intent.match == "unclear":
         gmail, excel = recorded_sites(packet)
         if not (gmail and excel) or _contradicts(description):
             raise IntentNotSupported("unclear task")
-
-    search = _valid_search(intent.email_search)
-    if search is not None and _BAD_SCOPE.search(search):
-        search = None  # never even suggest a query that reaches spam, trash or all mail
-    search_kind = "none"
-    if search is not None:
-        grounded = (
-            bool(description)
-            and intent.email_search_source == "described"
-            and _search_is_grounded(search, description)
-        )
-        search_kind = "described" if grounded else "guessed"
-    columns = list(dict.fromkeys(intent.columns))
-    columns_kind = "none"
-    if columns:
-        grounded = (
-            bool(description)
-            and intent.columns_source == "described"
-            and set(columns) == _named_columns(description)
-        )
-        columns_kind = "described" if grounded else "guessed"
-    address = _trusted_address(intent.summary_email_to, description)
     return {
-        "query": (search, search_kind),
-        "columns": (columns or None, columns_kind),
-        "sendTo": (address, "described" if address else "none"),
+        "query": _valid_search(intent.email_search),
+        "columns": list(dict.fromkeys(intent.columns)) or None,
+        "sendTo": _trusted_address(intent.summary_email_to, description),
     }
 
 
-def _provenance_for(kind: str) -> list[dict[str, Any]]:
-    if kind == "described":
-        return [{"kind": "user_edit", "editCommandIds": [DESCRIPTION_EDIT_ID]}]
-    return [{"kind": "inferred"}]
-
-
+_GUESS = [{"kind": "inferred"}]
 _TECH = {"kind": "policy", "policyRefs": ["policy_technical_capability_review"]}
 _SLOTS = {"kind": "policy", "policyRefs": ["policy_connection_slots_only"]}
 _START = {"kind": "policy", "policyRefs": ["policy_start_is_user_choice"]}
@@ -344,7 +299,7 @@ _START = {"kind": "policy", "policyRefs": ["policy_start_is_user_choice"]}
 
 def build_draft(
     packet: InteractionPacket,
-    resolved: Mapping[str, tuple[Any, str]],
+    resolved: Mapping[str, Any],
     *,
     draft_id: str,
     catalog: CapabilityCatalogSnapshot,
@@ -361,9 +316,7 @@ def build_draft(
             {"kind": "inferred"}, _TECH,
         ]
 
-    query, query_kind = resolved["query"]
-    columns, columns_kind = resolved["columns"]
-    send_to, send_kind = resolved["sendTo"]
+    query, columns, send_to = resolved["query"], resolved["columns"], resolved["sendTo"]
     column_mapping = (
         {COLUMN_OPTIONS[c][0]: COLUMN_OPTIONS[c][1] for c in columns} if columns else None
     )
@@ -395,7 +348,7 @@ def build_draft(
         step("step_search", 2, "Search Gmail for invoice emails",
              "Search Gmail messages matching the invoice search.", "read",
              "gmail.search_messages", ["step_start"], "conn_gmail_review",
-             [field("query", query, True, _provenance_for(query_kind)),
+             [field("query", query, True, _GUESS),
               field("limit", 50, True, [_TECH])],
              [{"targetInput": "trigger", "sourceStepId": "step_start",
                "sourceOutput": "trigger", "provenance": [_START]}],
@@ -403,7 +356,7 @@ def build_draft(
         step("step_map", 3, "Map invoice email fields",
              "Map the chosen details of each email into a row.", "transform",
              "n8n.map_fields", ["step_search"], None,
-             [field("columnMapping", column_mapping, True, _provenance_for(columns_kind))],
+             [field("columnMapping", column_mapping, True, _GUESS)],
              mapping("messages", "step_search", "messages"), [{"kind": "inferred"}, _TECH]),
         step("step_excel_append", 4, "Append row to Excel online worksheet",
              "Append one invoice row to the Excel online worksheet.", "write",
@@ -420,7 +373,7 @@ def build_draft(
         step("step_notify", 6, "Notify user by Gmail",
              "Send one summary email after marking emails as processed.", "write",
              "gmail.send_message", ["step_mark_processed"], "conn_gmail_send_review",
-             [field("sendTo", send_to, True, _provenance_for(send_kind)),
+             [field("sendTo", send_to, True, _GUESS),
               field("subject", FIXED_SUBJECT, True, [_TECH]),
               field("message", FIXED_MESSAGE, True, [_TECH])],
              mapping("processed", "step_mark_processed", "processed"),
@@ -476,7 +429,7 @@ def build_draft(
         policy=policy,
         approved_action_ids=set(action_ids),
         approved_evidence_refs=set(refs),
-        allowed_edit_command_ids={DESCRIPTION_EDIT_ID},
+        allowed_edit_command_ids=set(),
         retrieved_source_ids=set(),
         observed_applications={
             evidence_id: {_host(a)}

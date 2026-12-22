@@ -41,6 +41,7 @@ from .intent import (
     IntentFailed,
     IntentNotSupported,
     plan_gmail_to_excel,
+    query_is_well_formed,
 )
 from .local_pipeline import (
     LocalPipelineConfigurationError,
@@ -1129,6 +1130,11 @@ def _validate_answer_value(spec: _QuestionSpec, value: Any) -> Any:
                 raise DraftingError(
                     "INVALID_ANSWER", "Search text has unbalanced quotes or parentheses"
                 ) from None
+            if not query_is_well_formed(cleaned):
+                raise DraftingError(
+                    "INVALID_ANSWER", "Search text has a backslash, control character, "
+                    "or unbalanced quote or brace"
+                )
         return cleaned
     if spec.answer_type is AnswerType.NUMBER:
         if isinstance(value, bool) or not isinstance(value, (int, float)):
