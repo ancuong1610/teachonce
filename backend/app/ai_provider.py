@@ -10,6 +10,7 @@ import threading
 from datetime import UTC, datetime
 from typing import Any
 
+from app.connection_evidence import connection_evidence
 from app.core.config import settings
 from app.draft_provider import (
     DraftProviderError,
@@ -468,4 +469,16 @@ class AiDraftProvider:
             raise _map_drafting_error(exc) from None
 
         trial_result = _map_execution_to_trial_result(restored, execution)
-        return ProviderTrialResult(trialResult=trial_result, state=dict(state))
+        verified = {}
+        if execution.status == "succeeded" and not execution.unconfirmed:
+            if execution.gmail_count is not None:
+                verified["gmail"] = connection_evidence(
+                    "gmail", trial_cfg["container"], trial_cfg["gmailCredentialId"],
+                )
+            if execution.rows_written > 0:
+                verified["excel"] = connection_evidence(
+                    "excel", trial_cfg["container"], trial_cfg["excelCredentialId"],
+                )
+        return ProviderTrialResult(
+            trialResult=trial_result, state=dict(state), verifiedConnections=verified,
+        )

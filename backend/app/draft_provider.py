@@ -3,6 +3,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.connection_evidence import ConnectionApp
 from app.core.config import settings
 
 Effect = Literal["read", "write", "send"]
@@ -94,6 +95,7 @@ class TrialResult(ProviderStrictModel):
 class ProviderTrialResult(ProviderStrictModel):
     trialResult: TrialResult
     state: dict[str, Any]
+    verifiedConnections: dict[ConnectionApp, str] = Field(default_factory=dict)
 
 
 class DraftProvider(Protocol):

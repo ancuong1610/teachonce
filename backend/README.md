@@ -123,3 +123,8 @@ six `TEACHONCE_TRIAL_*` variables documented in
 [trial setup](docs/trial.md). If any of them is missing, starting a trial
 stores error code `"trial_not_configured"` and returns the draft to its earlier
 status so it can be tried again later.
+
+## Manual workflow runs
+
+See [manual runs](docs/runs.md) for the approved-revision API, connection
+evidence, live settings and recovery of an uncertain execution.
