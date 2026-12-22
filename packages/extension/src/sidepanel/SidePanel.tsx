@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   Button,
@@ -79,6 +79,7 @@ export function SidePanel() {
   const [tickedIds, setTickedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [moveNote, setMoveNote] = useState("");
   const [hintOpen, setHintOpen] = useState(false);
+  const editToggleRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     void chrome.storage.local
@@ -144,6 +145,14 @@ export function SidePanel() {
   // Review hook is enabled only when NOT recording/counting so nothing from older sessions is shown while recording.
   const reviewEnabled = !recording && !counting && Boolean(sessionId);
   const review = useReview(reviewEnabled ? sessionId : null, reviewEnabled);
+
+  const nothingToMove =
+    (review.session?.phases.length ?? 0) < 2 || review.keptCaptures.length === 0;
+  useEffect(() => {
+    if (!nothingToMove) return;
+    setEditShots(false);
+    setTickedIds(new Set());
+  }, [nothingToMove]);
 
   useEffect(() => {
     if (!recording) return;
@@ -409,6 +418,11 @@ export function SidePanel() {
     setMoveNote("");
   };
 
+  const leaveEditMode = () => {
+    setEditMode(false);
+    editToggleRef.current?.focus();
+  };
+
   const moveShots = (ids: string[], target: number) => {
     const next = moveCaptures(session.phases, review.keptCaptures, ids, target);
     if (next === session.phases) return;
@@ -536,7 +550,7 @@ export function SidePanel() {
             className="sp__moveBar"
             data-editing={editing || undefined}
             onKeyDown={(e) => {
-              if (e.key === "Escape") setEditMode(false);
+              if (editing && e.key === "Escape") leaveEditMode();
             }}
           >
             {editing && (
@@ -561,6 +575,7 @@ export function SidePanel() {
               </>
             )}
             <button
+              ref={editToggleRef}
               type="button"
               className="sp__iconBtn"
               aria-label="Select screenshots to move"
@@ -581,7 +596,7 @@ export function SidePanel() {
         <ol
           className="sp__list"
           onKeyDown={(e) => {
-            if (editing && e.key === "Escape") setEditMode(false);
+            if (editing && e.key === "Escape") leaveEditMode();
           }}
         >
           {review.phaseGroups.map(({ phase, index, captures }) => {
@@ -980,6 +995,7 @@ function ReviewStepCard({
               onKeyDown={(e) => {
                 if (e.key === "Enter") (e.target as HTMLInputElement).blur();
                 if (e.key === "Escape") {
+                  e.stopPropagation();
                   setDraft(title);
                   setEditing(false);
                 }
@@ -1022,6 +1038,40 @@ function ReviewStepCard({
           </button>
         )}
       </div>
+
+      {deleting && stepCount > 1 && (
+        <div className="sp__stepTools" role="group" aria-label={`Delete step ${index}`}>
+          <button
+            type="button"
+            className="sp__act"
+            disabled={busy}
+            onClick={() => {
+              setDeleting(false);
+              onRemoveStep();
+            }}
+          >
+            Keep contents (join step {neighbour})
+          </button>
+          <button
+            type="button"
+            className="sp__act"
+            disabled={busy}
+            onClick={() => {
+              const sure = window.confirm(
+                `Delete step ${index} with its screenshots, clicks and typing? None of it will be sent. This cannot be undone.`,
+              );
+              if (!sure) return;
+              setDeleting(false);
+              onDeleteContents();
+            }}
+          >
+            Delete everything
+          </button>
+          <button type="button" className="sp__act" onClick={() => setDeleting(false)}>
+            Cancel
+          </button>
+        </div>
+      )}
 
       {captures.length > 0 && (
         <div className="sp__thumbGrid" data-testid={`step-grid-${index}`}>
@@ -1083,40 +1133,6 @@ function ReviewStepCard({
               </div>
             );
           })}
-        </div>
-      )}
-
-      {deleting && stepCount > 1 && (
-        <div className="sp__stepTools" role="group" aria-label={`Delete step ${index}`}>
-          <button
-            type="button"
-            className="sp__act"
-            disabled={busy}
-            onClick={() => {
-              setDeleting(false);
-              onRemoveStep();
-            }}
-          >
-            Keep contents (join step {neighbour})
-          </button>
-          <button
-            type="button"
-            className="sp__act"
-            disabled={busy}
-            onClick={() => {
-              const sure = window.confirm(
-                `Delete step ${index} with its screenshots, clicks and typing? None of it will be sent. This cannot be undone.`,
-              );
-              if (!sure) return;
-              setDeleting(false);
-              onDeleteContents();
-            }}
-          >
-            Delete everything
-          </button>
-          <button type="button" className="sp__act" onClick={() => setDeleting(false)}>
-            Cancel
-          </button>
         </div>
       )}
 
