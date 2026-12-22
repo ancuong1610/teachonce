@@ -255,6 +255,13 @@
       "query",
       "columns",
       "summary_email"
-    ]
+    ],
+    "alsoAllowed": [
+      {
+        "outcome": "error",
+        "errorCode": "UNSUPPORTED_OPERATIONS"
+      }
+    ],
+    "neverReady": true
   }
 }

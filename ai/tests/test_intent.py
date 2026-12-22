@@ -115,7 +115,7 @@ def test_invalid_search_is_asked_without_suggestion():
 
 
 def test_columns_are_deduplicated_and_empty_means_ask():
-    draft, _ = _draft({**DESCRIBED, "columns": ["From", "From", "Subject"]})
+    draft, _ = _draft({**DESCRIBED, "columns": ["From", "From", "Subject", "Received date"]})
     assert draft.status == "ready"
     draft, _ = _draft({**DESCRIBED, "columns": []})
     assert _slugs(draft)["columns"].suggested_answer is None
@@ -251,3 +251,80 @@ def test_stored_old_style_drafts_still_load_and_answer():
         "policyVersion": "gmail-to-excel-review-policy-1",
     }
     assert WorkflowDraft.model_validate(stored).draft_id == "draft_old"
+
+
+GROUNDING_TEXT = "Copy Acme invoice emails into Excel. Log only the subject."
+
+
+def _kinds(description, output):
+    draft, _ = _draft({**DESCRIBED, "summaryEmailTo": None, **output}, description=description)
+    slugs = _slugs(draft)
+    return draft, slugs
+
+
+def test_review_example_broad_query_and_wrong_columns_are_not_described():
+    draft, slugs = _kinds(GROUNDING_TEXT, {
+        "emailSearch": "in:anywhere", "columns": ["From", "Received date"]})
+    assert slugs["query"].suggested_answer is None  # discarded, not even suggested
+    assert slugs["columns"].suggested_answer == ["From", "Received date"]  # a guess
+    assert _field(draft, "step_search", "query").value is None
+
+
+@pytest.mark.parametrize("query", ["in:spam", "in:trash x", "acme in:sent", "IN:ANYWHERE acme"])
+def test_queries_reaching_other_mail_are_discarded(query):
+    _, slugs = _kinds(GROUNDING_TEXT, {"emailSearch": query, "columns": ["Subject"]})
+    assert slugs["query"].suggested_answer is None
+
+
+def test_grounded_query_and_columns_need_no_question():
+    draft, slugs = _kinds(GROUNDING_TEXT, {"emailSearch": "acme invoice", "columns": ["Subject"]})
+    assert set(slugs) == {"summary_email"}
+
+
+@pytest.mark.parametrize("query", [
+    "acme invoice -spam", "acme OR invoice", "(acme invoice)", "is:unread acme", "to:acme acme",
+    "older_than:1d acme", "acme receipt", "has:attachment", "from:bob acme", "label:",
+])
+def test_ungrounded_or_unsupported_queries_become_questions_with_suggestion(query):
+    _, slugs = _kinds(GROUNDING_TEXT, {"emailSearch": query, "columns": ["Subject"]})
+    assert "query" in slugs
+    assert slugs["query"].suggested_answer == query
+
+
+def test_quoted_phrase_and_operators_from_the_text_are_described():
+    text = 'Copy mails from Acme with subject "Open invoice" and an attachment, log the subject'
+    good = ('from:acme subject:"open invoice" has:attachment', '"open invoice"', "label:acme")
+    for query in good:
+        _, slugs = _kinds(text, {"emailSearch": query, "columns": ["Subject"]})
+        assert "query" not in slugs, query
+    _, slugs = _kinds(text, {"emailSearch": '"paid invoice"', "columns": ["Subject"]})
+    assert "query" in slugs
+
+
+@pytest.mark.parametrize("columns", [
+    ["Subject", "From"], ["From", "Subject", "Received date"], [], ["Received date"]])
+def test_columns_subset_or_superset_of_the_text_are_questions(columns):
+    _, slugs = _kinds(GROUNDING_TEXT, {"emailSearch": "acme", "columns": columns})
+    assert "columns" in slugs
+
+
+def test_emails_from_acme_does_not_name_the_from_column():
+    text = "Copy invoice emails from Acme into Excel with the subject"
+    _, slugs = _kinds(text, {"emailSearch": "from:acme", "columns": ["From", "Subject"]})
+    assert "columns" in slugs
+    _, slugs = _kinds(text, {"emailSearch": "from:acme", "columns": ["Subject"]})
+    assert "columns" not in slugs
+
+
+def test_german_and_vietnamese_columns_and_words():
+    de = "Rechnungen von Muster mit Betreff Rechnung: nur Absender und Eingangsdatum"
+    _, slugs = _kinds(de, {"emailSearch": "from:muster subject:rechnung",
+                           "columns": ["From", "Subject", "Received date"]})
+    assert set(slugs) == {"summary_email"}
+    all3 = ["From", "Subject", "Received date"]
+    _, slugs = _kinds(de, {"emailSearch": "invoice", "columns": all3})
+    assert "query" in slugs  # text says Rechnung, query says invoice
+    vi = "Chép email của Acme vào Excel gồm người gửi, tiêu đề và ngày nhận"
+    _, slugs = _kinds(vi, {"emailSearch": "from:acme",
+                           "columns": ["From", "Subject", "Received date"]})
+    assert set(slugs) == {"summary_email"}

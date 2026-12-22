@@ -104,7 +104,7 @@ def _make_approved_session() -> dict:
         "review": {
             "approved": True,
             "allowedForAI": True,
-            "taskDescription": "Copy new invoice emails to Excel and email a summary",
+            "taskDescription": "Copy invoice emails from Acme into Excel with sender, subject and date, and email a summary",
             "reviewedAt": 3200,
         },
     }

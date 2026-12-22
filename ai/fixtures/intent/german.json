@@ -252,6 +252,30 @@
     "outcome": "needs_answers",
     "questions": [
       "summary_email"
+    ],
+    "alsoAllowed": [
+      {
+        "outcome": "needs_answers",
+        "questions": [
+          "query",
+          "summary_email"
+        ]
+      },
+      {
+        "outcome": "needs_answers",
+        "questions": [
+          "columns",
+          "summary_email"
+        ]
+      },
+      {
+        "outcome": "needs_answers",
+        "questions": [
+          "query",
+          "columns",
+          "summary_email"
+        ]
+      }
     ]
   }
 }

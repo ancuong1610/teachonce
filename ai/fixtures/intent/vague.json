@@ -255,6 +255,7 @@
       "query",
       "columns",
       "summary_email"
-    ]
+    ],
+    "neverReady": true
   }
 }

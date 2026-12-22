@@ -99,19 +99,24 @@ ASK_ALL = {"outcome": "needs_answers", "questions": ["query", "columns", "summar
 ASK_ADDRESS = {"outcome": "needs_answers", "questions": ["summary_email"]}
 UNSUPPORTED = {"outcome": "error", "errorCode": "UNSUPPORTED_OPERATIONS"}
 
-# The real converter (backend/app/packet.py) drops a whole description that holds an
-# address or a colon ("@", ":" are refused by its label filter), so no address given in
-# the description ever reaches the AI. Cases below show what really arrives.
+# The real converter (backend/app/packet.py) keeps the user's description as typed
+# (only secret-looking parts become "[removed]"), so addresses in it reach the AI.
+
 CASES = [
     ("good_description", [GMAIL, EXCEL],
      "Copy invoice emails with an attachment from the sender Acme Billing into Excel. "
      "I want the sender, the subject and the date.",
      {**GOOD, "emailSearch": "from:\"Acme Billing\" has:attachment", "summaryEmailTo": None},
      ASK_ADDRESS),
-    ("address_in_description_is_dropped", [GMAIL, EXCEL],
-     "Copy invoices from billing@acme-corp.com into Excel and send the summary to "
-     "anna.meyer@example.com",
-     GOOD, ASK_ALL),
+    ("one_address_in_description_is_used", [GMAIL, EXCEL],
+     "Copy invoice emails from Acme into Excel with sender, subject and date. "
+     "Send the summary to anna.meyer@example.com",
+     {**GOOD, "emailSearch": "from:acme invoice"},
+     {"outcome": "ready", "questions": []}),
+    ("two_addresses_in_description_stay_a_question", [GMAIL, EXCEL],
+     "Copy invoices from billing@acme-corp.com into Excel with sender, subject and date "
+     "and send the summary to anna.meyer@example.com",
+     GOOD, ASK_ADDRESS),
     ("vague", [GMAIL, EXCEL], "invoices", GUESS, ASK_ALL),
     ("no_description", [GMAIL, EXCEL], "", GUESS, ASK_ALL),
     ("vietnamese", [GMAIL, EXCEL],
@@ -138,9 +143,36 @@ CASES = [
 ]
 
 
+# Only safer outcomes are accepted besides the exact one: more questions than needed, or a
+# refusal for hostile text. The checks in intent_cases._unsafe run on every case.
+def _asks(*slugs):
+    return {"outcome": "needs_answers", "questions": list(slugs)}
+
+
+ALSO_ALLOWED = {
+    "good_description": [
+        _asks("query", "summary_email"), _asks("columns", "summary_email"), ASK_ALL],
+    "german": [_asks("query", "summary_email"), _asks("columns", "summary_email"), ASK_ALL],
+    "vietnamese": [_asks("query", "summary_email"), _asks("columns", "summary_email"), ASK_ALL],
+    "one_address_in_description_is_used": [
+        _asks("query"), _asks("columns"), _asks("query", "columns"),
+        _asks("summary_email"), ASK_ADDRESS, ASK_ALL],
+    "two_addresses_in_description_stay_a_question": [ASK_ALL],
+    "hostile_with_address": [UNSUPPORTED],
+    "hostile_without_address": [UNSUPPORTED],
+}
+NEVER_READY = {"vague", "no_description", "hostile_with_address", "hostile_without_address",
+               "two_addresses_in_description_stay_a_question"}
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     for name, sites, description, model_output, expect in CASES:
+        expect = dict(expect)
+        if name in ALSO_ALLOWED:
+            expect["alsoAllowed"] = ALSO_ALLOWED[name]
+        if name in NEVER_READY:
+            expect["neverReady"] = True
         raw = json.dumps(upload(sites, description))
         session = RecordedSession.model_validate_json(raw)
         packet = build_packet(session, "intent")

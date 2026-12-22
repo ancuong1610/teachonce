@@ -100,7 +100,7 @@ def _make_approved_session() -> dict:
         "review": {
             "approved": True,
             "allowedForAI": True,
-            "taskDescription": "Copy new invoice emails to Excel and email a summary",
+            "taskDescription": "Copy invoice emails from Acme into Excel with sender, subject and date, and email a summary",
             "reviewedAt": 3200,
         },
     }
@@ -167,6 +167,9 @@ def test_full_path_ai_provider_and_trial_not_configured(ai_env, monkeypatch, cap
     draft = draft_resp.json()
     assert draft["status"] == "needs_answers"
     assert len(draft["questions"]) == 2
+    labels = [step["label"] for step in draft["steps"]]
+    assert "Search Gmail for invoice emails" in labels  # value still open: generic text
+    assert "Send you one summary email" in labels
     assert "state" not in draft
     _assert_no_workflow_leak(draft)
     assert len(model.calls) == 1
@@ -198,6 +201,9 @@ def test_full_path_ai_provider_and_trial_not_configured(ai_env, monkeypatch, cap
     ready = ready_resp.json()
     assert ready["status"] == "ready"
     assert ready["questions"] == []
+    labels = [step["label"] for step in ready["steps"]]
+    assert "Search Gmail for: from:billing@example.test subject:Invoice" in labels
+    assert "Send the summary to owner@example.com" in labels
     assert len(ready["steps"]) >= 1
     assert "state" not in ready
     _assert_no_workflow_leak(ready)

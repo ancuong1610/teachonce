@@ -34,7 +34,7 @@ def fixture(name):
 
 def packet(description=None):
     """A packet made by the real converter; the description is injected as the
-    converter would store it (the real one refuses addresses and colons)."""
+    converter would store it."""
     result = deepcopy(fixture("no_description")["packet"])
     if description:
         annotations = [{"kind": "task_description", "text": description}]

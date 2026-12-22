@@ -1,6 +1,6 @@
 {
-  "name": "address_in_description_is_dropped",
-  "description": "Copy invoices from billing@acme-corp.com into Excel and send the summary to anna.meyer@example.com",
+  "name": "one_address_in_description_is_used",
+  "description": "Copy invoice emails from Acme into Excel with sender, subject and date. Send the summary to anna.meyer@example.com",
   "packet": {
     "schemaVersion": "1.0.0",
     "packetId": "packet_intent",
@@ -19,8 +19,13 @@
       "allowedForAI": true
     },
     "goalHint": {
-      "summary": "Invoices",
-      "userAnnotations": []
+      "summary": "Copy invoice emails from Acme into Excel with sender, subject and date. Send the summary to anna.meyer@example.com",
+      "userAnnotations": [
+        {
+          "kind": "task_description",
+          "text": "Copy invoice emails from Acme into Excel with sender, subject and date. Send the summary to anna.meyer@example.com"
+        }
+      ]
     },
     "availableConnections": [],
     "phases": [
@@ -234,7 +239,7 @@
   },
   "fakeModelOutput": {
     "match": "gmail_invoices_to_excel",
-    "emailSearch": "from:billing@acme-corp.com has:attachment",
+    "emailSearch": "from:acme invoice",
     "emailSearchSource": "described",
     "columns": [
       "From",
@@ -245,11 +250,48 @@
     "summaryEmailTo": "anna.meyer@example.com"
   },
   "expect": {
-    "outcome": "needs_answers",
-    "questions": [
-      "query",
-      "columns",
-      "summary_email"
+    "outcome": "ready",
+    "questions": [],
+    "alsoAllowed": [
+      {
+        "outcome": "needs_answers",
+        "questions": [
+          "query"
+        ]
+      },
+      {
+        "outcome": "needs_answers",
+        "questions": [
+          "columns"
+        ]
+      },
+      {
+        "outcome": "needs_answers",
+        "questions": [
+          "query",
+          "columns"
+        ]
+      },
+      {
+        "outcome": "needs_answers",
+        "questions": [
+          "summary_email"
+        ]
+      },
+      {
+        "outcome": "needs_answers",
+        "questions": [
+          "summary_email"
+        ]
+      },
+      {
+        "outcome": "needs_answers",
+        "questions": [
+          "query",
+          "columns",
+          "summary_email"
+        ]
+      }
     ]
   }
 }

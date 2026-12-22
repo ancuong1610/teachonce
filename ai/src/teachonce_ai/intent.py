@@ -7,6 +7,7 @@ and builds the whole ``WorkflowDraft`` itself.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Mapping
 from typing import Any, Literal
 
@@ -225,6 +226,55 @@ def _valid_search(value: str | None) -> str | None:
     return cleaned
 
 
+def _norm(text: str) -> str:
+    return unicodedata.normalize("NFKC", text).casefold()
+
+
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"\w+", _norm(text)))
+
+
+_BAD_SCOPE = re.compile(r"(?<![\w:])in:(?:anywhere|spam|trash|sent)\b", re.I)
+_TOKEN = re.compile(r'(?:[a-z]+:)?(?:"[^"]*"|\S+)', re.I)
+
+
+def _search_is_grounded(search: str, description: str) -> bool:
+    """True if the query is only from:/subject:/label:/has:attachment/words that the
+    user's text itself contains (whole words, case-insensitive)."""
+    known = _words(description)
+    terms = 0
+    for token in _TOKEN.findall(search):
+        name, rest = token.split(":", 1) if re.match(r"[A-Za-z]+:", token) else ("", token)
+        name = name.lower()
+        if name == "has":
+            if rest.lower() != "attachment":
+                return False
+            continue
+        if name not in ("", "from", "subject", "label") or rest.startswith(("-", "(", "{")):
+            return False
+        value = _words(rest)
+        if not value or rest.strip('"').upper() in ("OR", "AND") or not value <= known:
+            return False
+        terms += 1
+    return terms > 0
+
+
+_COLUMN_WORDS = {
+    "From": ("sender", "senders", "absender", "người gửi"),
+    "Subject": ("subject", "subjects", "betreff", "tiêu đề", "chủ đề"),
+    "Received date": ("date", "dates", "received", "datum", "eingangsdatum", "ngày"),
+}
+
+
+def _named_columns(description: str) -> set[str]:
+    text = _norm(description)
+    return {
+        column
+        for column, words in _COLUMN_WORDS.items()
+        if any(re.search(rf"(?<!\w){re.escape(w)}(?!\w)", text) for w in words)
+    }
+
+
 def _trusted_address(value: str | None, description: str | None) -> str | None:
     if not description or not isinstance(value, str):
         return None
@@ -254,21 +304,25 @@ def resolve_intent(
             raise IntentNotSupported("unclear task")
 
     search = _valid_search(intent.email_search)
+    if search is not None and _BAD_SCOPE.search(search):
+        search = None  # never even suggest a query that reaches spam, trash or all mail
     search_kind = "none"
     if search is not None:
-        search_kind = (
-            "described"
-            if description and intent.email_search_source == "described"
-            else "guessed"
+        grounded = (
+            bool(description)
+            and intent.email_search_source == "described"
+            and _search_is_grounded(search, description)
         )
+        search_kind = "described" if grounded else "guessed"
     columns = list(dict.fromkeys(intent.columns))
     columns_kind = "none"
     if columns:
-        columns_kind = (
-            "described"
-            if description and intent.columns_source == "described"
-            else "guessed"
+        grounded = (
+            bool(description)
+            and intent.columns_source == "described"
+            and set(columns) == _named_columns(description)
         )
+        columns_kind = "described" if grounded else "guessed"
     address = _trusted_address(intent.summary_email_to, description)
     return {
         "query": (search, search_kind),

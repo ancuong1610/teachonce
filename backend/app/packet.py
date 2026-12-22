@@ -1,4 +1,5 @@
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
@@ -43,6 +44,66 @@ def label(value, fallback, limit=160):
         return fallback
     value = value.strip()
     return fallback if not value or len(value) > limit or UNSAFE.search(value) else value
+
+
+REMOVED = "[removed]"
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+_PREFIXED = re.compile(r"\b(?:gh[pousr]_|github_pat_|xox[baprs]-|sk-|AIza)[\w-]{6,}", re.I)
+_JWT = re.compile(r"\beyJ[\w-]{5,}\.[\w-]{5,}\.[\w-]*|\b[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}\b")
+_BEARER = re.compile(r"\bbearer\s+(?:\[removed\]|[\w.~+/=-]{8,})", re.I)
+_LABELLED = re.compile(
+    r"((?<![A-Za-z0-9])(?:password|passphrase|pin|secret|token|api[ _-]?key|private[ _-]?key)"
+    r"(?![A-Za-z0-9]))"
+    r"(?:\s*[:=]\s*|\s+is\s+)"
+    r"(\"[^\"]*\"|'[^']*'|\u201c[^\u201d]*\u201d|\S+)",
+    re.I,
+)
+# "PIN 1234", "password hunter2": no separator, so only a value with a digit counts.
+_BARE = re.compile(r"(\b(?:password|passphrase|pin)\b)\s+(?=\S*\d)\S+", re.I)
+_PEM = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY-----")
+_LONG = re.compile(r"[\w+/=-]{24,}")
+
+
+def _jwt(match):
+    text = match.group()
+    return REMOVED if text.startswith("eyJ") or any(c.isdigit() for c in text) else text
+
+
+def _long_secret(match):
+    text = match.group()
+    has_both = any(c.isalpha() for c in text) and any(c.isdigit() for c in text)
+    return REMOVED if has_both else text
+
+
+def _redact(text):
+    text = _PEM.sub(REMOVED, text)
+    text = _PREFIXED.sub(REMOVED, text)
+    text = _JWT.sub(_jwt, text)
+    text = _BEARER.sub(REMOVED, text)
+    # "label is [removed]", never "label: [removed]": the AI contract refuses the latter.
+    text = _LABELLED.sub(lambda m: f"{m.group(1)} is {REMOVED}", text)
+    text = _BARE.sub(lambda m: f"{m.group(1)} is {REMOVED}", text)
+    return _LONG.sub(_long_secret, text)
+
+
+def description_text(value, limit=1000):
+    """The user's own task description: free text, only secret-looking parts removed."""
+    if not isinstance(value, str):
+        return ""
+    value = "".join(
+        " " if c.isspace() else ("" if unicodedata.category(c) in ("Cc", "Cf", "Co", "Cs") else c)
+        for c in value
+    )
+    value = re.sub(r" +", " ", value).strip()
+    if not value or len(value) > limit:
+        return ""
+    out, last = [], 0
+    for m in EMAIL.finditer(value):  # addresses are kept as typed
+        out.append(_redact(value[last : m.start()]))
+        out.append(m.group())
+        last = m.end()
+    out.append(_redact(value[last:]))
+    return re.sub(r" +", " ", "".join(out)).strip()
 
 
 def application(url):
@@ -292,7 +353,7 @@ def build_packet(session: RecordedSession, recording_id: str):
     reviewed = bool(review and review.approved)
     allowed = bool(review and review.approved and review.allowedForAI)
     task = label(session.workflowName, "Recorded task") if allowed else "Recorded task"
-    description = label(review.taskDescription, "", limit=1000) if allowed else ""
+    description = description_text(review.taskDescription) if allowed else ""
     annotations = [{"kind": "task_description", "text": description}] if description else []
     keep_ids = all(label(p.id, "") for p in session.phases)
     phases = [

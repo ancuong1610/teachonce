@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import re
+import unicodedata
 from collections.abc import Mapping
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
@@ -840,6 +841,48 @@ def _parse_confirmation(confirmation: dict) -> tuple[str, datetime]:
     return actor_id.strip(), confirmed_at
 
 
+_LABEL_QUERY_MAX = 300
+_LABEL_ADDRESS = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+
+
+def _plain_line(text: str) -> str:
+    cleaned = "".join(
+        " " if c.isspace() else ("" if unicodedata.category(c) in ("Cc", "Cf", "Co", "Cs") else c)
+        for c in text
+    )
+    return re.sub(r" +", " ", cleaned).strip()
+
+
+def _step_label(step: DraftStep, spec: _StepSpec) -> str:
+    """The generic label, or one showing the value once it is known (not a guess)."""
+    fields = {f.field_path: f for f in step.config}
+
+    def known(path: str):
+        field = fields.get(path)
+        if field is None or field.value is None or _is_guessed(field.provenance):
+            return None
+        return None if find_expressions(field.value) else field.value
+
+    if step.capability == "gmail.search_messages":
+        value = known("query")
+        text = _plain_line(value) if isinstance(value, str) else ""
+        if text:
+            if len(text) > _LABEL_QUERY_MAX:
+                text = text[: _LABEL_QUERY_MAX - 1].rstrip() + "…"
+            return f"Search Gmail for: {text}"
+    elif step.capability == "n8n.map_fields":
+        value = known("columnMapping")
+        if isinstance(value, Mapping) and value:
+            names = [_COLUMN_KEY_TO_OPTION.get(key) for key in value]
+            if all(names):
+                return f"Take from each email: {', '.join(names)}"
+    elif step.capability == "gmail.send_message":
+        value = known("sendTo")
+        if isinstance(value, str) and len(value) <= 254 and _LABEL_ADDRESS.fullmatch(value):
+            return f"Send the summary to {value}"
+    return spec.label
+
+
 def _step_summaries(workflow_draft: WorkflowDraft) -> list[DraftStepSummary]:
     summaries: list[DraftStepSummary] = []
     for step in workflow_draft.steps:
@@ -851,7 +894,7 @@ def _step_summaries(workflow_draft: WorkflowDraft) -> list[DraftStepSummary]:
         summaries.append(
             DraftStepSummary(
                 id=f"step_{step.sequence}",
-                label=spec.label,
+                label=_step_label(step, spec),
                 effect=spec.effect,
                 app=spec.app,
             )

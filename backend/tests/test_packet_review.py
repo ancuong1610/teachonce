@@ -84,7 +84,9 @@ def test_no_ai_permission(approved, allowed):
 
 @pytest.mark.parametrize("secret", ["PIN 1234", "passphrase open sesame"])
 def test_secret_labels_are_filtered(secret):
-    data = packet([control(1, text=secret)], [click(1)], description=secret)
+    # Without a digit ("open sesame") a bare phrase is ordinary text in a description.
+    description = secret if any(c.isdigit() for c in secret) else ""
+    data = packet([control(1, text=secret)], [click(1)], description=description)
     assert secret not in json.dumps(data)
     assert data["actions"][0]["target"] == "button"
 
@@ -113,7 +115,9 @@ def test_private_values_do_not_become_targets():
         "button",
         "element",
     ]
-    assert data["goalHint"]["userAnnotations"] == []
+    assert data["goalHint"]["userAnnotations"] == [
+        {"kind": "task_description", "text": "password is [removed]"}
+    ]
     adapt_backend_packet(data)
 
 
@@ -453,3 +457,110 @@ def test_shared_timestamp_event_after_t_moves_past_all_phases_at_t():
     }
     data = build_packet(RecordedSession.model_validate(session), "e" * 32)
     assert [a["phaseId"] for a in data["actions"]] == ["p1", "p2", "p3"]
+
+
+def described_packet(text, **kwargs):
+    return packet([control(1, text="Save")], [click(1)], description=text, **kwargs)
+
+
+def described(text, **kwargs):
+    return described_packet(text, **kwargs)["goalHint"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'Copy the "paid" invoices',
+        "Copy invoices / receipts from Gmail",
+        "Steps: open Gmail, then Excel",
+        "Rechnungen für die Donaudampfschifffahrtsgesellschaftskapitänsmütze kopieren",
+        "Tôi chép hóa đơn từ nhà cung cấp Acme vào Excel gồm người gửi, tiêu đề và ngày",
+        "Copy invoices & receipts (all of them); it's 50% done!",
+        "Look at the token column and the password field in the sheet",
+    ],
+)
+def test_description_keeps_normal_text(text):
+    goal = described(text)
+    assert goal["summary"] == text
+    adapt_backend_packet(described_packet(text))
+    assert goal["userAnnotations"] == [{"kind": "task_description", "text": text}]
+
+
+def test_description_line_breaks_and_control_characters():
+    goal = described("Copy invoices\r\nto Excel\t\tnow\n\nplease\x00\u200b\u202e\ue000")
+    assert goal["summary"] == "Copy invoices to Excel now please"
+
+
+def test_description_emails_are_kept_as_typed():
+    text = "Send it to anna.meyer@example.com and copy from billing@acme-corp.com"
+    assert described(text)["summary"] == text
+    long_local = "averyveryverylongusername123456@example.com"
+    assert described(f"mail {long_local}")["summary"] == f"mail {long_local}"
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("Use ghp_abcdefghijklmnopqrstuvwxyz0123456789 for the repo", "Use [removed] for the repo"),
+        ("Use github_pat_11ABCDEFG0abcdefghijkl_mnopqrstuv now", "Use [removed] now"),
+        ("Slack xoxb-1234567890-abcdefghijkl here", "Slack [removed] here"),
+        ("key sk-abcdefghij1234567890 saved", "key [removed] saved"),
+        ("Maps AIzaSyA1234567890abcdefghijklmnopqrstuv saved", "Maps [removed] saved"),
+        ("jwt eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0.SflKxwRJSMeKKF2QT4 here", "jwt [removed] here"),
+        ("header Bearer abcdef123456 sent", "header [removed] sent"),
+        ("password: hunter2hunter and more", "password is [removed] and more"),
+        ("the PIN = 4711 works", "the PIN is [removed] works"),
+        ("secret is blue-horse ok", "secret is [removed] ok"),
+        ("token: abc123 ok", "token is [removed] ok"),
+        ("api key = zz-99-yy ok", "api key is [removed] ok"),
+        ("id A1b2C3d4E5f6G7h8I9j0K1l2M3n4 ok", "id [removed] ok"),
+    ],
+)
+def test_description_removes_only_the_secret(text, expected):
+    assert described(text)["summary"] == expected
+
+
+def test_description_with_removed_parts_passes_the_ai_contract():
+    for text in ("Token: abc123 for Gmail", "password=hunter2hunter", "Bearer abcdef123456", "api_key=x1"):
+        adapt_backend_packet(described_packet(text))
+
+
+def test_description_permission_denied_or_unusable_gives_nothing():
+    for approved, allowed in [(None, False), (True, False)]:
+        data = packet([control(1, text="Save")], [click(1)], approved=approved, allowed=allowed,
+                      description="Copy invoices")
+        assert "Copy invoices" not in json.dumps(data)
+    from app.packet import description_text
+
+    assert description_text(None) == "" and description_text(5) == ""
+    assert description_text("  \n\t ") == "" and description_text("x" * 1001) == ""
+    assert description_text("x" * 1000) == "x" * 1000
+
+
+AWKWARD = [
+    "ghp_abcdefghijklmnopqrstuvwxyz0123456789", "github_pat_11ABCDEFG0abcdefghijkl_mnopqrstuv",
+    "xoxb-1234567890-abcdefghijkl", "sk-abcdefghij1234567890", "AIzaSyA1234567890abcdefghijklmn",
+    "eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0.SflKxwRJSMeKKF2QT4", "Bearer abcdef123456",
+    "Bearer", "bearer [removed]", "PIN 1234", "password hunter2", "password:", "token =",
+    "Token: abc", "-token: abc", "_api_key=abc", "api key is x1", "secret : 'a \"b\" c'",
+    'say "he said \'password: x\'" ok', "passphrase: \u201cnested \"q\"\u201d", "password",
+    "pin\n:\n1234", "x@y.com token: x@y.com", "[removed]", "password: [removed]",
+    "-----BEGIN PRIVATE KEY----- abc", "private key: abc", "a" * 24 + "1", "😀 \ue000 \u200d",
+]
+
+
+@pytest.mark.parametrize("text", AWKWARD)
+def test_no_description_can_make_the_recording_fail(text):
+    for body in (text, f"Copy invoices. {text}", f"{text} then Excel"):
+        data = described_packet(body)
+        assert adapt_backend_packet(data)  # the real AI InteractionPacket contract
+
+
+def test_fixture_descriptions_pass_the_contract():
+    import pathlib
+
+    root = pathlib.Path(__file__).parents[2] / "ai" / "fixtures" / "intent"
+    for path in root.glob("*.json"):
+        case = json.loads(path.read_text("utf-8"))
+        if case["description"]:
+            adapt_backend_packet(described_packet(case["description"]))
