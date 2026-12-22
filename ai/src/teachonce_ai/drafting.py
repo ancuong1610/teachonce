@@ -21,6 +21,13 @@ from .build import (
     _validate_gmail_query,
     compile_review_workflow,
 )
+from .change import (
+    CHANGE_NOT_SUPPORTED_MESSAGE,
+    ChangeFailed,
+    ChangeInvalid,
+    ChangeNotSupported,
+    propose_gmail_to_excel_change,
+)
 from .contracts.clarification import AnswerType
 from .contracts.workflow_draft import (
     ConfiguredField,
@@ -86,6 +93,21 @@ _GMAIL_CREDENTIAL_TYPE = "gmailOAuth2"
 _GMAIL_CREDENTIAL_NAME = "Gmail account"
 _EXCEL_CREDENTIAL_TYPE = "microsoftExcelOAuth2Api"
 _EXCEL_CREDENTIAL_NAME = "Microsoft Excel account"
+
+_GMAIL_TO_EXCEL_CAPABILITIES = (
+    "workflow.manual_start",
+    "gmail.search_messages",
+    "n8n.map_fields",
+    "microsoft_excel.append_rows",
+    "gmail.mark_processed",
+    "gmail.send_message",
+)
+
+_CHANGE_KEY_TO_TARGET: dict[str, tuple[str, str]] = {
+    "query": ("gmail.search_messages", "query"),
+    "columns": ("n8n.map_fields", "columnMapping"),
+    "sendTo": ("gmail.send_message", "sendTo"),
+}
 
 _FIXED_FIELD_VALUES: dict[tuple[str, str], Any] = {
     ("gmail.search_messages", "limit"): 50,
@@ -189,6 +211,7 @@ class DraftQuestion(_DraftModel):
     options: list[str] = Field(default_factory=list)
     required: bool = True
     suggested_answer: Any = None
+    current_answer: Any = None
 
 
 class DraftResult(_DraftModel):
@@ -297,14 +320,11 @@ def create_draft(
     return _to_draft_result(normalized)
 
 
-def answer_questions(
+def _validate_draft_context(
     draft: DraftResult,
-    answers: list[dict],
-    *,
     packet: dict,
     dependencies: LocalPipelineDependencies,
-) -> DraftResult:
-    """Validate answers, update config with user_edit provenance, and recompute readiness."""
+) -> None:
     if not isinstance(draft, DraftResult):
         raise DraftingError("INVALID_DRAFT", "Draft must be a valid DraftResult")
     adapted = _adapt_packet(packet)
@@ -323,6 +343,158 @@ def answer_questions(
         raise DraftingError(
             "VERSION_MISMATCH", "Draft does not match the current configuration"
         )
+
+
+def _extract_current_values(workflow_draft: WorkflowDraft) -> dict[str, Any]:
+    values: dict[str, Any] = {
+        "emailSearch": None,
+        "columns": [],
+        "summaryEmailTo": None,
+    }
+    for step in workflow_draft.steps:
+        config_by_path = {field.field_path: field for field in step.config}
+        if step.capability == "gmail.search_messages":
+            field = config_by_path.get("query")
+            if field is not None and isinstance(field.value, str):
+                values["emailSearch"] = field.value
+        elif step.capability == "n8n.map_fields":
+            field = config_by_path.get("columnMapping")
+            if field is not None and isinstance(field.value, Mapping):
+                values["columns"] = [
+                    _COLUMN_KEY_TO_OPTION[key]
+                    for key in field.value
+                    if key in _COLUMN_KEY_TO_OPTION
+                ]
+        elif step.capability == "gmail.send_message":
+            field = config_by_path.get("sendTo")
+            if field is not None and isinstance(field.value, str):
+                values["summaryEmailTo"] = field.value
+    return values
+
+
+def propose_change(
+    draft: DraftResult,
+    message: str,
+    *,
+    packet: dict,
+    draft_id: str,
+    dependencies: LocalPipelineDependencies,
+) -> DraftResult:
+    """Propose changes to a ready gmail-to-excel draft as a new draft at revision 1."""
+    if not isinstance(draft, DraftResult):
+        raise DraftingError("INVALID_DRAFT", "Draft must be a valid DraftResult")
+    if not isinstance(draft_id, str) or not draft_id.strip():
+        raise DraftingError("INVALID_DRAFT_ID", "Draft ID must be a non-empty string")
+    capabilities = tuple(step.capability for step in draft.workflow_draft.steps)
+    if (
+        dependencies.task != "gmail-to-excel"
+        or capabilities != _GMAIL_TO_EXCEL_CAPABILITIES
+        or draft.status != "ready"
+        or draft.questions
+    ):
+        raise DraftingError(
+            "DRAFT_NOT_READY",
+            "Only a ready gmail-to-excel draft with no open questions can be changed",
+        )
+    _validate_draft_context(draft, packet, dependencies)
+
+    workflow_draft = draft.workflow_draft
+    current_values = _extract_current_values(workflow_draft)
+    try:
+        proposed = propose_gmail_to_excel_change(
+            current_values, message, model=dependencies.model
+        )
+    except ChangeInvalid as error:
+        raise DraftingError("INVALID_CHANGE", str(error)) from None
+    except ChangeNotSupported:
+        raise DraftingError(
+            "CHANGE_NOT_SUPPORTED", CHANGE_NOT_SUPPORTED_MESSAGE
+        ) from None
+    except ChangeFailed:
+        raise DraftingError(
+            "PLAN_FAILED", "Could not generate a valid workflow draft"
+        ) from None
+
+    current_key_for_change = {
+        "query": "emailSearch",
+        "columns": "columns",
+        "sendTo": "summaryEmailTo",
+    }
+    updates_by_target: dict[tuple[str, str], tuple[Any, Any]] = {}
+    for change_key, proposed_value in proposed.items():
+        capability, field_path = _CHANGE_KEY_TO_TARGET[change_key]
+        stored_value = _to_stored_value(capability, field_path, proposed_value)
+        old_display_value = current_values[current_key_for_change[change_key]]
+        updates_by_target[(capability, field_path)] = (stored_value, old_display_value)
+
+    new_steps: list[DraftStep] = []
+    new_issues: list[ReadinessIssue] = [
+        issue
+        for issue in workflow_draft.readiness.issues
+        if issue.issue_id in ACCEPTABLE_REVIEW_ISSUE_CODES
+    ]
+    current_answers: dict[tuple[str, str], Any] = {}
+
+    for step in workflow_draft.steps:
+        new_config: list[ConfiguredField] = []
+        updated_fields: set[str] = set()
+        for field in step.config:
+            update = updates_by_target.get((step.capability, field.field_path))
+            if update is not None:
+                stored_value, old_display_value = update
+                new_config.append(
+                    ConfiguredField(
+                        field_path=field.field_path,
+                        value=stored_value,
+                        required=field.required,
+                        provenance=[StepProvenance(kind=ProvenanceKind.INFERRED)],
+                    )
+                )
+                updated_fields.add(field.field_path)
+                current_answers[(step.step_id, field.field_path)] = old_display_value
+                new_issues.append(
+                    ReadinessIssue(
+                        issue_id="CHANGE_CONFIRMATION_REQUIRED",
+                        severity="blocking",
+                        message="This change needs confirmation.",
+                        step_id=step.step_id,
+                        field_path=field.field_path,
+                    )
+                )
+            else:
+                new_config.append(field)
+        new_steps.append(step.model_copy(update={"config": new_config}))
+
+    updated_payload = {
+        **workflow_draft.model_dump(mode="json", by_alias=True, exclude_none=False),
+        "draftId": draft_id,
+        "revision": 1,
+        "parentRevision": None,
+        "steps": [step.model_dump(mode="json", by_alias=True) for step in new_steps],
+        "readiness": {
+            "status": DraftReadinessStatus.DRAFT_VALID.value,
+            "issues": [issue.model_dump(mode="json", by_alias=True) for issue in new_issues],
+        },
+    }
+    try:
+        new_workflow_draft = WorkflowDraft.model_validate(updated_payload)
+    except ValidationError:
+        raise DraftingError(
+            "INVALID_DRAFT", "Updated workflow draft is not valid"
+        ) from None
+    return _to_draft_result(new_workflow_draft, current_answers=current_answers)
+
+
+def answer_questions(
+    draft: DraftResult,
+    answers: list[dict],
+    *,
+    packet: dict,
+    dependencies: LocalPipelineDependencies,
+) -> DraftResult:
+    """Validate answers, update config with user_edit provenance, and recompute readiness."""
+    _validate_draft_context(draft, packet, dependencies)
+    workflow_draft = draft.workflow_draft
     if not isinstance(answers, list):
         raise DraftingError("INVALID_ANSWER", "Answers must be a list")
 
@@ -477,7 +649,17 @@ def answer_questions(
         raise DraftingError(
             "INVALID_DRAFT", "Updated workflow draft is not valid"
         ) from None
-    return _to_draft_result(updated_draft)
+    prior_current_by_location: dict[tuple[str, str], Any] = {}
+    existing_current_by_id = {
+        question.id: question.current_answer
+        for question in draft.questions
+        if question.current_answer is not None
+    }
+    for question_id, current_value in existing_current_by_id.items():
+        target = question_targets.get(question_id)
+        if target is not None:
+            prior_current_by_location[(target[0], target[1])] = current_value
+    return _to_draft_result(updated_draft, current_answers=prior_current_by_location)
 
 
 def build_trial_workflow(
@@ -955,7 +1137,11 @@ def _question_targets(
     return targets
 
 
-def _collect_questions(workflow_draft: WorkflowDraft) -> list[DraftQuestion]:
+def _collect_questions(
+    workflow_draft: WorkflowDraft,
+    *,
+    current_answers: Mapping[tuple[str, str], Any] | None = None,
+) -> list[DraftQuestion]:
     questions: list[DraftQuestion] = []
     covered_locations: set[tuple[str, str]] = set()
 
@@ -993,6 +1179,11 @@ def _collect_questions(workflow_draft: WorkflowDraft) -> list[DraftQuestion]:
                     options=list(spec.options),
                     required=spec.required,
                     suggested_answer=suggested,
+                    current_answer=(
+                        current_answers.get((step.step_id, field_path))
+                        if current_answers is not None
+                        else None
+                    ),
                 )
             )
             covered_locations.add((step.step_id, field_path))
@@ -1063,10 +1254,14 @@ def _assert_ready_to_finalize(workflow_draft: WorkflowDraft) -> None:
         )
 
 
-def _to_draft_result(workflow_draft: WorkflowDraft) -> DraftResult:
+def _to_draft_result(
+    workflow_draft: WorkflowDraft,
+    *,
+    current_answers: Mapping[tuple[str, str], Any] | None = None,
+) -> DraftResult:
     steps = _step_summaries(workflow_draft)
     goal = _build_goal(workflow_draft)
-    questions = _collect_questions(workflow_draft)
+    questions = _collect_questions(workflow_draft, current_answers=current_answers)
     if questions:
         status: Literal["needs_answers", "ready"] = "needs_answers"
     else:
