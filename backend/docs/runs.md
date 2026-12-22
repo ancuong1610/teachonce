@@ -40,7 +40,7 @@ When live execution is enabled, the lookup uses the live references.
 The `TEACHONCE_LIVE_RUN_*` settings in `backend/.env.example` apply
 only to live runs. The feature starts disabled and requires its own n8n
 container reference, Gmail and Excel credential references, workbook and
-worksheet, and processed label. The summary and failure email recipient
+worksheet, and processed label. The run notification recipient
 always comes from the confirmed draft. Enter the live workbook and
 worksheet explicitly. `TEACHONCE_LIVE_RUN_TIMEOUT_SECONDS` has a minimum
 of 30 seconds. Use the local API in a trusted environment while account
@@ -53,6 +53,13 @@ kept at 50), validates it against the strict live allowlist, and executes it
 through the shared Docker runner in `app/trial_runner.py`. It reports
 `succeeded` only with full proof, `failed` only when nothing was written
 (or `run_busy` if the container lock timed out), and `unknown` otherwise.
+An empty Gmail search is a success only when no downstream step ran.
+When the search finds invoices, the mapping, append and labeling counts
+must agree with the search count, and the summary send must return one item.
+A confirmed empty run attempts one fixed "no new invoices" notice to the
+confirmed address from that run's draft revision. The backend records the
+attempt before sending. An unconfirmed send leaves the run successful and
+is never retried automatically.
 When a run fails, ends unknown, or a scheduled firing is skipped, a second
 strictly validated two-node workflow sends at most one fixed failure email
 to the confirmed draft address and records `failureEmail: "sent" | "not_sent"`.

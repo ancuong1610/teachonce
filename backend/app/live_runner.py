@@ -1,4 +1,4 @@
-"""Validated live workflow runner and failure-email sender using n8n via Docker CLI."""
+"""Validated live workflows and fixed Gmail notices using n8n via Docker CLI."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
@@ -40,7 +41,7 @@ from app.trial_runner import (
 
 LIVE_GMAIL_SEARCH_LIMIT_MAX = 50
 LIVE_LOCK_WAIT_SECONDS = 30
-MAX_FAILURE_EMAIL_TIMEOUT_SECONDS = 60
+MAX_NOTIFICATION_EMAIL_TIMEOUT_SECONDS = 60
 LIVE_WORKFLOW_NAME_PREFIX = "TeachOnce run "
 LIVE_WORKFLOW_ID_PATTERN = re.compile(r"^live_[a-f0-9]{24}$")
 LIVE_WORKFLOW_NAME_PATTERN = re.compile(r"^TeachOnce run \d{4}-\d{2}-\d{2} \d{2}:\d{2}$")
@@ -68,10 +69,20 @@ FAILURE_EMAIL_SUBJECT = "TeachOnce workflow could not finish"
 FAILURE_EMAIL_BODY = (
     "Your TeachOnce workflow could not finish. Please open TeachOnce to see what happened."
 )
+NO_NEW_INVOICES_EMAIL_SUBJECT = "TeachOnce found no new invoices"
+NO_NEW_INVOICES_EMAIL_BODY = "Your TeachOnce workflow finished and found no new invoices."
+
+NoticeKind = Literal["failure", "no_new_invoices"]
+_NOTICE_TEMPLATE = {
+    "failure": ("Send failure email", FAILURE_EMAIL_SUBJECT, FAILURE_EMAIL_BODY),
+    "no_new_invoices": (
+        "Send no new invoices email", NO_NEW_INVOICES_EMAIL_SUBJECT, NO_NEW_INVOICES_EMAIL_BODY,
+    ),
+}
 
 
 class LiveSafetyError(TrialSafetyError):
-    """Raised when a live or failure-email workflow violates pre-import safety rules."""
+    """Raised when a live or notification workflow violates pre-import safety rules."""
 
 
 @dataclass(frozen=True)
@@ -426,7 +437,9 @@ def _find_role_names(workflow: Mapping[str, Any]) -> dict[str, str]:
         if not isinstance(node, Mapping) or not isinstance(node.get("name"), str):
             continue
         name = node["name"]
-        if _is_gmail_search_node(node):
+        if node.get("type") == _MANUAL_TRIGGER_TYPE:
+            names["trigger"] = name
+        elif _is_gmail_search_node(node):
             names["search"] = name
         elif node.get("type") == _SET_TYPE:
             names["map"] = name
@@ -437,6 +450,19 @@ def _find_role_names(workflow: Mapping[str, Any]) -> dict[str, str]:
         elif _is_gmail_send_node(node):
             names["send"] = name
     return names
+
+
+def _single_run_output_count(run_data: Mapping[str, Any], node_name: str) -> int | None:
+    runs = run_data.get(node_name)
+    if not isinstance(runs, list) or len(runs) != 1 or not isinstance(runs[0], Mapping):
+        return None
+    data = runs[0].get("data")
+    main = data.get("main") if isinstance(data, Mapping) else None
+    if not isinstance(main, list) or len(main) != 1 or not isinstance(main[0], list):
+        return None
+    if not all(isinstance(item, Mapping) for item in main[0]):
+        return None
+    return len(main[0])
 
 
 def parse_live_execution_result(
@@ -470,6 +496,7 @@ def parse_live_execution_result(
     excel_name = roles.get("excel", "")
     label_name = roles.get("label", "")
     send_name = roles.get("send", "")
+    trigger_name = roles.get("trigger", "")
 
     payload = _extract_json_payload(stdout)
     raw_data = payload.get("data") if isinstance(payload, Mapping) else None
@@ -484,21 +511,20 @@ def parse_live_execution_result(
     if run_data is None:
         return LiveExecutionResult(status="unknown", error_code="run_outcome_unknown")
 
-    search_count = _count_node_output_items(run_data, search_name) if search_name else None
-    excel_count = _count_node_output_items(run_data, excel_name) if excel_name else None
-    label_count = _count_node_output_items(run_data, label_name) if label_name else None
-    send_runs = run_data.get(send_name) if send_name else None
-
-    found = max(0, search_count or 0)
-    written = max(0, excel_count or 0)
+    found = _count_node_output_items(run_data, search_name) or 0
+    written = _count_node_output_items(run_data, excel_name) or 0
     skipped = max(0, found - written)
+    unknown = LiveExecutionResult(
+        status="unknown", found=found, written=written, skipped=skipped,
+        error_code="run_outcome_unknown",
+    )
 
     all_runs_succeeded = True
     any_error = bool(
         payload.get("error")
         or (isinstance(result_data, Mapping) and result_data.get("error"))
     )
-    for node_name, runs in run_data.items():
+    for runs in run_data.values():
         if not isinstance(runs, list):
             all_runs_succeeded = False
             continue
@@ -513,9 +539,7 @@ def parse_live_execution_result(
 
     proved_nothing_written = (
         not broker_port_conflict
-        and excel_name not in run_data
-        and label_name not in run_data
-        and send_name not in run_data
+        and set(run_data) <= {trigger_name, search_name, map_name}
         and bool(search_errors or map_errors)
     )
 
@@ -534,28 +558,17 @@ def parse_live_execution_result(
                 skipped=found,
                 error_code="run_failed",
             )
-        return LiveExecutionResult(
-            status="unknown",
-            found=found,
-            written=written,
-            skipped=skipped,
-            error_code="run_outcome_unknown",
-        )
+        return unknown
 
     if (
         payload.get("finished") is not True
         or payload.get("status") != "success"
-        or search_count is None
+        or _single_run_output_count(run_data, trigger_name) != 1
     ):
-        return LiveExecutionResult(
-            status="unknown",
-            found=found,
-            written=written,
-            skipped=skipped,
-            error_code="run_outcome_unknown",
-        )
+        return unknown
 
-    if search_count == 0:
+    search_count = _single_run_output_count(run_data, search_name)
+    if search_count == 0 and set(run_data) == {trigger_name, search_name}:
         return LiveExecutionResult(
             status="succeeded",
             found=0,
@@ -564,23 +577,24 @@ def parse_live_execution_result(
             verified_apps=("gmail",),
         )
 
-    send_ran_once = isinstance(send_runs, list) and len(send_runs) == 1
-    if excel_count == search_count and label_count == search_count and send_ran_once:
+    if (
+        search_count is not None
+        and search_count > 0
+        and set(run_data) == set(roles.values())
+        and _single_run_output_count(run_data, map_name) == search_count
+        and _single_run_output_count(run_data, excel_name) == search_count
+        and _single_run_output_count(run_data, label_name) == search_count
+        and _single_run_output_count(run_data, send_name) == 1
+    ):
         return LiveExecutionResult(
             status="succeeded",
             found=search_count,
-            written=excel_count,
+            written=search_count,
             skipped=0,
             verified_apps=("gmail", "excel"),
         )
 
-    return LiveExecutionResult(
-        status="unknown",
-        found=found,
-        written=written,
-        skipped=skipped,
-        error_code="run_outcome_unknown",
-    )
+    return unknown
 
 
 def run_live_workflow(
@@ -623,15 +637,16 @@ def run_live_workflow(
     return parse_live_execution_result(workflow, docker_result)
 
 
-def build_failure_email_workflow(
+def build_notification_workflow(
     *,
+    kind: NoticeKind,
     workflow_id: str,
     send_to: str,
     gmail_credential_id: str,
     timezone: str = DEFAULT_TRIAL_TIMEZONE,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    """Build a minimal 2-node inactive workflow sending the fixed failure notice."""
+    """Build an inactive two-node workflow that sends a fixed notice."""
     if not LIVE_WORKFLOW_ID_PATTERN.fullmatch(workflow_id):
         raise LiveSafetyError("invalid_workflow_id")
     if not _is_non_expression_literal(send_to):
@@ -640,7 +655,7 @@ def build_failure_email_workflow(
         raise LiveSafetyError("disallowed_credential")
 
     trigger_name = "Start"
-    send_name = "Send failure email"
+    send_name, subject, body = _NOTICE_TEMPLATE[kind]
     return {
         "id": workflow_id,
         "name": live_workflow_name(timezone, now),
@@ -667,8 +682,8 @@ def build_failure_email_workflow(
                     "resource": "message",
                     "operation": "send",
                     "sendTo": send_to,
-                    "subject": FAILURE_EMAIL_SUBJECT,
-                    "message": FAILURE_EMAIL_BODY,
+                    "subject": subject,
+                    "message": body,
                 },
                 "credentials": {
                     _GMAIL_CREDENTIAL_TYPE: {
@@ -686,13 +701,14 @@ def build_failure_email_workflow(
     }
 
 
-def validate_failure_email_workflow(
+def validate_notification_workflow(
     workflow: Mapping[str, Any],
     *,
+    kind: NoticeKind,
     expected_gmail_credential_id: str,
     expected_send_to: str,
 ) -> None:
-    """Enforce the strict allowlist for the failure-email workflow."""
+    """Enforce the same strict allowlist for each fixed notification workflow."""
     if not isinstance(workflow, Mapping):
         raise LiveSafetyError("invalid_workflow")
     if workflow.get("active") is not False:
@@ -714,6 +730,7 @@ def validate_failure_email_workflow(
 
     roles: dict[str, Mapping[str, Any]] = {}
     seen_names: set[str] = set()
+    _, subject, body = _NOTICE_TEMPLATE[kind]
     for node in nodes:
         if not isinstance(node, Mapping):
             raise LiveSafetyError("invalid_workflow")
@@ -744,9 +761,9 @@ def validate_failure_email_workflow(
                 expected_id=expected_gmail_credential_id,
             )
             _validate_send_parameters(params, expected_send_to)
-            if params.get("subject") != FAILURE_EMAIL_SUBJECT:
+            if params.get("subject") != subject:
                 raise LiveSafetyError("disallowed_send_parameter")
-            if params.get("message") != FAILURE_EMAIL_BODY:
+            if params.get("message") != body:
                 raise LiveSafetyError("disallowed_send_parameter")
         else:
             raise LiveSafetyError("disallowed_node")
@@ -764,8 +781,9 @@ def validate_failure_email_workflow(
     )
 
 
-def send_failure_email(
+def send_notification_email(
     *,
+    kind: NoticeKind,
     container: str,
     gmail_credential_id: str,
     send_to: str,
@@ -775,24 +793,26 @@ def send_failure_email(
     runner: CommandRunner | None = None,
     now: datetime | None = None,
 ) -> bool:
-    """Send one fixed failure email via the shared docker runner. Returns True only if proved sent."""
+    """Send one fixed notice via the shared Docker runner."""
     try:
         validate_container_name(container)
-        workflow = build_failure_email_workflow(
+        workflow = build_notification_workflow(
+            kind=kind,
             workflow_id=live_workflow_id(),
             send_to=send_to,
             gmail_credential_id=gmail_credential_id,
             timezone=timezone,
             now=now,
         )
-        validate_failure_email_workflow(
+        validate_notification_workflow(
             workflow,
+            kind=kind,
             expected_gmail_credential_id=gmail_credential_id,
             expected_send_to=send_to,
         )
         clamped_timeout = min(
             max(timeout_seconds, MIN_TRIAL_TIMEOUT_SECONDS),
-            MAX_FAILURE_EMAIL_TIMEOUT_SECONDS,
+            MAX_NOTIFICATION_EMAIL_TIMEOUT_SECONDS,
         )
         result = execute_workflow_in_container(
             workflow,
@@ -838,5 +858,18 @@ def send_failure_email(
                 return False
             if run.get("error"):
                 return False
-    send_runs = run_data.get("Send failure email")
+    send_name, _, _ = _NOTICE_TEMPLATE[kind]
+    if kind == "no_new_invoices":
+        return (
+            set(run_data) == {"Start", send_name}
+            and _single_run_output_count(run_data, "Start") == 1
+            and _single_run_output_count(run_data, send_name) == 1
+        )
+    send_runs = run_data.get(send_name)
     return isinstance(send_runs, list) and len(send_runs) == 1
+
+
+build_failure_email_workflow = partial(build_notification_workflow, kind="failure")
+validate_failure_email_workflow = partial(validate_notification_workflow, kind="failure")
+send_failure_email = partial(send_notification_email, kind="failure")
+send_no_new_invoices_email = partial(send_notification_email, kind="no_new_invoices")

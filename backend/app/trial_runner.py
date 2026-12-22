@@ -76,6 +76,7 @@ _EXCEL_CREDENTIAL_TYPE = "microsoftExcelOAuth2Api"
 
 _IMPORT_SUCCESS_RE = re.compile(r"\bSuccessfully imported 1 workflow\.")
 _IMPORT_FAILURE_MARKER = "An error occurred while importing workflows"
+_EXPORT_FAILURE_MARKER = "Error exporting workflows"
 _EXECUTE_FAILURE_MARKERS = (
     "Execution was NOT successful",
     "Error executing workflow",
@@ -109,7 +110,7 @@ CommandRunner = Callable[..., Any]
 
 def max_trial_duration_seconds(trial_timeout_seconds: int) -> int:
     """Return the upper bound (seconds) for one complete trial run."""
-    return (2 * SETUP_TIMEOUT_SECONDS) + (2 * trial_timeout_seconds) + CLEANUP_TIMEOUT_SECONDS
+    return (3 * SETUP_TIMEOUT_SECONDS) + (2 * trial_timeout_seconds) + CLEANUP_TIMEOUT_SECONDS
 
 
 def max_live_duration_seconds(
@@ -120,7 +121,7 @@ def max_live_duration_seconds(
     """Return the upper bound (seconds) for one complete live run."""
     return (
         lock_wait_seconds
-        + (2 * SETUP_TIMEOUT_SECONDS)
+        + (3 * SETUP_TIMEOUT_SECONDS)
         + (2 * live_timeout_seconds)
         + CONTAINER_KILL_GRACE_SECONDS
         + CLEANUP_TIMEOUT_SECONDS
@@ -577,7 +578,7 @@ def _default_run_command(command: list[str], *, timeout: int) -> subprocess.Comp
         command,
         capture_output=True,
         check=False,
-        text=True,
+        encoding="utf-8",
         timeout=timeout,
     )
 
@@ -706,6 +707,83 @@ def _import_succeeded(returncode: int, stdout: str, stderr: str) -> bool:
     if _IMPORT_FAILURE_MARKER in combined:
         return False
     return _IMPORT_SUCCESS_RE.search(combined) is not None
+
+
+def _same_json(expected: Any, actual: Any) -> bool:
+    # JSON numbers have no integer/float distinction, but Python bools compare as integers.
+    if isinstance(expected, bool) or isinstance(actual, bool):
+        return expected is actual
+    if isinstance(expected, dict) and isinstance(actual, dict):
+        return expected.keys() == actual.keys() and all(
+            _same_json(value, actual[key]) for key, value in expected.items()
+        )
+    if isinstance(expected, list) and isinstance(actual, list):
+        return len(expected) == len(actual) and all(
+            _same_json(before, after) for before, after in zip(expected, actual)
+        )
+    return expected == actual
+
+
+def _node_execution_fields(node: dict[str, Any], *, include_id: bool) -> dict[str, Any]:
+    fields = dict(node)
+    if not include_id:
+        fields.pop("id", None)
+    credentials = fields.get("credentials")
+    if isinstance(credentials, dict):
+        # n8n refreshes the database display name even when it keeps the approved ID.
+        fields["credentials"] = {
+            cred_type: {key: value for key, value in ref.items() if key != "name"}
+            if isinstance(ref, dict) and isinstance(ref.get("id"), str) and ref["id"]
+            else ref
+            for cred_type, ref in credentials.items()
+        }
+    return fields
+
+
+def _matches_imported_workflow(expected: dict[str, Any], export: str) -> bool:
+    workflows = json.loads(export)
+    if not isinstance(workflows, list) or len(workflows) != 1:
+        return False
+    actual = workflows[0]
+    if (
+        not isinstance(actual, dict)
+        or actual.get("active") is not False
+        or actual.get("activeVersionId") is not None
+    ):
+        return False
+
+    for key in ("id", "name", "settings", "connections"):
+        if not _same_json(expected.get(key), actual.get(key)):
+            return False
+    for key in ("staticData", "pinData"):
+        # n8n can export an absent data column as null or an empty object.
+        before, after = expected.get(key), actual.get(key)
+        if before is None:
+            before = {}
+        if after is None:
+            after = {}
+        if not _same_json(before, after):
+            return False
+
+    expected_nodes = expected.get("nodes")
+    actual_nodes = actual.get("nodes")
+    if (
+        not isinstance(expected_nodes, list)
+        or not isinstance(actual_nodes, list)
+        or len(expected_nodes) != len(actual_nodes)
+    ):
+        return False
+    for before, after in zip(expected_nodes, actual_nodes):
+        if not isinstance(before, dict) or not isinstance(after, dict):
+            return False
+        # n8n assigns missing node IDs during import.
+        include_id = bool(before.get("id"))
+        if not _same_json(
+            _node_execution_fields(before, include_id=include_id),
+            _node_execution_fields(after, include_id=include_id),
+        ):
+            return False
+    return True
 
 
 def _has_execute_failure_marker(stdout: str, stderr: str) -> bool:
@@ -886,10 +964,12 @@ def execute_workflow_in_container(
     lock_timeout_seconds: float | None = None,
     temp_prefix: str = "teachonce-trial",
 ) -> DockerExecutionResult:
-    """Lock, copy, chown, import, execute, and clean up one workflow in an n8n container."""
+    """Lock, import, verify, execute, and clean up one inactive n8n workflow."""
     validate_container_name(container)
     if isinstance(timeout_seconds, bool) or timeout_seconds < MIN_TRIAL_TIMEOUT_SECONDS:
         raise TrialSafetyError("invalid_timeout")
+    if workflow.get("id") != workflow_id or workflow.get("active") is not False:
+        return DockerExecutionResult(stage="setup", status="failed")
 
     cmd_runner = runner or _default_run_command
     inner_timeout = container_timeout_seconds(timeout_seconds)
@@ -901,12 +981,14 @@ def execute_workflow_in_container(
         stage: Literal["setup", "import", "execute"] = "setup"
         host_path: str | None = None
         container_path = f"/tmp/{temp_prefix}-{uuid.uuid4().hex}.json"
+        export_path = f"{container_path}.export"
         try:
+            workflow_json = json.dumps(workflow, sort_keys=True, separators=(",", ":"))
             with tempfile.NamedTemporaryFile(
                 mode="w", encoding="utf-8", suffix=".json", delete=False
             ) as tmp:
-                json.dump(workflow, tmp, sort_keys=True, separators=(",", ":"))
                 host_path = tmp.name
+                tmp.write(workflow_json)
 
             cp_rc, _, _ = _invoke_command(
                 cmd_runner,
@@ -967,6 +1049,40 @@ def execute_workflow_in_container(
                     stderr=imp_err,
                 )
 
+            try:
+                # The CLI can repair credential references during import. Read back the
+                # saved draft while still holding the container lock, before any execution.
+                # A private file keeps CLI log lines separate from the JSON read-back.
+                export_rc, export_json, export_err = _invoke_command(
+                    cmd_runner,
+                    [
+                        "docker",
+                        "exec",
+                        container,
+                        "timeout",
+                        "-k",
+                        str(CONTAINER_KILL_GRACE_SECONDS),
+                        str(container_timeout_seconds(SETUP_TIMEOUT_SECONDS)),
+                        "sh",
+                        "-c",
+                        'output=$1; shift; umask 077; n8n "$@" --output="$output" >&2 && cat "$output"',
+                        "sh",
+                        export_path,
+                        "export:workflow",
+                        f"--id={workflow_id}",
+                    ],
+                    timeout=SETUP_TIMEOUT_SECONDS,
+                )
+                verified = (
+                    export_rc == 0
+                    and _EXPORT_FAILURE_MARKER not in export_err
+                    and _matches_imported_workflow(json.loads(workflow_json), export_json)
+                )
+            except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
+                verified = False
+            if not verified:
+                return DockerExecutionResult(stage="import", status="failed")
+
             stage = "execute"
             exec_rc, exec_out, exec_err = _invoke_command(
                 cmd_runner,
@@ -1016,6 +1132,7 @@ def execute_workflow_in_container(
                         "rm",
                         "-f",
                         container_path,
+                        export_path,
                     ],
                     timeout=CLEANUP_TIMEOUT_SECONDS,
                 )
