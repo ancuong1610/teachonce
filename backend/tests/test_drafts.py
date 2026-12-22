@@ -727,3 +727,24 @@ def test_get_draft_provider_failure_ends_in_failed(env, monkeypatch, task_kind):
     assert doc["error"]["code"] == "provider_error"
     if task_kind == "trial":
         assert doc["error"]["message"] == TRIAL_PROVIDER_ERROR_MESSAGE
+
+
+@pytest.mark.parametrize(
+    "status,failed_from,expected",
+    [
+        ("failed", "testing", True),
+        ("failed", "drafting", False),
+        ("failed", None, False),
+        ("testing", "testing", False),
+        ("tested", None, False),
+        ("ready", None, False),
+    ],
+)
+def test_can_retry_trial_flag(status, failed_from, expected):
+    from app.drafts import _serialize_draft
+
+    doc = {
+        "draftId": "d", "revision": 1, "status": status, "goal": "g", "steps": [],
+        "questions": [], "trialResult": None, "error": None, "failedFrom": failed_from,
+    }
+    assert _serialize_draft(doc)["canRetryTrial"] is expected

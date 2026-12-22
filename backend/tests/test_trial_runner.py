@@ -1193,3 +1193,137 @@ def test_two_trials_at_once_are_serialized_per_container_and_blocked_per_draft()
         release.set()
         t1.join()
     assert same_errors == []
+
+
+_EXPECTED_IDS = dict(
+    expected_workbook_id="wb-TEST-SECRETID-789",
+    expected_worksheet_id="ws-1",
+    expected_gmail_credential_id="cred-gmail-SECRETID-123",
+    expected_excel_credential_id="cred-excel-SECRETID-456",
+)
+
+
+def test_prepare_drops_every_setting_outside_allowlist():
+    original = _valid_trial_workflow()
+    original["settings"] = {
+        "executionOrder": "v1",
+        "errorWorkflow": "other_workflow_id",
+        "callerPolicy": "any",
+        "executionTimeout": 99,
+        "saveManualExecutions": True,
+    }
+    prepared = trial_runner.prepare_trial_workflow(
+        original, workflow_id=trial_runner.trial_workflow_id("d")
+    )
+    assert set(prepared["settings"]) <= trial_runner.ALLOWED_TRIAL_SETTING_KEYS
+    assert "errorWorkflow" not in prepared["settings"]
+    assert prepared["settings"]["saveManualExecutions"] is False
+    assert prepared["settings"]["executionOrder"] == "v1"
+    trial_runner.validate_trial_workflow(prepared, **_EXPECTED_IDS)
+
+
+@pytest.mark.parametrize("key", ["errorWorkflow", "callerPolicy", "executionTimeout", "unknown"])
+def test_validate_rejects_non_allowlisted_setting(key):
+    wf = _valid_trial_workflow()
+    wf["settings"][key] = "x"
+    with pytest.raises(trial_runner.TrialSafetyError) as exc_info:
+        trial_runner.validate_trial_workflow(wf, **_EXPECTED_IDS)
+    assert exc_info.value.code == "disallowed_setting"
+
+
+def test_validate_rejects_empty_expected_credential_ids():
+    wf = _valid_trial_workflow()
+    wf["nodes"][1]["credentials"] = {"gmailOAuth2": {"id": ""}}
+    wf["nodes"][2]["credentials"] = {"microsoftExcelOAuth2Api": {"id": ""}}
+    with pytest.raises(trial_runner.TrialSafetyError) as exc_info:
+        trial_runner.validate_trial_workflow(
+            wf,
+            expected_workbook_id="wb-TEST-SECRETID-789",
+            expected_worksheet_id="ws-1",
+            expected_gmail_credential_id="",
+            expected_excel_credential_id="",
+        )
+    assert exc_info.value.code == "disallowed_credential"
+    # missing (None) expected ids are rejected too
+    with pytest.raises(trial_runner.TrialSafetyError):
+        trial_runner.validate_trial_workflow(
+            wf, expected_workbook_id="wb-TEST-SECRETID-789", expected_worksheet_id="ws-1"
+        )
+
+
+@pytest.mark.parametrize("bad", ["", None, "other", 5])
+def test_validate_rejects_bad_workflow_credential_id(bad):
+    wf = _valid_trial_workflow()
+    wf["nodes"][1]["credentials"] = {"gmailOAuth2": {"id": bad}}
+    with pytest.raises(trial_runner.TrialSafetyError) as exc_info:
+        trial_runner.validate_trial_workflow(wf, **_EXPECTED_IDS)
+    assert exc_info.value.code == "disallowed_credential"
+
+
+def test_validate_accepts_matching_credential_ids():
+    wf = _valid_trial_workflow()
+    wf["nodes"][1]["credentials"] = {"gmailOAuth2": {"id": "cred-gmail-SECRETID-123"}}
+    wf["nodes"][2]["credentials"] = {"microsoftExcelOAuth2Api": {"id": "cred-excel-SECRETID-456"}}
+    trial_runner.validate_trial_workflow(wf, **_EXPECTED_IDS)
+
+
+@pytest.mark.parametrize("field", ["workbook", "worksheet"])
+@pytest.mark.parametrize(
+    "locator",
+    [
+        {"__rl": True, "mode": "list", "value": "SAME"},
+        {"__rl": True, "mode": "url", "value": "SAME"},
+        {"mode": "id", "value": "SAME"},
+        {"__rl": False, "mode": "id", "value": "SAME"},
+        {"__rl": "true", "mode": "id", "value": "SAME"},
+        {"__rl": True, "value": "SAME"},
+    ],
+)
+def test_validate_rejects_excel_locator_not_literal_id(field, locator):
+    wf = _valid_trial_workflow()
+    expected = _EXPECTED_IDS["expected_workbook_id" if field == "workbook" else "expected_worksheet_id"]
+    wf["nodes"][2]["parameters"][field] = {**locator, "value": expected}
+    with pytest.raises(trial_runner.TrialSafetyError) as exc_info:
+        trial_runner.validate_trial_workflow(wf, **_EXPECTED_IDS)
+    assert exc_info.value.code == f"{field}_mismatch"
+
+
+@pytest.mark.parametrize("bad_id", ["", "=wb-TEST-SECRETID-789", "={{ $json.id }}"])
+def test_validate_rejects_empty_or_expression_expected_excel_ids(bad_id):
+    wf = _valid_trial_workflow(workbook_id=bad_id)
+    with pytest.raises(trial_runner.TrialSafetyError) as exc_info:
+        trial_runner.validate_trial_workflow(wf, **{**_EXPECTED_IDS, "expected_workbook_id": bad_id})
+    assert exc_info.value.code == "workbook_mismatch"
+    wf = _valid_trial_workflow()
+    wf["nodes"][2]["parameters"]["worksheet"]["value"] = bad_id
+    with pytest.raises(trial_runner.TrialSafetyError) as exc_info:
+        trial_runner.validate_trial_workflow(wf, **{**_EXPECTED_IDS, "expected_worksheet_id": bad_id})
+    assert exc_info.value.code == "worksheet_mismatch"
+
+
+def test_real_pipeline_workflow_passes_hardened_validation(monkeypatch):
+    PLAN_RESPONSE, DeterministicExcelModel, ExcelReviewMcp = _load_ai_test_helpers()
+    from teachonce_ai import drafting
+
+    _configure_trial_settings(monkeypatch)
+    model = DeterministicExcelModel(_ready_plan(PLAN_RESPONSE))
+    deps = replace(drafting.load_drafting_dependencies("gmail-to-excel", model=model), mcp=ExcelReviewMcp())
+    runner = FakeDockerRunner({"returncode": 0, "stdout": "", "stderr": ""})
+    provider = ai_provider.AiDraftProvider(dependencies=deps, trial_runner=runner)
+
+    from app.packet import build_packet
+    from app.recordings import RecordedSession
+
+    packet = build_packet(RecordedSession.model_validate(_make_approved_session()), RECORDING_ID)
+    draft_res = provider.create_draft(packet, draft_id="draft_real_validate")
+    provider.run_trial(draft_res.state, confirmation={"confirmed": True})
+
+    assert runner.captured_workflows, "workflow must reach import, i.e. pass validation"
+    wf = runner.captured_workflows[0]
+    assert set(wf["settings"]) <= trial_runner.ALLOWED_TRIAL_SETTING_KEYS
+    excel = [n for n in wf["nodes"] if n["type"] == "n8n-nodes-base.microsoftExcel"]
+    assert excel
+    for node in excel:
+        for field in ("workbook", "worksheet"):
+            assert node["parameters"][field]["mode"] == "id"
+            assert node["parameters"][field]["__rl"] is True
