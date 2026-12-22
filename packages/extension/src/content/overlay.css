@@ -44,8 +44,8 @@
    inherits that instead of the product font. */
 .to-root,
 .to-root *,
-.to-show-fab,
-.to-show-fab *,
+.to-show-notch,
+.to-show-notch *,
 .to-countdown,
 .to-countdown *,
 .to-context-hint,
@@ -425,7 +425,7 @@
 
 .to-review:focus-visible,
 .to-hide:focus-visible,
-.to-show-fab:focus-visible {
+.to-show-notch:focus-visible {
   outline: none;
   box-shadow:
     0 0 0 2px #ffffff,
@@ -505,67 +505,61 @@
   color: var(--text);
 }
 
-/* ---------- Hidden corner button ---------- */
+/* ---------- Hidden bottom-centre notch ---------- */
 
-.to-show-fab {
+.to-show-notch {
   position: fixed;
-  right: 20px;
-  bottom: 20px;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
   z-index: 2147483647;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  min-width: 44px;
-  height: 44px;
-  padding: 0 12px;
-  border-radius: 999px;
-  border: 1px solid var(--surface-border);
-  background: var(--surface);
-  -webkit-backdrop-filter: blur(16px) saturate(1.4);
-  backdrop-filter: blur(16px) saturate(1.4);
-  box-shadow:
-    0 4px 12px rgba(97, 122, 173, 0.16),
-    0 12px 28px rgba(20, 26, 41, 0.24),
-    inset 0 1px 0 rgba(255, 255, 255, 0.92);
-  color: var(--text);
-  font-size: 12px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  transition:
-    transform var(--fast) var(--ease-out),
-    box-shadow var(--fast) var(--ease-out);
-}
-
-.to-show-fab:not([data-live]) {
-  width: 44px;
+  gap: 5px;
+  width: 72px;
+  height: 12px;
   padding: 0;
+  border: 0;
+  border-radius: 10px 10px 0 0;
+  background: rgba(20, 23, 28, 0.92);
+  color: #ffffff;
+  opacity: 0.42;
+  cursor: pointer;
+  overflow: hidden;
+  transition:
+    height var(--fast) var(--ease-out),
+    opacity var(--fast) var(--ease-out);
 }
 
-.to-show-fab[data-live] {
-  border-color: rgba(217, 45, 54, 0.35);
-  background: var(--rec-bg);
-  color: var(--rec);
+.to-show-notch:hover,
+.to-show-notch:focus-visible {
+  height: 28px;
+  opacity: 1;
 }
 
-.to-show-fab:hover {
-  transform: translateY(-1px);
-  box-shadow:
-    0 6px 16px rgba(97, 122, 173, 0.2),
-    0 16px 34px rgba(20, 26, 41, 0.28),
-    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+.to-notch-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--rec);
+  flex: none;
 }
 
-.to-show-glyph {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--ink);
+.to-notch-chevron {
+  width: 0;
+  height: 14px;
+  opacity: 0;
+  flex: none;
+  transition:
+    width var(--fast) var(--ease-out),
+    opacity var(--fast) var(--ease-out);
 }
 
-.to-show-time {
-  white-space: nowrap;
+.to-show-notch:hover .to-notch-chevron,
+.to-show-notch:focus-visible .to-notch-chevron {
+  width: 14px;
+  opacity: 1;
 }
 
 /* Start Hover 27:20 */
@@ -646,7 +640,7 @@
     rgba(255, 255, 255, 0) 70%
   );
   pointer-events: none;
-  animation: to-halo 700ms var(--ease-out) backwards;
+  animation: to-halo 500ms var(--ease-out) backwards;
 }
 
 @keyframes to-halo {
@@ -662,7 +656,7 @@
   }
 }
 
-/* A thin ring around the numeral that drains over each 700ms tick. */
+/* A thin ring around the numeral that drains over each 500ms tick. */
 .to-count-track,
 .to-count-progress {
   fill: none;
@@ -679,7 +673,7 @@
   stroke-dasharray: 100;
   stroke-dashoffset: 0;
   filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.45));
-  animation: to-drain 700ms linear forwards;
+  animation: to-drain 500ms linear forwards;
 }
 
 @keyframes to-drain {
@@ -698,9 +692,9 @@
   transform-box: view-box;
   transform-origin: 50% 50%;
   /* Each numeral settles in from slightly larger — keyed per number. Each one
-     is on screen for 700ms, so the entrance must be short and never start
-     invisible: at 520ms from opacity 0 the "2" spent most of its life faint. */
-  animation: to-tick 260ms var(--spring) backwards;
+     is on screen for 500ms, so the entrance must be short and never start
+     invisible. */
+  animation: to-tick 200ms var(--spring) backwards;
 }
 
 @keyframes to-tick {
@@ -857,33 +851,6 @@
   }
 }
 
-/* ---------- home slot while dragging ---------- */
-
-.to-home {
-  position: fixed;
-  left: 50%;
-  top: 14px;
-  height: 72px;
-  z-index: 2147483646;
-  transform: translateX(-50%);
-  border: 1.5px dashed rgba(32, 35, 40, 0.28);
-  border-radius: 22px;
-  background: rgba(255, 255, 255, 0.16);
-  pointer-events: none;
-  animation: to-fade 160ms var(--ease-out) backwards;
-  transition:
-    border-color var(--fast) var(--ease-out),
-    background var(--fast) var(--ease-out),
-    transform var(--standard) var(--spring);
-}
-
-.to-home[data-near] {
-  border-style: solid;
-  border-color: rgba(32, 35, 40, 0.5);
-  background: rgba(255, 255, 255, 0.42);
-  transform: translateX(-50%) scale(1.03);
-}
-
 /* ---------- motion preferences for everything above ---------- */
 
 @media (prefers-reduced-motion: reduce) {
@@ -897,11 +864,9 @@
   .to-toast {
     animation: none;
   }
-  .to-show-fab {
-    transition-duration: 1ms;
-  }
-  .to-show-fab:hover {
-    transform: none;
+  .to-show-notch,
+  .to-notch-chevron {
+    transition: none;
   }
   /* Still says "recording", without moving. */
   .to-bar[data-state="live"]::after {
@@ -914,17 +879,13 @@
   .to-root[data-dragging] .to-bar {
     transform: none;
   }
-  .to-grip,
-  .to-home {
+  .to-grip {
     transition-duration: 1ms;
   }
   .to-flash,
   .to-action[data-confirmed]::after,
   .to-rec-dot::after {
     display: none;
-  }
-  .to-home {
-    animation: none;
   }
   /* A static full ring: the numeral already says how long is left. */
   .to-count-progress {

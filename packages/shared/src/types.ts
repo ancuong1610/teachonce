@@ -274,6 +274,7 @@ export type ExtensionMessage =
   | { type: "TEACHONCE_STOP" }
   | { type: "TEACHONCE_PHASE_CUT" }
   | { type: "TEACHONCE_CAPTURE" }
+  | { type: "TEACHONCE_AUTO_CAPTURE_HINT"; trigger: "click" | "enter" }
   | { type: "TEACHONCE_RENAME_PHASE"; id: string; title: string }
   | { type: "TEACHONCE_UPLOAD_SESSION"; sessionId: string }
   | { type: "TEACHONCE_QUERY_STATE" }

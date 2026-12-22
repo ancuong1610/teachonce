@@ -646,7 +646,7 @@ try {
   assert(bodyText.includes("Nothing has been sent yet."));
   assert(
     bodyText.includes(
-      "Page text such as emails is not sent. Button names and your screenshots are.",
+      "Check your screenshots and cover anything private before sending.",
     ),
   );
   assert(

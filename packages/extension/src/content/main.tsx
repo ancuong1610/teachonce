@@ -1,6 +1,7 @@
 import { createRoot, type Root } from "react-dom/client";
 
 import { DASHBOARD_ORIGIN } from "../config";
+import type { ExtensionMessage } from "@teachonce/shared";
 import { FrameRecorder } from "./frameRecorder";
 import overlayCss from "./overlay.css?inline";
 import { Overlay } from "./Overlay";
@@ -65,6 +66,42 @@ function mountOverlay(): void {
   overlayRoot.render(<Overlay />);
 }
 
+function isOverlayEventTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Node)) return false;
+  const host = document.getElementById("teachonce-overlay-host");
+  if (!host) return false;
+  if (host === target || host.contains(target)) return true;
+  const root = target.getRootNode?.();
+  return Boolean(root instanceof ShadowRoot && root.host === host);
+}
+
+function installDashboardAutoCaptureHints(): void {
+  const sendHint = (trigger: "click" | "enter") => {
+    void chrome.runtime
+      ?.sendMessage({
+        type: "TEACHONCE_AUTO_CAPTURE_HINT",
+        trigger,
+      } satisfies ExtensionMessage)
+      ?.catch(() => undefined);
+  };
+  window.addEventListener(
+    "click",
+    (e) => {
+      if (!e.isTrusted || isOverlayEventTarget(e.target)) return;
+      sendHint("click");
+    },
+    true,
+  );
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      if (!e.isTrusted || e.key !== "Enter" || isOverlayEventTarget(e.target)) return;
+      sendHint("enter");
+    },
+    true,
+  );
+}
+
 function boot(): void {
   const g = globalThis as { __teachonceFrameBooted?: boolean };
   if (g.__teachonceFrameBooted) return;
@@ -73,6 +110,7 @@ function boot(): void {
   const isTopFrame = window === window.top;
   if (isTopFrame && window.location.origin === DASHBOARD_ORIGIN) {
     runHandoffBridge();
+    installDashboardAutoCaptureHints();
     mountOverlay();
     return;
   }

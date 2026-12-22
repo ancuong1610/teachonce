@@ -15,7 +15,6 @@ import {
 } from "@teachonce/shared";
 
 import {
-  DASHBOARD_ORIGIN,
   PENDING_WORKFLOW_KEY,
   SAVED_SESSION_ID_KEY,
   SEND_STATE_STORAGE_KEY,
@@ -113,6 +112,44 @@ function inkCentre(text: string) {
           y: c + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2,
           anchor: "start",
         };
+        if (text === "1") {
+          // The serif/flag at the top-left pulls the bounding box left of the
+          // stem. Sample the horizontal row at the digit's vertical midpoint
+          // where only the stem exists, and centre that stem on c.
+          const w = Math.ceil(COUNT_SIZE);
+          const h = Math.ceil(COUNT_SIZE);
+          const sample = document.createElement("canvas");
+          sample.width = w;
+          sample.height = h;
+          const pctx = sample.getContext("2d");
+          if (pctx) {
+            pctx.font = `400 ${COUNT_SIZE}px ${COUNT_FONT}`;
+            pctx.fillStyle = "#000";
+            const drawX = w * 0.25;
+            const drawY = h * 0.85;
+            pctx.fillText(text, drawX, drawY);
+            const midY = Math.round(
+              drawY - (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2,
+            );
+            const row = pctx.getImageData(0, midY, w, 1).data;
+            let minX = w;
+            let maxX = -1;
+            for (let x = 0; x < w; x += 1) {
+              if (row[x * 4 + 3] > 128) {
+                if (x < minX) minX = x;
+                if (x > maxX) maxX = x;
+              }
+            }
+            if (maxX >= minX) {
+              const stemOffset = (minX + maxX) / 2 - drawX;
+              pos = {
+                x: c - stemOffset,
+                y: c + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2,
+                anchor: "start",
+              };
+            }
+          }
+        }
       }
     }
   } catch {
@@ -152,7 +189,6 @@ export function Overlay() {
   const toastToken = useRef(0);
   /* Shutter flash after a successful capture. */
   const [flash, setFlash] = useState(0);
-  const isDashboard = window.location.origin === DASHBOARD_ORIGIN;
   /* Toolbar hidden flag (synced across tabs via storage). Wait until the
      stored flag has been read before rendering the bar or corner button. */
   const [hidden, setHidden] = useState(false);
@@ -289,7 +325,7 @@ export function Overlay() {
     }
   }, []);
 
-  /** 3b: ~700 ms per numeral, Esc cancels, then recording begins. */
+  /** 3b: ~500 ms per numeral, Esc cancels, then recording begins. */
   const startWithCountdown = useCallback(
     async (workflowName?: string) => {
       if (state.status !== "idle") return;
@@ -297,7 +333,7 @@ export function Overlay() {
       for (let n = 3; n >= 1; n -= 1) {
         if (token !== preToken.current) return;
         setPreCount(n);
-        await new Promise((r) => window.setTimeout(r, 700));
+        await new Promise((r) => window.setTimeout(r, 500));
       }
       if (token !== preToken.current) return;
       setPreCount(null);
@@ -332,7 +368,6 @@ export function Overlay() {
   }, [flashConfirm]);
 
   const capture = useCallback(async () => {
-    if (isDashboard) return;
     const host = document.getElementById(OVERLAY_HOST_ID);
     if (host) host.style.setProperty("visibility", "hidden", "important");
     try {
@@ -349,7 +384,7 @@ export function Overlay() {
     } finally {
       if (host) host.style.setProperty("visibility", "visible", "important");
     }
-  }, [flashConfirm, isDashboard]);
+  }, [flashConfirm]);
 
   const rename = useCallback((id: string, title: string) => {
     void chrome.runtime
@@ -581,11 +616,11 @@ export function Overlay() {
     posRef.current = next;
     setPos(next);
 
-    /* The bar leans a few degrees into a fast sideways drag and rights itself
+    /* The bar leans subtly into a fast sideways drag and rights itself
        when the pointer rests, so it feels carried rather than teleported. */
     d.tilt = Math.max(
-      -2.5,
-      Math.min(2.5, d.tilt * 0.6 + (e.clientX - d.lastX) * 0.2),
+      -1.25,
+      Math.min(1.25, d.tilt * 0.6 + (e.clientX - d.lastX) * 0.1),
     );
     d.lastX = e.clientX;
     setTilt(d.tilt);
@@ -730,17 +765,6 @@ export function Overlay() {
         />
       )}
 
-      {/* While dragging, the home slot shows where the toolbar belongs and
-          firms up when a drop there would snap it back. */}
-      {dragging && (
-        <div
-          className="to-home"
-          data-near={isNearHome(pos) || undefined}
-          style={{ width: barWidth }}
-          aria-hidden="true"
-        />
-      )}
-
       <span className="to-sr" aria-live="polite" aria-atomic="true">
         {announcement}
       </span>
@@ -748,22 +772,27 @@ export function Overlay() {
       {hiddenLoaded && (hidden ? (
         <button
           type="button"
-          className="to-show-fab"
+          className="to-show-notch"
           data-live={live || undefined}
           aria-label="Show TeachOnce toolbar"
           title="Show TeachOnce toolbar"
           onClick={() => setToolbarHidden(false)}
         >
-          {live ? (
-            <>
-              <span className="to-rec-dot" aria-hidden="true" />
-              <span className="to-show-time">{fmtElapsed(state.startedAt)}</span>
-            </>
-          ) : (
-            <span className="to-show-glyph" aria-hidden="true">
-              <Icon name="record" size={16} />
-            </span>
-          )}
+          {live && <span className="to-notch-dot" aria-hidden="true" />}
+          <svg
+            className="to-notch-chevron"
+            width="14"
+            height="14"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M4 10l4-4 4 4" />
+          </svg>
         </button>
       ) : (
         <div
@@ -832,13 +861,11 @@ export function Overlay() {
               data-confirmed={captureConfirmed || undefined}
               data-failed={shotFailed || undefined}
               onClick={() => void capture()}
-              disabled={!live || isDashboard}
+              disabled={!live}
               title={
-                isDashboard
-                  ? "Screenshots of TeachOnce itself are not taken"
-                  : shotFailed
-                    ? "Bring this tab to the front, then take the screenshot again."
-                    : "Take a screenshot for the current step"
+                shotFailed
+                  ? "Bring this tab to the front, then take the screenshot again."
+                  : "Take a screenshot for the current step"
               }
             >
               <Icon
@@ -884,7 +911,7 @@ export function Overlay() {
               type="button"
               className="to-hide"
               aria-label="Hide TeachOnce toolbar"
-              title="Hide toolbar to the bottom right corner"
+              title="Hide toolbar to the bottom"
               onClick={() => setToolbarHidden(true)}
             >
               Hide

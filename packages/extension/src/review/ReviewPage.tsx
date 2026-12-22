@@ -75,6 +75,7 @@ export function ReviewPage() {
   const [workflowName, setWorkflowName] = useState("");
   const [taskDescription, setTaskDescription] = useState("");
   const [redactions, setRedactions] = useState<Record<string, CensorRegion[]>>({});
+  const [removedCaptureIds, setRemovedCaptureIds] = useState<Set<string>>(() => new Set());
   const [availableLabels, setAvailableLabels] = useState<string[]>([]);
   const [removedLabels, setRemovedLabels] = useState<Set<string>>(() => new Set());
   const [active, setActive] = useState<ActiveCapture | null>(null);
@@ -138,6 +139,7 @@ export function ReviewPage() {
         }
 
         setSession(loaded.session);
+        setRemovedCaptureIds(new Set());
         setStreams(loaded.streams);
         setCaptureMetaById(loaded.captureMetaById);
         setCustomEvents(loaded.recording.customEvents ?? []);
@@ -186,17 +188,27 @@ export function ReviewPage() {
     return () => window.clearInterval(id);
   }, [sendState]);
 
+  const keptCaptures = useMemo(() => {
+    if (!session) return [];
+    return session.captures.filter((c) => !removedCaptureIds.has(c.id));
+  }, [session, removedCaptureIds]);
+
+  const keptSession = useMemo(() => {
+    if (!session) return null;
+    return { ...session, captures: keptCaptures };
+  }, [session, keptCaptures]);
+
   const phaseGroups = useMemo(() => {
     if (!session) return [];
     return session.phases.map((p, i) => {
-      const captures = session.captures.filter((c) => c.phaseId === p.id);
+      const captures = keptCaptures.filter((c) => c.phaseId === p.id);
       return {
         phase: p,
         index: i + 1,
         captures,
       };
     });
-  }, [session]);
+  }, [session, keptCaptures]);
 
   const activeGroup = useMemo(() => {
     if (!active) return null;
@@ -208,15 +220,15 @@ export function ReviewPage() {
     return activeGroup.captures[active.captureIndex] ?? null;
   }, [active, activeGroup]);
 
-  // Recompute visible button names whenever the session or masks change.
+  // Recompute visible button names whenever the session, kept captures, or masks change.
   useEffect(() => {
-    if (!session) {
+    if (!keptSession) {
       setAvailableLabels([]);
       return;
     }
     let cancelled = false;
     void computeVisibleLabelsMultiStreamInBrowser(
-      session,
+      keptSession,
       streams,
       captureMetaById,
       redactions,
@@ -231,7 +243,19 @@ export function ReviewPage() {
     return () => {
       cancelled = true;
     };
-  }, [session, streams, captureMetaById, redactions, customEvents]);
+  }, [keptSession, streams, captureMetaById, redactions, customEvents]);
+
+  const handleRemoveCapture = useCallback((captureId: string) => {
+    setRemovedCaptureIds((prev) => {
+      const next = new Set(prev);
+      next.add(captureId);
+      return next;
+    });
+    setActive((prev) => {
+      if (!prev) return null;
+      return null;
+    });
+  }, []);
 
   const visibleLabels = useMemo(
     () => availableLabels.filter((label) => !removedLabels.has(label)),
@@ -246,14 +270,16 @@ export function ReviewPage() {
     });
   }, []);
 
-  const totalMasks = useMemo(
-    () =>
-      Object.values(redactions).reduce(
-        (sum, list) => sum + list.filter((r) => r.w > 0 && r.h > 0).length,
-        0,
-      ),
-    [redactions],
-  );
+  const totalMasks = useMemo(() => {
+    const keptIds = new Set(keptCaptures.map((c) => c.id));
+    return Object.entries(redactions).reduce(
+      (sum, [id, list]) =>
+        keptIds.has(id)
+          ? sum + list.filter((r) => r.w > 0 && r.h > 0).length
+          : sum,
+      0,
+    );
+  }, [keptCaptures, redactions]);
 
   const isBusy = cleaning || sendState.phase === "sending";
   const isSent = Boolean(sentSnapshot) || sendState.phase === "sent";
@@ -297,6 +323,7 @@ export function ReviewPage() {
     const sessionToClean: RecordedSession = {
       ...session,
       workflowName: trimmedName,
+      captures: keptCaptures,
     };
 
     let cleaned: RecordedSession;
@@ -381,7 +408,7 @@ export function ReviewPage() {
     } finally {
       if (timer !== undefined) window.clearTimeout(timer);
     }
-  }, [session, isBusy, redactions, workflowName, taskDescription, removedLabels, streams, captureMetaById, customEvents]);
+  }, [session, keptCaptures, isBusy, redactions, workflowName, taskDescription, removedLabels, streams, captureMetaById, customEvents]);
 
   const handleDownloadCleaned = useCallback(async () => {
     setDownloadError(null);
@@ -521,8 +548,8 @@ export function ReviewPage() {
           <span>3 Send</span>
         </p>
         <p className={styles.subtitle}>
-          <strong>Nothing has been sent yet.</strong> Page text such as emails is not
-          sent. Button names and your screenshots are.
+          <strong>Nothing has been sent yet.</strong> Check your screenshots and
+          cover anything private before sending.
         </p>
       </header>
 
@@ -562,14 +589,14 @@ export function ReviewPage() {
           </h2>
           <span className={styles.meta}>
             {plural(session.phases.length, "step")} ·{" "}
-            {plural(session.captures.length, "screenshot")}
+            {plural(keptCaptures.length, "screenshot")}
             {totalMasks > 0 ? ` · ${plural(totalMasks, "redaction mask")}` : ""}
           </span>
         </div>
 
-        {session.captures.length === 0 && (
+        {keptCaptures.length === 0 && (
           <p className={styles.noCapturesBanner}>
-            No screenshots. They are taken only when you press Screenshot on the toolbar while recording. You can send without them.
+            No screenshots for this recording. Screenshots are captured automatically while you record (and skipped on password screens), or when you click Screenshot. You can still send without them.
           </p>
         )}
 
@@ -591,21 +618,34 @@ export function ReviewPage() {
                     const count = capRegions.length;
                     return (
                       <div key={cap.id} className={styles.thumbItem}>
-                        <EvidenceThumbnail
-                          src={cap.thumb}
-                          redacted={count > 0}
-                          regions={capRegions}
-                          label={`Step ${index} · ${phase.title}, image ${ci + 1}${
-                            count > 0 ? ` (${plural(count, "mask")} applied)` : ""
-                          }`}
-                          onClick={() =>
-                            openInspector(phase.id, index, phase.title, ci)
-                          }
-                        />
-                        <span className={styles.thumbCaption}>
-                          Image {ci + 1}
-                          {count > 0 ? ` · ${plural(count, "mask")}` : " · Click to censor"}
-                        </span>
+                        <div className={styles.thumbFrame}>
+                          <EvidenceThumbnail
+                            src={cap.thumb}
+                            redacted={count > 0}
+                            regions={capRegions}
+                            label={`Step ${index} · ${phase.title}, image ${ci + 1}${
+                              count > 0 ? ` (${plural(count, "mask")} applied)` : ""
+                            }`}
+                            onClick={() =>
+                              openInspector(phase.id, index, phase.title, ci)
+                            }
+                          />
+                        </div>
+                        <div className={styles.thumbMeta}>
+                          <span className={styles.thumbCaption}>
+                            Image {ci + 1}
+                            {count > 0 ? ` · ${plural(count, "mask")}` : " · Click to censor"}
+                          </span>
+                          <button
+                            type="button"
+                            className={styles.thumbRemove}
+                            aria-label={`Remove image ${ci + 1} from step ${index}`}
+                            disabled={isBusy}
+                            onClick={() => handleRemoveCapture(cap.id)}
+                          >
+                            Remove
+                          </button>
+                        </div>
                       </div>
                     );
                   })}
@@ -617,15 +657,18 @@ export function ReviewPage() {
       </section>
 
       <section className={styles.section}>
-        <details className={styles.details}>
-          <summary className={styles.detailsSummary}>
-            What else is sent: {visibleLabels.length}{" "}
-            {visibleLabels.length === 1 ? "button name" : "button names"} (optional check)
-          </summary>
-          <div className={styles.detailsBody}>
-            {visibleLabels.length === 0 ? (
-              <p className={styles.noCaptures}>No button names will be sent.</p>
-            ) : (
+        <p className={styles.alsoSent}>
+          Also sent: what you clicked and typed into (not what you typed) and in
+          what order, the website addresses, your task name and note. Text on
+          the pages is removed from the recording, but it can still be seen in
+          screenshots.
+        </p>
+        {visibleLabels.length > 0 && (
+          <details className={styles.details}>
+            <summary className={styles.detailsSummary}>
+              Button names ({visibleLabels.length}) — remove any you don&apos;t want sent
+            </summary>
+            <div className={styles.detailsBody}>
               <ul className={styles.labelList}>
                 {visibleLabels.map((label) => (
                   <li key={label} className={styles.labelChip}>
@@ -642,9 +685,9 @@ export function ReviewPage() {
                   </li>
                 ))}
               </ul>
-            )}
-          </div>
-        </details>
+            </div>
+          </details>
+        )}
       </section>
 
       {cleanError && (

@@ -32,9 +32,13 @@ interface MockEnv {
   createRecording: ReturnType<typeof vi.fn>;
   updateRecording: ReturnType<typeof vi.fn>;
   getActiveRecording: ReturnType<typeof vi.fn>;
+  addCapture: ReturnType<typeof vi.fn>;
   storageGet: ReturnType<typeof vi.fn>;
   storageSet: ReturnType<typeof vi.fn>;
   tabsQuery: ReturnType<typeof vi.fn>;
+  tabsGet: ReturnType<typeof vi.fn>;
+  captureVisibleTab: ReturnType<typeof vi.fn>;
+  windowsGet: ReturnType<typeof vi.fn>;
   executeScript: ReturnType<typeof vi.fn>;
 }
 
@@ -79,8 +83,18 @@ async function setupBackground(opts?: {
   });
 
   const sendMessageToTab = vi.fn(async () => ({ ok: true }));
-  const tabsQuery = vi.fn(async () => opts?.openTabs ?? [{ id: 1, url: "https://app.test/" }]);
-  const executeScript = vi.fn(async () => []);
+  const tabsQuery = vi.fn(async () => opts?.openTabs ?? [{ id: 1, windowId: 1, url: "https://app.test/", active: true }]);
+  const tabsGet = vi.fn(async (id: number) => ({
+    id,
+    windowId: 1,
+    url: "https://app.test/",
+    active: true,
+    width: 1280,
+    height: 720,
+  }));
+  const captureVisibleTab = vi.fn(async () => "data:image/jpeg;base64,AAAA");
+  const windowsGet = vi.fn(async (id: number) => ({ id, focused: true }));
+  const executeScript = vi.fn(async () => [{ result: false }]);
 
   vi.stubGlobal("chrome", {
     storage: {
@@ -114,10 +128,10 @@ async function setupBackground(opts?: {
       query: tabsQuery,
       sendMessage: sendMessageToTab,
       create: vi.fn(),
-      get: vi.fn(),
-      captureVisibleTab: vi.fn(),
+      get: tabsGet,
+      captureVisibleTab,
     },
-    windows: { get: vi.fn() },
+    windows: { get: windowsGet },
     scripting: { executeScript },
     sidePanel: { setPanelBehavior: vi.fn(async () => undefined) },
   });
@@ -152,10 +166,11 @@ async function setupBackground(opts?: {
 
   const getActiveRecording = vi.fn(async () => activeRec);
   const deleteRecording = vi.fn(async () => undefined);
+  const addCapture = vi.fn(async () => undefined);
 
   vi.doMock("./recordingDb", () => ({
     MAX_RECORDING_DURATION_MS: 60 * 60 * 1000,
-    addCapture: vi.fn(async () => undefined),
+    addCapture,
     appendStreamBatch,
     createRecording,
     deleteOtherRecordings: vi.fn(async () => undefined),
@@ -190,9 +205,13 @@ async function setupBackground(opts?: {
     createRecording,
     updateRecording,
     getActiveRecording,
+    addCapture,
     storageGet,
     storageSet,
     tabsQuery,
+    tabsGet,
+    captureVisibleTab,
+    windowsGet,
     executeScript,
   };
 }
@@ -406,11 +425,19 @@ describe("background audit fixes", () => {
     expect((env.storage[STATE_STORAGE_KEY] as { status?: string })?.status).toBe("idle");
   });
 
-  it("refuses TEACHONCE_CAPTURE and TEACHONCE_CAPTURE_SHOT on DASHBOARD_ORIGIN", async () => {
+  it("allows TEACHONCE_CAPTURE and TEACHONCE_CAPTURE_SHOT on DASHBOARD_ORIGIN", async () => {
     const rec = makeActiveRec("rec-dash-cap");
     const env = await setupBackground({
       activeRec: rec,
       openTabs: [{ id: 1, url: `${DASHBOARD_ORIGIN}/library` }],
+    });
+    env.tabsGet.mockResolvedValue({
+      id: 1,
+      windowId: 1,
+      url: `${DASHBOARD_ORIGIN}/library`,
+      active: true,
+      width: 1280,
+      height: 720,
     });
     await vi.waitFor(() => expect(env.storageSet).toHaveBeenCalled());
 
@@ -418,16 +445,175 @@ describe("background audit fixes", () => {
       env,
       { type: "TEACHONCE_CAPTURE" },
       { tab: { id: 1, windowId: 1, url: `${DASHBOARD_ORIGIN}/library` } as chrome.tabs.Tab },
-    )) as { ok?: boolean; error?: string };
-    expect(capRes.ok).toBe(false);
-    expect(capRes.error).toContain("TeachOnce");
+    )) as { ok?: boolean; captureId?: string };
+    expect(capRes.ok).toBe(true);
+    expect(capRes.captureId).toBeTruthy();
 
     const shotRes = (await sendRuntime(
       env,
       { type: "TEACHONCE_CAPTURE_SHOT" },
       { tab: { id: 1, windowId: 1, url: `${DASHBOARD_ORIGIN}/library` } as chrome.tabs.Tab },
-    )) as { dataUrl?: string | null; error?: string };
+    )) as { dataUrl?: string | null };
+    expect(shotRes.dataUrl).toBe("data:image/jpeg;base64,AAAA");
+  });
+});
+
+describe("automatic screenshots and password guard", () => {
+  it("skips manual capture when any frame has a visible password field", async () => {
+    const rec = makeActiveRec("rec-pw-frame");
+    const env = await setupBackground({ activeRec: rec });
+    await vi.waitFor(() => expect(env.storageSet).toHaveBeenCalled());
+
+    // Frame 0 clean, frame 1 has a visible password field.
+    env.executeScript.mockResolvedValueOnce([{ result: false }, { result: true }]);
+
+    const capRes = (await sendRuntime(
+      env,
+      { type: "TEACHONCE_CAPTURE" },
+      { tab: { id: 1, windowId: 1, url: "https://app.test/" } as chrome.tabs.Tab },
+    )) as { ok?: boolean; error?: string };
+    expect(capRes.ok).toBe(false);
+    expect(env.captureVisibleTab).not.toHaveBeenCalled();
+    expect(env.addCapture).not.toHaveBeenCalled();
+  });
+
+  it("skips manual capture when the password-field check fails (fail closed)", async () => {
+    const rec = makeActiveRec("rec-pw-err");
+    const env = await setupBackground({ activeRec: rec });
+    await vi.waitFor(() => expect(env.storageSet).toHaveBeenCalled());
+
+    env.executeScript.mockRejectedValueOnce(new Error("Cannot access frame"));
+
+    const shotRes = (await sendRuntime(
+      env,
+      { type: "TEACHONCE_CAPTURE_SHOT" },
+      { tab: { id: 1, windowId: 1, url: "https://app.test/" } as chrome.tabs.Tab },
+    )) as { dataUrl?: string | null };
     expect(shotRes.dataUrl).toBeNull();
-    expect(shotRes.error).toContain("TeachOnce");
+    expect(env.captureVisibleTab).not.toHaveBeenCalled();
+    expect(env.addCapture).not.toHaveBeenCalled();
+  });
+
+  it("hides #teachonce-overlay-host before manual capture and always restores it even on failure", async () => {
+    const rec = makeActiveRec("rec-overlay-vis");
+    const env = await setupBackground({ activeRec: rec });
+    await vi.waitFor(() => expect(env.storageSet).toHaveBeenCalled());
+
+    env.captureVisibleTab.mockRejectedValueOnce(new Error("Capture failed"));
+
+    const capRes = (await sendRuntime(
+      env,
+      { type: "TEACHONCE_CAPTURE" },
+      { tab: { id: 1, windowId: 1, url: "https://app.test/" } as chrome.tabs.Tab },
+    )) as { ok?: boolean };
+    expect(capRes.ok).toBe(false);
+
+    const visCalls = env.executeScript.mock.calls.filter(
+      (c) => Array.isArray(c[0]?.args) && c[0].args.length === 1,
+    );
+    expect(visCalls).toHaveLength(2);
+    expect(visCalls[0][0].args).toEqual([false]);
+    expect(visCalls[1][0].args).toEqual([true]);
+  });
+
+  it("takes an auto screenshot right after recording starts", async () => {
+    const env = await setupBackground();
+    await vi.waitFor(() => expect(env.storageSet).toHaveBeenCalled());
+
+    const res = (await sendRuntime(env, {
+      type: "TEACHONCE_START",
+      workflowName: "Auto start",
+    })) as { ok: boolean };
+    expect(res.ok).toBe(true);
+
+    await vi.waitFor(() => expect(env.addCapture).toHaveBeenCalledTimes(1));
+  });
+
+  it("takes an auto screenshot on New step", async () => {
+    const rec = makeActiveRec("rec-phase-auto");
+    const env = await setupBackground({ activeRec: rec });
+    await vi.waitFor(() => expect(env.storageSet).toHaveBeenCalled());
+
+    const res = (await sendRuntime(env, { type: "TEACHONCE_PHASE_CUT" })) as { ok: boolean };
+    expect(res.ok).toBe(true);
+
+    await vi.waitFor(() => expect(env.addCapture).toHaveBeenCalledTimes(1));
+  });
+
+  it("takes an auto screenshot just before Stop finalises", async () => {
+    const rec = makeActiveRec("rec-stop-auto");
+    const env = await setupBackground({ activeRec: rec });
+    await vi.waitFor(() => expect(env.storageSet).toHaveBeenCalled());
+
+    const res = (await sendRuntime(env, { type: "TEACHONCE_STOP" })) as { ok: boolean };
+    expect(res.ok).toBe(true);
+    expect(env.addCapture).toHaveBeenCalledTimes(1);
+    expect(env.activeRec).toBeUndefined();
+  });
+
+  it("delays auto-capture hints by ~800ms, drops hints within 1200ms throttle, and skips after stop", async () => {
+    vi.useFakeTimers();
+    const rec = makeActiveRec("rec-hint");
+    const env = await setupBackground({ activeRec: rec });
+    await vi.advanceTimersByTimeAsync(10);
+
+    // Send two rapid hints; the second must be dropped (not queued).
+    await sendRuntime(
+      env,
+      { type: "TEACHONCE_AUTO_CAPTURE_HINT", trigger: "click" },
+      { tab: { id: 1, windowId: 1, url: "https://app.test/" } as chrome.tabs.Tab },
+    );
+    await sendRuntime(
+      env,
+      { type: "TEACHONCE_AUTO_CAPTURE_HINT", trigger: "enter" },
+      { tab: { id: 1, windowId: 1, url: "https://app.test/" } as chrome.tabs.Tab },
+    );
+
+    await vi.advanceTimersByTimeAsync(799);
+    expect(env.addCapture).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(10);
+    await Promise.resolve();
+    expect(env.addCapture).toHaveBeenCalledTimes(1);
+
+    // Another hint inside the 1200ms window must be dropped.
+    await sendRuntime(
+      env,
+      { type: "TEACHONCE_AUTO_CAPTURE_HINT", trigger: "click" },
+      { tab: { id: 1, windowId: 1, url: "https://app.test/" } as chrome.tabs.Tab },
+    );
+    await vi.advanceTimersByTimeAsync(900);
+    expect(env.addCapture).toHaveBeenCalledTimes(1);
+
+    // After 1200ms, schedule one more hint, then stop before it fires — must NOT save.
+    await vi.advanceTimersByTimeAsync(500);
+    await sendRuntime(
+      env,
+      { type: "TEACHONCE_AUTO_CAPTURE_HINT", trigger: "click" },
+      { tab: { id: 1, windowId: 1, url: "https://app.test/" } as chrome.tabs.Tab },
+    );
+    await sendRuntime(env, { type: "TEACHONCE_STOP" });
+    const countAtStop = env.addCapture.mock.calls.length;
+
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(env.addCapture).toHaveBeenCalledTimes(countAtStop);
+  });
+
+  it("enforces max 40 auto screenshots per recording", async () => {
+    vi.useFakeTimers();
+    const rec = makeActiveRec("rec-cap-40");
+    const env = await setupBackground({ activeRec: rec });
+    await vi.advanceTimersByTimeAsync(10);
+
+    for (let i = 0; i < 45; i += 1) {
+      await sendRuntime(
+        env,
+        { type: "TEACHONCE_AUTO_CAPTURE_HINT", trigger: "click" },
+        { tab: { id: 1, windowId: 1, url: "https://app.test/" } as chrome.tabs.Tab },
+      );
+      await vi.advanceTimersByTimeAsync(2100);
+    }
+
+    expect(env.addCapture).toHaveBeenCalledTimes(40);
   });
 });
