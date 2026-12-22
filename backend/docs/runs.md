@@ -1,4 +1,4 @@
-# Manual workflow runs
+# Workflow runs
 
 A user can request a manual Gmail-to-Excel run for an approved draft revision.
 The recording, draft generation, trial and approval steps do not start a live
@@ -61,6 +61,45 @@ execution that may still be active. To recover, an operator confirms the
 execution has stopped in n8n and reconciles workbook rows, Gmail labels and
 outgoing mail. Only after these checks may the operator clear
 `leaseHeld` on that exact failed run in MongoDB. The failed run stays in
-history and any subsequent execution requires a fresh manual request.
+history and a subsequent execution needs a new manual request or a future schedule firing.
 
 Backend tests use an injected runner with synthetic counts and fixtures.
+
+## Daily schedules
+
+Use GET or PUT at `/api/v1/drafts/{draftId}/schedule`. The draft must be
+approved. PUT takes the current revision, an enabled flag, a 24-hour time
+and an IANA timezone. For example, use the following payload to run at
+07:00 Berlin time each day.
+
+```json
+{"revision":7,"enabled":true,"time":"07:00","timezone":"Europe/Berlin"}
+```
+
+Both methods return `{enabled, time, timezone, nextRunAt}`. The next run
+is an ISO 8601 UTC timestamp when enabled and null when disabled. Drafts
+without a schedule show disabled with a default of 07:00 UTC. PUT returns
+`409` for a stale revision or a draft superseded by an approved replacement.
+Enabling a schedule requires live run setup and returns `503` while that
+setup is unavailable. You can still save a disabled schedule.
+
+If a daylight saving transition skips the chosen local time, the schedule
+skips that date. If the time occurs twice, it fires at the first occurrence.
+The backend polls every five seconds when live execution is enabled, with up
+to two concurrent scheduled dispatches per backend worker. Each firing
+advances the schedule atomically before reserving a run with
+`trigger: "schedule"`. A restart skips missed firings. An unavailable
+executor or a held run lease skips the current firing. A run with an unknown
+outcome keeps its lease until reviewed.
+
+### Replacement approval
+
+The change-draft approval path should call
+`app.schedules.transfer_schedule(old_draft_id, new_draft_id)` after it
+persists the approved replacement and its `replacesDraftId`. The helper
+returns the public schedule and can be called again while that replacement
+is current. Surface storage errors and retry the transfer if approval
+already persisted. One MongoDB document holds the schedule for the draft
+lineage. The helper moves its current draft pointer and revision in one
+write, preserving the settings and next firing. An accepted run can finish
+after the schedule moves.

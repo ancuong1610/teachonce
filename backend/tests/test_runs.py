@@ -28,6 +28,9 @@ def _matches(doc, query):
         if isinstance(expected, dict) and "$gt" in expected:
             if actual is None or actual <= expected["$gt"]:
                 return False
+        elif isinstance(expected, dict) and "$lte" in expected:
+            if actual is None or actual > expected["$lte"]:
+                return False
         elif actual != expected:
             return False
     return True

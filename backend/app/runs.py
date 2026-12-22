@@ -5,8 +5,8 @@ import re
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from functools import lru_cache, wraps
-from typing import Annotated, Any, Literal, Protocol
+from functools import lru_cache, partial, wraps
+from typing import Annotated, Any, Callable, Literal, Protocol
 from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
@@ -34,10 +34,12 @@ RUN_ERRORS = {
         "before starting another run."
     ),
     "draft_changed": "The draft approval changed before the run could start.",
+    "schedule_changed": "The schedule changed before the run could start.",
 }
 
 
 class RunRoute(APIRoute):
+    invalid_request_detail = "Invalid run request"
     def get_route_handler(self):
         handler = super().get_route_handler()
 
@@ -46,7 +48,7 @@ class RunRoute(APIRoute):
             try:
                 return await handler(request)
             except RequestValidationError:
-                raise HTTPException(422, "Invalid run request") from None
+                raise HTTPException(422, self.invalid_request_detail) from None
 
         return validate
 
@@ -126,6 +128,14 @@ def _live_settings() -> LiveRunSettings:
 def get_run_runner(setup: LiveRunSettings) -> RunRunner:
     """Bind the approved-workflow builder and validated live executor here."""
     raise LiveRunNotConfiguredError()
+
+
+def prepare_run() -> tuple[LiveRunSettings, RunRunner]:
+    try:
+        setup = _live_settings()
+        return setup, get_run_runner(setup)
+    except LiveRunNotConfiguredError:
+        raise HTTPException(503, SETUP_ERROR) from None
 
 
 @lru_cache
@@ -216,6 +226,8 @@ def _execute_run(
     revision: int,
     setup: LiveRunSettings,
     runner: RunRunner,
+    *,
+    schedule_current: Callable[[], bool] | None = None,
 ) -> None:
     try:
         # Even an accidental second dispatch of the same record must never start it twice.
@@ -236,6 +248,9 @@ def _execute_run(
         })
         if draft is None or not isinstance(draft.get("state"), dict):
             _finish_run(collection, run_id, error_code="draft_changed", counts=RunCounts())
+            return
+        if schedule_current is not None and not schedule_current():
+            _finish_run(collection, run_id, error_code="schedule_changed", counts=RunCounts())
             return
         if claimed["deadlineAt"] <= _now_ms():
             return
@@ -268,24 +283,24 @@ def _require_approved(draft: dict, revision: int) -> None:
         raise HTTPException(409, "Draft is not approved for a live run")
 
 
-@router.post("/drafts/{draft_id}/runs", status_code=202)
-def start_run(draft_id: str, body: StartRunRequest, background_tasks: BackgroundTasks):
+def reserve_run(
+    draft_id: str, revision: int, *, trigger: Literal["manual", "schedule"],
+) -> tuple[str, partial]:
     _validate_id(draft_id, "draft")
-    _require_approved(_get_draft_or_404(drafts_collection(), draft_id), body.revision)
+    _require_approved(_get_draft_or_404(drafts_collection(), draft_id), revision)
     try:
         collection = runs_collection()
         active = collection.find_one({"draftId": draft_id, "leaseHeld": True})
         if active is not None:
             _expire_run(collection, active)
             raise HTTPException(409, ACTIVE_RUN)
-        setup = _live_settings()
-        runner = get_run_runner(setup)
+        setup, runner = prepare_run()
         run_id = uuid4().hex
         collection.insert_one({
             "_id": run_id,
             "draftId": draft_id,
-            "revision": body.revision,
-            "trigger": "manual",
+            "revision": revision,
+            "trigger": trigger,
             "status": "running",
             "startedAt": _timestamp(),
             "finishedAt": None,
@@ -297,11 +312,15 @@ def start_run(draft_id: str, body: StartRunRequest, background_tasks: Background
         })
     except DuplicateKeyError:
         raise HTTPException(409, ACTIVE_RUN) from None
-    except LiveRunNotConfiguredError:
-        raise HTTPException(503, SETUP_ERROR) from None
     except PyMongoError:
         raise HTTPException(503, STORAGE_ERROR) from None
-    background_tasks.add_task(_execute_run, collection, run_id, draft_id, body.revision, setup, runner)
+    return run_id, partial(_execute_run, collection, run_id, draft_id, revision, setup, runner)
+
+
+@router.post("/drafts/{draft_id}/runs", status_code=202)
+def start_run(draft_id: str, body: StartRunRequest, background_tasks: BackgroundTasks):
+    run_id, dispatch = reserve_run(draft_id, body.revision, trigger="manual")
+    background_tasks.add_task(dispatch)
     return {"runId": run_id, "status": "running"}
 
 
