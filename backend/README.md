@@ -39,6 +39,17 @@ From backend/ with Python 3.12:
     poetry install --no-root --with dev
     poetry run pytest -q
 
+To run the back end with `TEACHONCE_DRAFT_PROVIDER=ai` (and its tests), the
+sibling `ai/` package and its dependencies (`mcp`, `jsonschema`, pydantic
+`<2.14`) must be installed in the same environment. From backend/, after the
+commands above:
+
+    poetry run pip install -e ../ai
+    PYTHONPATH=.:../ai/src poetry run pytest -q
+
+The back end's pydantic (locked at 2.13.x) satisfies the AI package's
+`>=2.9,<2.14` range; keep it below 2.14 until `ai/pyproject.toml` is raised.
+
 See [local storage](docs/development/storage.md) for the development services.
 Use the same Compose project name for subsequent commands.
 
