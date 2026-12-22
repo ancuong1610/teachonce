@@ -63,8 +63,8 @@ class Collection:
 
     def insert_one(self, row):
         with self.lock:
-            if row.get("leaseHeld") and any(
-                other["draftId"] == row["draftId"] and other.get("leaseHeld")
+            if row.get("leaseHeld") and "lineageId" in row and any(
+                other.get("lineageId") == row["lineageId"] and other.get("leaseHeld")
                 for other in self.rows
             ):
                 raise DuplicateKeyError("duplicate held lease")
@@ -323,3 +323,102 @@ def test_late_executor_success_cannot_release_an_expired_lease(env, monkeypatch)
     assert detail["error"]["code"] == "run_outcome_unknown"
     assert history.rows[0]["leaseHeld"]
     assert client.post(BASE, json={"revision": REVISION}).status_code == 409
+
+
+def test_replacement_draft_shares_lineage_lease_and_history(env, monkeypatch):
+    client, old_draft, history = env
+    new_draft_id = "d" * 32
+    new_draft = {
+        "_id": "replacement-draft",
+        "draftId": new_draft_id,
+        "replacesDraftId": DRAFT_ID,
+        "revision": 8,
+        "status": "approved",
+        "state": {"provider": "ai", "draft": "replacement workflow"},
+    }
+    runs.drafts_collection().rows.append(new_draft)
+
+    # Predecessor ends with unknown outcome and holds the lineage lease.
+    runner = Mock(return_value=runs.RunOutcome(status="unknown"))
+    monkeypatch.setattr(runs, "get_run_runner", lambda _: runner)
+    first = client.post(BASE, json={"revision": REVISION})
+    assert first.status_code == 202
+    first_id = first.json()["runId"]
+    assert history.rows[0]["lineageId"] == DRAFT_ID
+
+    # Replacement draft is blocked by predecessor's held lineage lease.
+    blocked = client.post(f"/api/v1/drafts/{new_draft_id}/runs", json={"revision": 8})
+    assert blocked.status_code == 409
+
+    # Skipped run recorded on the replacement draft stores lineageId too.
+    skipped_id = runs.record_skipped_run(
+        new_draft_id, 8, reason="a previous run is still active or needs review",
+    )
+    assert skipped_id is not None
+
+    # History from replacement draft shows both runs newest-first, keeping each item's draftId.
+    history_resp = client.get(f"/api/v1/drafts/{new_draft_id}/runs?limit=10")
+    assert history_resp.status_code == 200
+    items = history_resp.json()
+    assert [item["runId"] for item in items] == [skipped_id, first_id]
+    assert [item["draftId"] for item in items] == [new_draft_id, DRAFT_ID]
+    assert items[1]["needsReview"] is True
+
+
+def test_runs_without_lineage_id_do_not_crash(env, monkeypatch):
+    client, _, history = env
+    legacy_id = "e" * 32
+    history.rows.append({
+        "_id": legacy_id,
+        "draftId": DRAFT_ID,
+        "revision": REVISION,
+        "trigger": "manual",
+        "status": "failed",
+        "startedAt": "2026-01-01T00:00:00+00:00",
+        "finishedAt": "2026-01-01T00:01:00+00:00",
+        "deadlineAt": 0,
+        "executionStarted": True,
+        "leaseHeld": True,
+        "counts": None,
+        "errorCode": "run_outcome_unknown",
+    })
+    assert client.get(f"/api/v1/runs/{legacy_id}").status_code == 200
+    assert client.post(f"/api/v1/runs/{legacy_id}/acknowledge").status_code == 200
+    assert client.get(BASE).json() == []
+    runner = Mock(return_value=runs.RunOutcome(status="succeeded"))
+    monkeypatch.setattr(runs, "get_run_runner", lambda _: runner)
+    assert client.post(BASE, json={"revision": REVISION}).status_code == 202
+
+
+def test_runs_collection_creates_lineage_indexes(monkeypatch):
+    created = []
+
+    class FakeCollection:
+        def with_options(self, **_kwargs):
+            return self
+
+        def create_index(self, keys, **kwargs):
+            created.append((keys, kwargs))
+
+    class FakeDB:
+        runs = FakeCollection()
+
+    class FakeDrafts:
+        database = FakeDB()
+
+    runs.runs_collection.cache_clear()
+    try:
+        monkeypatch.setattr(runs, "drafts_collection", lambda: FakeDrafts())
+        runs.runs_collection()
+    finally:
+        runs.runs_collection.cache_clear()
+
+    assert (
+        "lineageId",
+        {
+            "name": "one_held_run_per_lineage",
+            "unique": True,
+            "partialFilterExpression": {"leaseHeld": True},
+        },
+    ) in created
+    assert ([("lineageId", 1), ("startedAt", -1)], {}) in created

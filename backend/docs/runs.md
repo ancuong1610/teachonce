@@ -59,12 +59,35 @@ to the confirmed draft address and records `failureEmail: "sent" | "not_sent"`.
 
 ## Run history and recovery
 
-MongoDB stores one durable record per accepted run. A partial unique index on
-`teachonce.runs` allows only one held lease per draft across backend workers.
-The worker checks the approved revision again before dispatch. Confirmed
-completion releases the lease. A stopped backend or an ambiguous executor
-response may leave the run outcome unknown. The next run status, history or
-start request marks expired records failed, without starting them again.
+One back end on one computer (host) is supported. Run deadlines (`deadlineAt`)
+use this computer's clock. `deadlineAt` includes a fixed 120-second compile
+budget on top of the maximum Docker execution duration (including the lock
+wait). Immediately before starting anything in Docker, the executor checks
+that the remaining time covers the full maximum Docker duration including the
+lock wait; otherwise the run finishes as `failed` with `run_failed` and
+nothing is started.
+
+MongoDB stores one durable record per accepted run, including `lineageId`
+(the root `draftId` of the draft replacement chain). A partial unique index
+(`one_held_run_per_lineage`) on `teachonce.runs` allows only one held lease
+per lineage across backend workers, so a replacement draft cannot start while
+its predecessor still runs or needs review. `GET /api/v1/drafts/{draftId}/runs`
+returns runs across the whole lineage, newest first (each item keeps its own
+`draftId`), including skipped runs. The worker checks the approved revision
+again before dispatch. Confirmed completion releases the lease. A stopped
+backend or an ambiguous executor response may leave the run outcome unknown.
+The next run status, history or start request marks expired records failed,
+without starting them again.
+
+Container access is serialized for both trials and live runs with a
+per-container thread lock inside the process and, on POSIX hosts, a
+cross-process `fcntl.flock` on a hash-named lock file in a per-user directory
+created with mode `0700` (not world-writable, without following symlinks).
+Live runs poll non-blocking until the lock timeout expires and return
+`run_busy` if the lock cannot be acquired; trials wait until the lock is
+free. Locks are always released on exit (including exceptions), and the
+kernel frees the `flock` if a process dies. On platforms without `fcntl`
+(Windows), locking falls back to the in-process thread lock.
 
 An unknown outcome keeps its lease so another run cannot overlap an
 execution that may still be active. To recover, an operator confirms the

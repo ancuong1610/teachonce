@@ -20,6 +20,7 @@ from app.live_runner import (
     LIVE_LOCK_WAIT_SECONDS,
     LIVE_WORKFLOW_ID_PATTERN,
     LIVE_WORKFLOW_NAME_PATTERN,
+    LiveExecutionResult,
     LiveSafetyError,
     build_failure_email_workflow,
     live_workflow_id,
@@ -570,7 +571,14 @@ def test_deadline_counts_needs_review_and_acknowledge(monkeypatch):
     tasks = BackgroundTasks()
     started = runs.start_run(DRAFT_ID, runs.StartRunRequest(revision=REVISION), tasks)
     run_id = started["runId"]
-    expected_deadline = 1000 + max_live_duration_seconds(60, lock_wait_seconds=LIVE_LOCK_WAIT_SECONDS) * 1000
+    expected_deadline = (
+        1000
+        + (
+            runs.COMPILE_BUDGET_SECONDS
+            + max_live_duration_seconds(60, lock_wait_seconds=LIVE_LOCK_WAIT_SECONDS)
+        )
+        * 1000
+    )
     assert history.rows[0]["deadlineAt"] == expected_deadline
 
     client = TestClient(app)
@@ -656,7 +664,7 @@ def test_scheduled_firing_records_skipped_when_previous_run_active(monkeypatch):
     client = TestClient(app)
     assert client.put(f"/api/v1/drafts/{OLD}/schedule", json=CONFIG).status_code == 200
     run_history.rows.append({
-        "_id": "1" * 32, "draftId": OLD, "revision": REVISION, "trigger": "manual",
+        "_id": "1" * 32, "draftId": OLD, "lineageId": OLD, "revision": REVISION, "trigger": "manual",
         "status": "running", "startedAt": "2026-03-01T05:00:00+00:00", "finishedAt": None,
         "deadlineAt": runs._now_ms() + 60_000, "executionStarted": True, "leaseHeld": True,
         "counts": {"found": 0, "written": 0, "skipped": 0}, "errorCode": None,
@@ -696,6 +704,7 @@ def _expired_running_doc(run_id: str, deadline_at: int) -> dict:
     return {
         "_id": run_id,
         "draftId": DRAFT_ID,
+        "lineageId": DRAFT_ID,
         "revision": REVISION,
         "trigger": "manual",
         "status": "running",
@@ -816,6 +825,119 @@ def test_invalid_container_name_is_503_and_trial_safety_error_is_failed(monkeypa
     outcome = executor(run_id="b" * 32, draft_id=DRAFT_ID, revision=REVISION, state={})
     assert outcome.status == "failed"
     assert outcome.error_code == "run_failed"
+
+
+def test_compile_exceeding_deadline_budget_fails_without_starting_docker(monkeypatch):
+    class FakeDrafting:
+        class DraftingError(Exception):
+            pass
+
+        def build_run_workflow(self, *_args, **_kwargs):
+            return _prepared()
+
+    setup = runs.LiveRunSettings(
+        container=CONTAINER,
+        gmail_credential_id=GMAIL_CRED,
+        excel_credential_id=EXCEL_CRED,
+        workbook_id=WORKBOOK_ID,
+        worksheet_id=WORKSHEET_ID,
+        label_id=LABEL_ID,
+        timeout_seconds=60,
+    )
+    required_ms = (
+        max_live_duration_seconds(60, lock_wait_seconds=LIVE_LOCK_WAIT_SECONDS) * 1000
+    )
+    now = [1000]
+    monkeypatch.setattr(runs, "_now_ms", lambda: now[0])
+    monkeypatch.setattr(runs, "restore_ai_draft", lambda *_: object())
+    monkeypatch.setattr(runs, "extract_confirmed_send_to", lambda *_: SEND_TO)
+    monkeypatch.setattr(runs, "prepare_live_workflow", lambda wf, **_: wf)
+    run_live = Mock()
+    monkeypatch.setattr(runs, "run_live_workflow", run_live)
+
+    # 1 ms short of covering lock wait + max docker duration.
+    deadline_at_ms = now[0] + required_ms - 1
+    executor = runs._build_run_executor(setup, FakeDrafting(), object())
+    outcome = executor(
+        run_id="b" * 32,
+        draft_id=DRAFT_ID,
+        revision=REVISION,
+        state={},
+        deadline_at_ms=deadline_at_ms,
+    )
+    assert outcome.status == "failed"
+    assert outcome.error_code == "run_failed"
+    run_live.assert_not_called()
+
+
+def test_remaining_time_check_covers_lock_wait_and_docker_duration(monkeypatch):
+    class FakeDrafting:
+        class DraftingError(Exception):
+            pass
+
+        def build_run_workflow(self, *_args, **_kwargs):
+            return _prepared()
+
+    setup = runs.LiveRunSettings(
+        container=CONTAINER,
+        gmail_credential_id=GMAIL_CRED,
+        excel_credential_id=EXCEL_CRED,
+        workbook_id=WORKBOOK_ID,
+        worksheet_id=WORKSHEET_ID,
+        label_id=LABEL_ID,
+        timeout_seconds=60,
+    )
+    docker_only_ms = max_live_duration_seconds(60, lock_wait_seconds=0) * 1000
+    required_ms = (
+        max_live_duration_seconds(60, lock_wait_seconds=LIVE_LOCK_WAIT_SECONDS) * 1000
+    )
+    now = [10_000]
+    deadline_at_ms = now[0] + required_ms
+    drafts = Collection()
+    drafts.rows.append({
+        "draftId": DRAFT_ID,
+        "revision": REVISION,
+        "status": "approved",
+        "state": {"provider": "ai"},
+    })
+    history = Collection()
+    history.rows.append({
+        "_id": "f" * 32,
+        "draftId": DRAFT_ID,
+        "lineageId": DRAFT_ID,
+        "revision": REVISION,
+        "trigger": "manual",
+        "status": "running",
+        "startedAt": "2026-01-01T00:00:00+00:00",
+        "finishedAt": None,
+        "deadlineAt": deadline_at_ms,
+        "executionStarted": False,
+        "leaseHeld": True,
+        "counts": runs.RunCounts().model_dump(),
+        "errorCode": None,
+    })
+
+    def fake_run_live(*_args, **_kwargs):
+        # Waiting for the lock consumes the full lock wait budget.
+        now[0] += LIVE_LOCK_WAIT_SECONDS * 1000
+        # Remaining time still covers the entire docker execution budget.
+        assert deadline_at_ms - now[0] >= docker_only_ms
+        # Docker execution finishes within its budget, still before deadlineAt.
+        now[0] += docker_only_ms - 1
+        return LiveExecutionResult(status="succeeded", found=1, written=1, skipped=0)
+
+    monkeypatch.setattr(runs, "_now_ms", lambda: now[0])
+    monkeypatch.setattr(runs, "drafts_collection", lambda: drafts)
+    monkeypatch.setattr(runs, "restore_ai_draft", lambda *_: object())
+    monkeypatch.setattr(runs, "extract_confirmed_send_to", lambda *_: SEND_TO)
+    monkeypatch.setattr(runs, "prepare_live_workflow", lambda wf, **_: wf)
+    monkeypatch.setattr(runs, "run_live_workflow", fake_run_live)
+
+    executor = runs._build_run_executor(setup, FakeDrafting(), object())
+    runs._execute_run(history, "f" * 32, DRAFT_ID, REVISION, setup, executor)
+
+    assert history.rows[0]["status"] == "succeeded"
+    assert history.rows[0]["leaseHeld"] is False
 
 
 @pytest.mark.parametrize("mutator", [

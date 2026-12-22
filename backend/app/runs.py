@@ -3,6 +3,7 @@
 import logging
 import re
 import time
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import lru_cache, partial, wraps
@@ -28,6 +29,7 @@ from app.connection_evidence import ConnectionApp, connection_evidence
 from app.core.config import settings
 from app.draft_provider import DraftProviderError, ProviderNotConfiguredError, ProviderStrictModel
 from app.drafts import STALE_REVISION_DETAIL, StrictRequest, _get_draft_or_404, drafts_collection
+from app.lineage import lineage_id
 from app.live_runner import (
     LIVE_LOCK_WAIT_SECONDS,
     MAX_FAILURE_EMAIL_TIMEOUT_SECONDS,
@@ -63,6 +65,8 @@ RUN_ERRORS = {
     "schedule_changed": "The schedule changed before the run could start.",
 }
 ACKNOWLEDGE_MARGIN_MS = CONTAINER_KILL_GRACE_SECONDS * 1000
+COMPILE_BUDGET_SECONDS = 120
+_RUN_DEADLINE_AT_MS: ContextVar[int | None] = ContextVar("_RUN_DEADLINE_AT_MS", default=None)
 
 
 class RunRoute(APIRoute):
@@ -163,7 +167,17 @@ def _build_run_executor(
         "labelId": setup.label_id,
     }
 
-    def execute(*, run_id: str, draft_id: str, revision: int, state: dict[str, Any]) -> RunOutcome:
+    def execute(
+        *,
+        run_id: str,
+        draft_id: str,
+        revision: int,
+        state: dict[str, Any],
+        deadline_at_ms: int | None = None,
+    ) -> RunOutcome:
+        effective_deadline_ms = (
+            deadline_at_ms if deadline_at_ms is not None else _RUN_DEADLINE_AT_MS.get()
+        )
         try:
             restored = restore_ai_draft(drafting, state)
             send_to = extract_confirmed_send_to(restored)
@@ -186,6 +200,14 @@ def _build_run_executor(
                 workflow_id=live_workflow_id(),
                 timezone=settings.trial_timezone,
             )
+            required_ms = (
+                max_live_duration_seconds(
+                    setup.timeout_seconds, lock_wait_seconds=LIVE_LOCK_WAIT_SECONDS,
+                )
+                * 1000
+            )
+            if effective_deadline_ms is not None and effective_deadline_ms - _now_ms() < required_ms:
+                return RunOutcome(status="failed", error_code="run_failed")
             result = run_live_workflow(
                 prepared,
                 container=setup.container,
@@ -240,12 +262,12 @@ def runs_collection():
         write_concern=WriteConcern(w="majority"),
     )
     collection.create_index(
-        "draftId",
-        name="one_held_run_per_draft",
+        "lineageId",
+        name="one_held_run_per_lineage",
         unique=True,
         partialFilterExpression={"leaseHeld": True},
     )
-    collection.create_index([("draftId", 1), ("startedAt", DESCENDING)])
+    collection.create_index([("lineageId", 1), ("startedAt", DESCENDING)])
     return collection
 
 
@@ -434,6 +456,7 @@ def _execute_run(
         if claimed["deadlineAt"] <= _now_ms():
             return
 
+        token = _RUN_DEADLINE_AT_MS.set(claimed["deadlineAt"])
         try:
             outcome = RunOutcome.model_validate(runner(
                 run_id=run_id, draft_id=draft_id, revision=revision, state=draft["state"],
@@ -441,6 +464,8 @@ def _execute_run(
         except Exception as exc:
             logger.warning("Run outcome unknown: run_id=%s error_type=%s", run_id, type(exc).__name__)
             outcome = RunOutcome(status="unknown")
+        finally:
+            _RUN_DEADLINE_AT_MS.reset(token)
 
         if outcome.status == "succeeded":
             error_code = None
@@ -466,11 +491,18 @@ def record_skipped_run(draft_id: str, revision: int, *, reason: str) -> str | No
     """Persist a scheduled firing that could not start, without acquiring a lease."""
     try:
         collection = runs_collection()
+        drafts = drafts_collection()
+        draft = drafts.find_one({"draftId": draft_id})
+        try:
+            draft_lineage_id = lineage_id(drafts, draft) if draft is not None else draft_id
+        except HTTPException:
+            draft_lineage_id = draft_id
         run_id = uuid4().hex
         now = _timestamp()
         collection.insert_one({
             "_id": run_id,
             "draftId": draft_id,
+            "lineageId": draft_lineage_id,
             "revision": revision,
             "trigger": "schedule",
             "status": "failed",
@@ -501,21 +533,25 @@ def reserve_run(
     draft_id: str, revision: int, *, trigger: Literal["manual", "schedule"],
 ) -> tuple[str, partial]:
     _validate_id(draft_id, "draft")
-    _require_approved(_get_draft_or_404(drafts_collection(), draft_id), revision)
+    drafts = drafts_collection()
+    draft = _get_draft_or_404(drafts, draft_id)
+    _require_approved(draft, revision)
     try:
+        draft_lineage_id = lineage_id(drafts, draft)
         collection = runs_collection()
-        active = collection.find_one({"draftId": draft_id, "leaseHeld": True})
+        active = collection.find_one({"lineageId": draft_lineage_id, "leaseHeld": True})
         if active is not None:
             _expire_run(collection, active)
             raise HTTPException(409, ACTIVE_RUN)
         setup, runner = prepare_run()
         run_id = uuid4().hex
-        deadline_seconds = max_live_duration_seconds(
+        deadline_seconds = COMPILE_BUDGET_SECONDS + max_live_duration_seconds(
             setup.timeout_seconds, lock_wait_seconds=LIVE_LOCK_WAIT_SECONDS,
         )
         collection.insert_one({
             "_id": run_id,
             "draftId": draft_id,
+            "lineageId": draft_lineage_id,
             "revision": revision,
             "trigger": trigger,
             "status": "running",
@@ -601,10 +637,12 @@ def acknowledge_run(run_id: str):
 @router.get("/drafts/{draft_id}/runs")
 def list_runs(draft_id: str, limit: Annotated[int, Query(ge=1, le=100)] = 10):
     _validate_id(draft_id, "draft")
-    _get_draft_or_404(drafts_collection(), draft_id)
+    drafts = drafts_collection()
+    draft = _get_draft_or_404(drafts, draft_id)
     try:
+        draft_lineage_id = lineage_id(drafts, draft)
         collection = runs_collection()
-        history = collection.find({"draftId": draft_id}).sort("startedAt", DESCENDING).limit(limit)
+        history = collection.find({"lineageId": draft_lineage_id}).sort("startedAt", DESCENDING).limit(limit)
         return [_serialize_run(_expire_run(collection, run)) for run in history]
     except PyMongoError:
         raise HTTPException(503, STORAGE_ERROR) from None

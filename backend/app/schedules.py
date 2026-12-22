@@ -19,6 +19,7 @@ from pymongo.errors import DuplicateKeyError, PyMongoError
 from app import runs
 from app.core.config import settings
 from app.drafts import _get_draft_or_404, drafts_collection
+from app.lineage import lineage_id
 from app.trial_runner import validate_timezone
 
 logger = logging.getLogger(__name__)
@@ -94,16 +95,6 @@ def _public_schedule(doc: dict | None) -> dict:
     }
 
 
-def _lineage_id(drafts, draft: dict) -> str:
-    seen = {draft["draftId"]}
-    while parent := draft.get("replacesDraftId"):
-        if not isinstance(parent, str) or parent in seen:
-            raise HTTPException(409, "Invalid draft replacement history")
-        seen.add(parent)
-        draft = _get_draft_or_404(drafts, parent)
-    return draft["draftId"]
-
-
 def _approved_draft(drafts, draft_id: str, revision: int | None = None) -> dict:
     runs._validate_id(draft_id, "draft")
     draft = _get_draft_or_404(drafts, draft_id)
@@ -117,7 +108,7 @@ def get_schedule(draft_id: str):
     draft = _approved_draft(drafts, draft_id)
     try:
         doc = schedules_collection().find_one({
-            "_id": _lineage_id(drafts, draft), "draftId": draft_id,
+            "_id": lineage_id(drafts, draft), "draftId": draft_id,
         })
         return _public_schedule(doc)
     except PyMongoError:
@@ -133,7 +124,7 @@ def put_schedule(draft_id: str, body: ScheduleRequest):
     due = next_occurrence(_now(), body.time, body.timezone) if body.enabled else None
     try:
         collection = schedules_collection()
-        current = {"_id": _lineage_id(drafts, draft), "draftId": draft_id}
+        current = {"_id": lineage_id(drafts, draft), "draftId": draft_id}
         changes = {"$set": {
             **body.model_dump(),
             "generation": uuid4().hex,
@@ -163,7 +154,7 @@ def transfer_schedule(old_draft_id: str, new_draft_id: str) -> dict:
         raise HTTPException(409, "Draft is not the approved replacement")
     try:
         collection = schedules_collection()
-        lineage_id = _lineage_id(drafts, replacement)
+        current_lineage_id = lineage_id(drafts, replacement)
         updates = {
             "draftId": new_draft_id,
             "revision": replacement["revision"],
@@ -171,13 +162,13 @@ def transfer_schedule(old_draft_id: str, new_draft_id: str) -> dict:
         }
         try:
             updated = collection.find_one_and_update(
-                {"_id": lineage_id, "draftId": old_draft_id},
+                {"_id": current_lineage_id, "draftId": old_draft_id},
                 {"$set": updates, "$setOnInsert": DEFAULT_SCHEDULE},
                 upsert=True,
                 return_document=ReturnDocument.AFTER,
             )
         except DuplicateKeyError:
-            updated = collection.find_one({"_id": lineage_id, "draftId": new_draft_id})
+            updated = collection.find_one({"_id": current_lineage_id, "draftId": new_draft_id})
             if updated is None:
                 raise HTTPException(409, REPLACED_DETAIL) from None
         return _public_schedule(updated)
