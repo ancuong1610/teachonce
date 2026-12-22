@@ -16,7 +16,14 @@ import {
 } from "./api";
 import { DraftPage, Spinner } from "./DraftPage";
 import styles from "./Drafts.module.css";
-import { QuestionsForm, toAnswers, validate, type FormErrors, type FormValues } from "./QuestionsForm";
+import {
+  QuestionsForm,
+  suggestionValue,
+  toAnswers,
+  validate,
+  type FormErrors,
+  type FormValues,
+} from "./QuestionsForm";
 import { useDraft } from "./useDraft";
 
 const MAX_QUESTIONS = 5;
@@ -135,7 +142,7 @@ function titleFor(draft: Draft): string {
     case "drafting":
       return "Working out your workflow";
     case "needs_answers":
-      return "A few questions before you try it";
+      return "Check these before you try it";
     case "ready":
       return "Your workflow is ready to try";
     case "testing":
@@ -167,6 +174,25 @@ export function DraftScreen() {
     setErrors({});
     setFormProblem(null);
   }, [draftId]);
+
+  const currentDraft = view.kind === "ok" && view.draft.draftId === draftId ? view.draft : null;
+  useEffect(() => {
+    if (!currentDraft || currentDraft.status !== "needs_answers") return;
+    const qs = currentDraft.questions.slice(0, MAX_QUESTIONS);
+    setValues((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const q of qs) {
+        if (Object.prototype.hasOwnProperty.call(next, q.id)) continue;
+        const sug = suggestionValue(q);
+        if (sug !== null) {
+          next[q.id] = sug;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [currentDraft]);
 
   const recording = recordingOfDraft(draftId);
   const toLibrary = useCallback(() => navigate("/library"), [navigate]);
@@ -231,7 +257,11 @@ export function DraftScreen() {
     setFormProblem(null);
     if (Object.keys(found).length > 0) {
       requestAnimationFrame(() =>
-        document.querySelector<HTMLElement>('form [aria-invalid="true"]')?.focus(),
+        document
+          .querySelector<HTMLElement>(
+            'form input[aria-invalid="true"], form select[aria-invalid="true"], form textarea[aria-invalid="true"]',
+          )
+          ?.focus(),
       );
       return;
     }
@@ -334,7 +364,7 @@ export function DraftScreen() {
       {(draft.status === "ready" || draft.status === "tested") && (
         <section aria-labelledby="try-h" className={styles.section}>
           {draft.status === "tested" && <TrialSummary draft={draft} />}
-          {draft.status === "ready" && draft.error && (
+          {draft.error && (
             <p role="status" className={styles.note}>
               <Icon name="info" size={16} />
               <span>{draft.error.message}</span>
@@ -427,14 +457,27 @@ export function DraftScreen() {
             {draft.error?.message || "TeachOnce could not finish. Nothing was switched on."}
           </p>
           <div className={styles.actions}>
-            {recording && (
-              <Button variant="primary" size="lg" onClick={startAgain}>
-                Start again
-              </Button>
+            {draft.canRetryTrial === true ? (
+              <>
+                <Button variant="primary" size="lg" icon="flask" disabled={busy} onClick={tryIt}>
+                  Try again
+                </Button>
+                <Button size="lg" disabled={busy} onClick={reject}>
+                  Reject
+                </Button>
+              </>
+            ) : (
+              <>
+                {recording && (
+                  <Button variant="primary" size="lg" onClick={startAgain}>
+                    Start again
+                  </Button>
+                )}
+                <Button size="lg" variant={recording ? "secondary" : "primary"} onClick={toLibrary}>
+                  Go to library
+                </Button>
+              </>
             )}
-            <Button size="lg" variant={recording ? "secondary" : "primary"} onClick={toLibrary}>
-              Go to library
-            </Button>
           </div>
         </Surface>
       )}

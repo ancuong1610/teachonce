@@ -1,6 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { ApiError, getDraft, type Draft } from "./api";
+import { ApiError, getDraft, type Draft, type DraftStatusResponse } from "./api";
+
+function isFullDraft(value: unknown): value is Draft {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "draftId" in value &&
+    "revision" in value &&
+    "status" in value &&
+    "steps" in value &&
+    Array.isArray((value as Draft).steps)
+  );
+}
+
+function isStatusResponse(value: unknown): value is DraftStatusResponse {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as DraftStatusResponse).revision === "number" &&
+    typeof (value as DraftStatusResponse).status === "string"
+  );
+}
 
 export type DraftView =
   | { kind: "loading" }
@@ -59,7 +80,7 @@ export function useDraft(draftId: string) {
   }, [load]);
 
   const status = view.kind === "ok" ? view.draft.status : null;
-  const working = status === "drafting" || status === "testing";
+  const working = status === "drafting" || status === "testing" || lostContact;
   useEffect(() => {
     if (!working) return;
     const tick = () => {
@@ -77,11 +98,30 @@ export function useDraft(draftId: string) {
   const run = useCallback(
     async (action: () => Promise<unknown>): Promise<ActionResult> => {
       if (busyRef.current) return "busy";
+      const id = draftId;
       busyRef.current = true;
       setBusy(true);
       setNotice(null);
       try {
-        await action();
+        const result = await action();
+        if (current.current !== id) return "ok";
+        if (isFullDraft(result)) {
+          setView((prev) =>
+            prev.kind === "ok" && prev.draft.revision > result.revision ? prev : { kind: "ok", draft: result },
+          );
+        } else if (isStatusResponse(result)) {
+          setView((prev) => {
+            if (prev.kind !== "ok" || prev.draft.revision > result.revision) return prev;
+            return {
+              kind: "ok",
+              draft: {
+                ...prev.draft,
+                revision: result.revision,
+                status: result.status,
+              },
+            };
+          });
+        }
         await load();
         return "ok";
       } catch (e) {
@@ -107,7 +147,7 @@ export function useDraft(draftId: string) {
         setBusy(false);
       }
     },
-    [load],
+    [draftId, load],
   );
 
   return { view, lostContact, notice, busy, reload: load, run };

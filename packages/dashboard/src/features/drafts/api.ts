@@ -32,12 +32,14 @@ export type AnswerType =
   | "multi_select"
   | "connection";
 
+export type OptionValue = string | number | boolean;
+
 export interface DraftQuestion {
   id: string;
   text: string;
   reason: string;
   answerType: AnswerType;
-  options?: string[] | null;
+  options?: OptionValue[] | null;
   required?: boolean;
   suggestedAnswer?: unknown;
 }
@@ -65,11 +67,18 @@ export interface Draft {
   questions: DraftQuestion[];
   trialResult: TrialResult | null;
   error: { code: string; message: string } | null;
+  canRetryTrial?: boolean;
+}
+
+export interface DraftStatusResponse {
+  draftId: string;
+  revision: number;
+  status: DraftStatus;
 }
 
 export interface AnswerValue {
   questionId: string;
-  value: string | number | boolean | string[];
+  value: string | number | boolean | OptionValue[];
 }
 
 export class ApiError extends Error {
@@ -118,13 +127,13 @@ export const getDraft = (draftId: string) =>
   call<Draft>(`/drafts/${encodeURIComponent(draftId)}`);
 
 export const sendAnswers = (draftId: string, revision: number, answers: AnswerValue[]) =>
-  post(`/drafts/${encodeURIComponent(draftId)}/answers`, { revision, answers });
+  post(`/drafts/${encodeURIComponent(draftId)}/answers`, { revision, answers }) as Promise<DraftStatusResponse>;
 
 export const startTrial = (draftId: string, revision: number) =>
-  post(`/drafts/${encodeURIComponent(draftId)}/trial`, { revision, confirmed: true });
+  post(`/drafts/${encodeURIComponent(draftId)}/trial`, { revision, confirmed: true }) as Promise<DraftStatusResponse>;
 
 export const decide = (draftId: string, revision: number, decision: "approve" | "reject") =>
-  post(`/drafts/${encodeURIComponent(draftId)}/decision`, { revision, decision });
+  post(`/drafts/${encodeURIComponent(draftId)}/decision`, { revision, decision }) as Promise<Draft>;
 
 /* ---------- which draft belongs to which recording ---------- */
 

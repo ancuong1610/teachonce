@@ -88,15 +88,32 @@ const TRIAL_BAD = {
 
 function makeBackend() {
   const drafts = new Map();
-  const state = { creates: {}, gets: 0, posts: [], trialPosts: 0, answerPosts: 0, delayFirstGet: new Set() };
+  const state = {
+    creates: {},
+    gets: 0,
+    posts: [],
+    trialPosts: 0,
+    answerPosts: 0,
+    delayFirstGet: new Set(),
+    failNextGet: new Set(),
+    staleNextGet: new Map(),
+  };
   let n = 0;
 
   const view = (d) => ({
     draftId: d.draftId, revision: d.revision, status: d.status, goal: d.goal,
     steps: d.steps, questions: d.questions, trialResult: d.trialResult, error: d.error,
+    ...(d.canRetryTrial !== undefined ? { canRetryTrial: d.canRetryTrial } : {}),
   });
   const go = (d, patch) => Object.assign(d, patch, { revision: d.revision + 1 });
   const later = (ms, fn) => setTimeout(fn, ms);
+
+  const QUESTIONS_TYPED = [
+    { id: "qb", text: "Should it skip emails you have already read?", reason: "Avoid duplicates.", answerType: "boolean", options: null, required: true, suggestedAnswer: true },
+    { id: "qnum", text: "How many emails should it read each time?", reason: "Small number is safe.", answerType: "number", options: null, required: true, suggestedAnswer: 5 },
+    { id: "qsel", text: "Pick a priority level.", reason: "Used for sorting.", answerType: "single_select", options: [1, 2, 3], required: true, suggestedAnswer: 2 },
+    { id: "qmul", text: "Which days should it run?", reason: "Choose weekdays.", answerType: "multi_select", options: [1, 2, 3], required: true, suggestedAnswer: [1, 99] },
+  ];
 
   function create(rec) {
     const d = {
@@ -108,10 +125,22 @@ function makeBackend() {
     const goal = "Read new invoice emails and list them in your test Excel file.";
     if (rec === "rec-happy" || rec === "rec-invalid" || rec === "rec-slow")
       later(1300, () => go(d, { status: "needs_answers", goal, steps: STEPS, questions: QUESTIONS }));
+    else if (rec === "rec-typed")
+      later(300, () => go(d, { status: "needs_answers", goal, steps: STEPS, questions: QUESTIONS_TYPED }));
     else if (rec === "rec-reload" || rec === "rec-down")
       later(rec === "rec-down" ? 6500 : 4000, () => go(d, { status: "needs_answers", goal, steps: STEPS, questions: QUESTIONS }));
-    else if (rec === "rec-409" || rec === "rec-failtrial" || rec === "rec-reject")
-      later(1300, () => go(d, { status: "ready", goal, steps: rec === "rec-failtrial" ? STEPS_SEND : STEPS }));
+    else if (rec === "rec-409" || rec === "rec-failtrial" || rec === "rec-reject" || rec === "rec-postfail")
+      later(300, () => go(d, { status: "ready", goal, steps: rec === "rec-failtrial" ? STEPS_SEND : STEPS }));
+    else if (rec === "rec-tested-err")
+      later(300, () => go(d, {
+        status: "tested", goal, steps: STEPS, trialResult: TRIAL_BAD,
+        error: { code: "trial_not_configured", message: "The test Excel file is not connected yet." },
+      }));
+    else if (rec === "rec-fail-retry")
+      later(300, () => go(d, {
+        status: "failed", goal, steps: STEPS, canRetryTrial: true,
+        error: { code: "trial_timeout", message: "The trial timed out. You can try again." },
+      }));
     else if (rec === "rec-fail")
       later(1300, () => go(d, { status: "failed", error: { code: "provider_error", message: "Draft processing failed. Please try again." } }));
     return d;
@@ -149,6 +178,14 @@ function makeBackend() {
     if (!d) return send(404, { detail: "Draft not found" });
     if (req.method === "GET") {
       state.gets++;
+      if (state.failNextGet.delete(d.draftId)) {
+        return send(503, { detail: "temporarily unavailable" });
+      }
+      if (state.staleNextGet.has(d.draftId)) {
+        const stale = state.staleNextGet.get(d.draftId);
+        state.staleNextGet.delete(d.draftId);
+        return send(200, stale);
+      }
       if (state.delayFirstGet.delete(d.draftId)) await sleep(1800);
       return send(200, view(d));
     }
@@ -169,6 +206,9 @@ function makeBackend() {
         d.first409 = false;
         go(d, { goal: "Read new invoice emails and list them in your test Excel file (updated in another window)." });
         return send(409, { detail: "Draft revision is stale" });
+      }
+      if (d.recordingId === "rec-postfail") {
+        state.failNextGet.add(d.draftId);
       }
       await sleep(300);
       go(d, { status: "testing", trialResult: null, error: null });
@@ -294,7 +334,7 @@ async function happy(browser, be) {
   console.log("happy path");
   const { ctx, page, problems } = await newPage(browser);
   await page.goto(`${WEB}/library?recording=rec-happy`);
-  await until(() => /\/drafts\/[^/]+$/.test(new URL(page.url()).pathname), "redirect to the draft");
+  await until(() => /\/drafts\/(?!new$)[^/]+$/.test(new URL(page.url()).pathname), "redirect to the draft");
   assert.equal(be.state.creates["rec-happy"], 1);
   step("opening /library?recording= creates one draft and moves to /drafts/:id");
   await expectTitle(page, "Working out your workflow");
@@ -302,7 +342,7 @@ async function happy(browser, be) {
   await shot(page, "happy-1-drafting");
   step("drafting state shows a status and focus is on the title");
 
-  await expectTitle(page, "A few questions before you try it");
+  await expectTitle(page, "Check these before you try it");
   await expectFocusOnTitle(page);
   const items = await page.locator("ol li").allTextContents();
   assert.equal(items.length, 3);
@@ -313,33 +353,51 @@ async function happy(browser, be) {
   await shot(page, "happy-2-questions");
   step("steps are a numbered list with the app name; writing is marked in words");
 
-  // Nothing is sent while the form is incomplete, and the suggestion is not pre-filled.
-  assert.equal(await page.getByLabel(/Which Excel file/).inputValue(), "");
-  await page.getByRole("button", { name: "Send my answers" }).click();
+  // Suggestions are pre-filled; under each filled field show the TeachOnce message and no button.
+  assert.equal(await page.getByLabel(/Which Excel file/).inputValue(), "Test invoices.xlsx");
+  assert.equal(await page.getByLabel(/How many emails/).inputValue(), "5");
+  assert.ok(await page.getByRole("radio", { name: "Yes" }).isChecked());
+  assert.equal(await page.getByLabel(/Which inbox folder/).inputValue(), "Inbox");
+  assert.equal(await page.getByText("Suggested by TeachOnce. Change it if it is not right.").count(), 4);
+  assert.equal(await page.getByRole("button", { name: "Use the suggestion" }).count(), 0);
+  // Clear required fields to verify validation and focus.
+  await page.getByLabel(/Which Excel file/).fill("");
+  await page.getByLabel(/How many emails/).fill("");
+  await page.getByLabel(/Which inbox folder/).selectOption("");
+  await page.getByRole("button", { name: "Confirm and continue" }).click();
   await until(async () => (await page.getByText("Please answer this question.").count()) >= 2, "field errors");
   assert.equal(be.state.answerPosts, 0);
-  assert.ok(await page.getByText("Choose Yes or No.").isVisible());
   assert.ok(await page.getByText("Choose one of the options.").isVisible());
   await until(
-    () => page.evaluate(() => document.activeElement === document.querySelector('form [aria-invalid="true"]')),
-    "focus on the first invalid field",
+    () =>
+      page.evaluate(() => {
+        const el = document.activeElement;
+        return el !== null && ["INPUT", "SELECT", "TEXTAREA"].includes(el.tagName) && el.getAttribute("aria-invalid") === "true";
+      }),
+    "focus on the first invalid input/select/textarea",
     3000,
   );
   await shot(page, "happy-3-field-errors");
-  step("empty form shows field errors in place, sends nothing, focuses the first problem");
+  step("pre-filled suggestions show helper text; clearing and submitting shows errors and focuses the first invalid control");
 
   await page.getByLabel(/How many emails/).fill("abc");
-  await page.getByRole("button", { name: "Send my answers" }).click();
+  await page.getByRole("button", { name: "Confirm and continue" }).click();
   assert.ok(await page.getByText("Enter a number, for example 5.").isVisible());
-  // Suggestion: shown, applied only by a click.
+  // Suggestion button appears only while value differs, and restores focus to the field.
   const sug = page.locator("p", { hasText: "Suggestion:" }).first();
   assert.match(await sug.textContent(), /Test invoices\.xlsx/);
-  await sug.getByRole("button", { name: "Use this" }).click();
+  await sug.getByRole("button", { name: "Use the suggestion" }).click();
   assert.equal(await page.getByLabel(/Which Excel file/).inputValue(), "Test invoices.xlsx");
+  await until(
+    () => page.evaluate(() => document.activeElement === document.querySelector("form input[type='text']")),
+    "focus stays on field after Use the suggestion",
+    2000,
+  );
+  assert.equal(await page.getByRole("button", { name: "Use the suggestion" }).count(), 2);
   await fillAll(page);
   await page.getByLabel(/Which Excel file/).fill("Test invoices.xlsx");
   await shot(page, "happy-4-questions-filled");
-  await page.getByRole("button", { name: "Send my answers" }).dblclick();
+  await page.getByRole("button", { name: "Confirm and continue" }).dblclick();
   await until(() => be.state.answerPosts >= 1, "answers sent");
   await sleep(500);
   assert.equal(be.state.answerPosts, 1, "double click sent twice");
@@ -351,7 +409,7 @@ async function happy(browser, be) {
     { questionId: "q4", value: "Invoices" },
   ]);
   assert.equal(sent.revision, 2);
-  step("suggestion is applied only by a click; answers are typed correctly; double click sends once");
+  step("Use the suggestion restores value and keeps focus; answers are typed correctly; double click sends once");
 
   await expectTitle(page, "Your workflow is ready to try");
   await expectFocusOnTitle(page);
@@ -412,12 +470,13 @@ async function invalid(browser, be) {
   console.log("invalid answer and correction");
   const { ctx, page, problems } = await newPage(browser);
   await page.goto(`${WEB}/library?recording=rec-invalid`);
-  await expectTitle(page, "A few questions before you try it");
+  await expectTitle(page, "Check these before you try it");
   await fillAll(page);
+  await page.getByLabel(/Which Excel file/).fill("");
   await page.getByLabel(/Which Excel file/).fill("Wrong name");
-  await page.getByRole("button", { name: "Send my answers" }).click();
+  await page.getByRole("button", { name: "Confirm and continue" }).click();
   await expectTitle(page, "Working out your workflow");
-  await expectTitle(page, "A few questions before you try it");
+  await expectTitle(page, "Check these before you try it");
   await until(async () => (await page.getByRole("alert").count()) > 0, "invalid answer message");
   assert.match(await page.getByRole("alert").first().textContent(), /could not use one of your answers/);
   assert.equal(await page.getByLabel(/Which Excel file/).inputValue(), "Wrong name");
@@ -425,9 +484,9 @@ async function invalid(browser, be) {
   assert.ok(await page.getByRole("radio", { name: "Yes" }).isChecked());
   assert.equal(await page.getByLabel(/Which inbox folder/).inputValue(), "Invoices");
   await shot(page, "invalid-1-answer-refused");
-  step("invalid_answer: message shown, every entered value kept");
+  step("invalid_answer: message shown, every entered value kept and not overwritten by suggestion");
   await page.getByLabel(/Which Excel file/).fill("Right name.xlsx");
-  await page.getByRole("button", { name: "Send my answers" }).click();
+  await page.getByRole("button", { name: "Confirm and continue" }).click();
   await expectTitle(page, "Your workflow is ready to try");
   assert.equal(be.state.posts.filter((p) => p.path.includes("/answers") && p.body.answers.some((a) => a.value === "Right name.xlsx")).length, 1);
   step("correction is accepted");
@@ -555,12 +614,12 @@ async function backEndDown(browser, be) {
   await shot(page, "down-1-lost-contact");
   step("back end disappears while drafting: calm note, polling carries on");
   await be.start();
-  await expectTitle(page, "A few questions before you try it", 12000);
+  await expectTitle(page, "Check these before you try it", 12000);
   assert.equal(await page.getByText("We lost contact with TeachOnce").count(), 0);
   step("back end comes back: note disappears and the draft moves on");
 
   await fillAll(page);
-  await page.getByRole("button", { name: "Send my answers" }).click();
+  await page.getByRole("button", { name: "Confirm and continue" }).click();
   await expectTitle(page, "Your workflow is ready to try");
   await be.stop();
   await page.reload();
@@ -597,6 +656,137 @@ async function rejectFromReady(browser) {
   await ctx.close();
 }
 
+async function typedAndNumbersAndFocus(browser, be) {
+  console.log("typed select options, multi_select filter, ambiguous numbers, focus input not fieldset");
+  const { ctx, page, problems } = await newPage(browser);
+  await page.goto(`${WEB}/library?recording=rec-typed`);
+  await expectTitle(page, "Check these before you try it");
+
+  // Point 1: multi_select suggestion keeps only options that exist in options ([1, 99] -> [1]).
+  const checkboxes = page.locator('input[type="checkbox"]');
+  assert.equal(await checkboxes.nth(0).isChecked(), true, "option 1 should be pre-checked");
+  assert.equal(await checkboxes.nth(1).isChecked(), false);
+  assert.equal(await checkboxes.nth(2).isChecked(), false);
+
+  // Point 5: invalid multi_select focuses checkbox input, not fieldset.
+  await checkboxes.nth(0).uncheck();
+  await page.getByRole("button", { name: "Confirm and continue" }).click();
+  await until(async () => (await page.getByText("Choose at least one.").count()) > 0, "multi_select error");
+  await until(
+    () =>
+      page.evaluate(() => {
+        const el = document.activeElement;
+        return el !== null && el.tagName === "INPUT" && el.getAttribute("type") === "checkbox";
+      }),
+    "focus on checkbox input, not fieldset",
+    3000,
+  );
+  // Restore multi_select suggestion via button and ensure focus stays on input.
+  await page.getByRole("button", { name: "Use the suggestion" }).click();
+  assert.equal(await checkboxes.nth(0).isChecked(), true);
+  await until(
+    () =>
+      page.evaluate(() => {
+        const el = document.activeElement;
+        return el !== null && el.tagName === "INPUT" && el.getAttribute("type") === "checkbox";
+      }),
+    "focus stays on checkbox after Use the suggestion",
+    2000,
+  );
+  step("multi_select filters suggestions to valid options; invalid submit focuses input not fieldset");
+
+  // Point 6: ambiguous number "1,000" is refused; "2,5" and "2.5" are accepted.
+  const num = page.getByLabel(/How many emails/);
+  await num.fill("1,000");
+  await page.getByRole("button", { name: "Confirm and continue" }).click();
+  await until(async () => (await page.getByText(/thousands separators/i).count()) > 0, "ambiguous number error");
+  await num.fill("2,5");
+  await page.getByLabel(/Pick a priority level/).selectOption("3");
+  await checkboxes.nth(2).check();
+  await page.getByRole("button", { name: "Confirm and continue" }).click();
+  await expectTitle(page, "Your workflow is ready to try");
+
+  // Point 7: select and multi_select send original typed option values (numbers, not strings).
+  const typedPost = be.state.posts.find((p) => p.path.endsWith("/answers") && p.body.answers.some((a) => a.questionId === "qsel"));
+  assert.ok(typedPost, "typed answers POST not found");
+  assert.deepEqual(typedPost.body.answers, [
+    { questionId: "qb", value: true },
+    { questionId: "qnum", value: 2.5 },
+    { questionId: "qsel", value: 3 },
+    { questionId: "qmul", value: [1, 3] },
+  ]);
+  step("ambiguous number refused (1,000), 2,5 valid; select answers preserve original option types");
+  assert.deepEqual(problems, []);
+  await ctx.close();
+}
+
+async function postReturnAndStaleGet(browser, be) {
+  console.log("POST return applied immediately, stale GET ignored, polling while contact lost");
+  const { ctx, page, problems } = await newPage(browser);
+  await page.goto(`${WEB}/library?recording=rec-postfail`);
+  await expectTitle(page, "Your workflow is ready to try");
+  const id = draftIdFromUrl(page);
+  const d = be.drafts.get(id);
+
+  // Trigger trial POST where the immediate follow-up GET fails.
+  await page.getByRole("button", { name: "Try it", exact: true }).click();
+  // Status updates immediately to testing from POST response; old "Try it" button must NOT return.
+  await expectTitle(page, "Trying your workflow");
+  assert.equal(await page.getByRole("button", { name: "Try it", exact: true }).count(), 0);
+  await until(async () => (await page.getByText("We lost contact with TeachOnce").count()) > 0, "lost contact banner");
+  // Queue a stale GET with older revision (ready) — must NOT overwrite testing/newer revision.
+  be.state.staleNextGet.set(id, {
+    draftId: id, revision: d.revision - 1, status: "ready", goal: d.goal,
+    steps: d.steps, questions: [], trialResult: null, error: null,
+  });
+  await page.getByRole("button", { name: "Try now" }).click();
+  await sleep(300);
+  assert.equal(await h1(page).first().textContent(), "Trying your workflow", "stale GET overwrote newer revision");
+  // Polling continues and picks up the finished trial.
+  await expectTitle(page, "The trial worked", 10_000);
+  // Decision returns the whole draft and updates immediately even when follow-up GET fails.
+  be.state.failNextGet.add(id);
+  await page.getByRole("button", { name: "Approve" }).click();
+  await expectTitle(page, "Approved. It is not switched on yet.");
+  await until(async () => (await page.getByText("We lost contact with TeachOnce").count()) > 0, "lost contact after decision");
+  // Wait for polling to continue even though status is "approved" (not drafting/testing) and clear the banner.
+  await until(async () => (await page.getByText("We lost contact with TeachOnce").count()) === 0, "polling cleared lost contact banner", 6000);
+  step("POST status/revision applied immediately on failed follow-up GET; stale GET ignored; polling continues while contact is lost");
+
+  await ctx.close();
+  assert.deepEqual(problems, []);
+}
+
+async function testedErrorAndRetryFailed(browser, be) {
+  console.log("draft.error in tested status and failed with canRetryTrial");
+  const { ctx, page, problems } = await newPage(browser);
+
+  // Point 4: draft.error shown in status "tested".
+  await page.goto(`${WEB}/library?recording=rec-tested-err`);
+  await expectTitle(page, "The trial did not work");
+  assert.ok(await page.getByText("The test Excel file is not connected yet.").isVisible());
+  await shot(page, "tested-error-1");
+  step("tested status shows draft.error message");
+
+  // Point 3: failed status with canRetryTrial: true shows error, Try again (starts trial) and Reject.
+  await page.goto(`${WEB}/library?recording=rec-fail-retry`);
+  await expectTitle(page, "This didn't work");
+  assert.ok(await page.getByText("The trial timed out. You can try again.").isVisible());
+  assert.ok(await page.getByRole("button", { name: "Try again" }).isVisible());
+  assert.ok(await page.getByRole("button", { name: "Reject" }).isVisible());
+  assert.equal(await page.getByRole("button", { name: "Start again" }).count(), 0);
+  await shot(page, "failed-retry-1");
+  const t0 = be.state.trialPosts;
+  await page.getByRole("button", { name: "Try again" }).click();
+  await until(() => be.state.trialPosts === t0 + 1, "Try again started trial");
+  await expectTitle(page, "Trying your workflow");
+  await expectTitle(page, "The trial worked");
+  step("failed status with canRetryTrial true shows Try again (starts trial) and Reject");
+
+  assert.deepEqual(problems, []);
+  await ctx.close();
+}
+
 /* ------------------------------------------------------------------ */
 
 async function main() {
@@ -612,6 +802,9 @@ async function main() {
     );
     await happy(browser, be);
     await invalid(browser, be);
+    await typedAndNumbersAndFocus(browser, be);
+    await postReturnAndStaleGet(browser, be);
+    await testedErrorAndRetryFailed(browser, be);
     await conflict(browser, be);
     await failedTrial(browser, be);
     await failedDraft(browser, be);

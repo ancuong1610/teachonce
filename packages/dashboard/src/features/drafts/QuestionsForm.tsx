@@ -5,7 +5,7 @@ import { Icon } from "@teachonce/shared";
 import { Button } from "@/components/ui";
 import fieldStyles from "@/components/ui/Field.module.css";
 
-import type { AnswerValue, DraftQuestion } from "./api";
+import type { AnswerValue, DraftQuestion, OptionValue } from "./api";
 import styles from "./Drafts.module.css";
 
 /** What the person has typed or picked, per question id. Always text or a list. */
@@ -13,6 +13,34 @@ export type FormValues = Record<string, string | string[]>;
 export type FormErrors = Record<string, string>;
 
 const isOptional = (q: DraftQuestion) => q.required === false;
+
+const optionKey = (o: unknown) => String(o);
+
+function resolveOption(q: DraftQuestion, key: string): OptionValue {
+  const match = (q.options ?? []).find((o) => optionKey(o) === key);
+  return match !== undefined ? match : key;
+}
+
+function parseNumber(
+  raw: string,
+): { ok: true; value: number } | { ok: false; reason: "ambiguous" | "invalid" } {
+  const s = raw.trim();
+  if (!s) return { ok: false, reason: "invalid" };
+  if (
+    (s.includes(",") && s.includes(".")) ||
+    /^[+-]?\d{1,3}(,\d{3})+([.,]\d+)?$/.test(s) ||
+    /^[+-]?\d{1,3}(\.\d{3})+(,\d+)?$/.test(s) ||
+    /^[+-]?\d+,\d{3}$/.test(s)
+  ) {
+    return { ok: false, reason: "ambiguous" };
+  }
+  if (!/^[+-]?(\d+([.,]\d+)?|[.,]\d+)$/.test(s)) {
+    return { ok: false, reason: "invalid" };
+  }
+  const n = Number(s.replace(",", "."));
+  if (!Number.isFinite(n)) return { ok: false, reason: "invalid" };
+  return { ok: true, value: n };
+}
 
 function present(q: DraftQuestion, v: string | string[] | undefined): boolean {
   if (q.answerType === "multi_select") return Array.isArray(v) && v.length > 0;
@@ -36,8 +64,14 @@ export function validate(questions: DraftQuestion[], values: FormValues): FormEr
               : "Please answer this question.";
       continue;
     }
-    if (q.answerType === "number" && !Number.isFinite(Number(String(v).trim().replace(",", ".")))) {
-      errors[q.id] = "Enter a number, for example 5.";
+    if (q.answerType === "number") {
+      const parsed = parseNumber(String(v));
+      if (!parsed.ok) {
+        errors[q.id] =
+          parsed.reason === "ambiguous"
+            ? "Write this number without thousands separators, for example 1000 or 2.5."
+            : "Enter a number, for example 5.";
+      }
     }
   }
   return errors;
@@ -49,14 +83,26 @@ export function toAnswers(questions: DraftQuestion[], values: FormValues): Answe
     const v = values[q.id];
     if (!present(q, v)) continue;
     switch (q.answerType) {
-      case "number":
-        out.push({ questionId: q.id, value: Number(String(v).trim().replace(",", ".")) });
+      case "number": {
+        const parsed = parseNumber(String(v));
+        if (parsed.ok) out.push({ questionId: q.id, value: parsed.value });
         break;
+      }
       case "boolean":
         out.push({ questionId: q.id, value: v === "yes" });
         break;
       case "multi_select":
-        out.push({ questionId: q.id, value: v as string[] });
+        out.push({
+          questionId: q.id,
+          value: (v as string[]).map((key) => resolveOption(q, key)),
+        });
+        break;
+      case "single_select":
+      case "connection":
+        out.push({
+          questionId: q.id,
+          value: q.options?.length ? resolveOption(q, String(v)) : String(v).trim(),
+        });
         break;
       default:
         out.push({ questionId: q.id, value: String(v).trim() });
@@ -66,11 +112,22 @@ export function toAnswers(questions: DraftQuestion[], values: FormValues): Answe
 }
 
 /** The suggestion in the same shape the form keeps, or null when there is none. */
-function suggestionValue(q: DraftQuestion): string | string[] | null {
+export function suggestionValue(q: DraftQuestion): string | string[] | null {
   const s = q.suggestedAnswer;
   if (s === undefined || s === null || s === "") return null;
   if (q.answerType === "boolean") return typeof s === "boolean" ? (s ? "yes" : "no") : null;
-  if (q.answerType === "multi_select") return Array.isArray(s) && s.length ? s.map(String) : null;
+  if (q.answerType === "multi_select") {
+    if (!Array.isArray(s) || s.length === 0) return null;
+    const allowed = new Set((q.options ?? []).map(optionKey));
+    const valid = [...new Set(s.map(optionKey).filter((x) => allowed.has(x)))];
+    return valid.length > 0 ? valid : null;
+  }
+  if (q.answerType === "single_select" || (q.answerType === "connection" && q.options?.length)) {
+    if (Array.isArray(s) || typeof s === "object") return null;
+    const key = optionKey(s);
+    const allowed = new Set((q.options ?? []).map(optionKey));
+    return allowed.has(key) ? key : null;
+  }
   if (Array.isArray(s) || typeof s === "object") return null;
   return String(s);
 }
@@ -121,7 +178,7 @@ export function QuestionsForm({ questions, values, errors, problem, busy, onChan
       ))}
       <div className={styles.actions}>
         <Button type="submit" variant="primary" size="lg" disabled={busy}>
-          {busy ? "Sending…" : "Send my answers"}
+          {busy ? "Sending…" : "Confirm and continue"}
         </Button>
       </div>
     </form>
@@ -139,6 +196,7 @@ interface QProps {
 
 function Question({ q, index, value, error, disabled, onChange }: QProps) {
   const id = useId();
+  const controlRef = useRef<HTMLInputElement | HTMLSelectElement | null>(null);
   const reasonId = `${id}-reason`;
   const errorId = `${id}-error`;
   const describedBy = [error ? errorId : "", q.reason ? reasonId : ""].filter(Boolean).join(" ") || undefined;
@@ -157,12 +215,14 @@ function Question({ q, index, value, error, disabled, onChange }: QProps) {
 
   let control;
   if (q.answerType === "boolean") {
+    const focusTarget = sug === "no" ? "no" : "yes";
     control = (
       <fieldset className={styles.choices} aria-invalid={error ? true : undefined} aria-describedby={describedBy} disabled={disabled}>
         <legend className={fieldStyles.label}>{label}</legend>
         {(["yes", "no"] as const).map((v) => (
           <label key={v} className={styles.choice}>
             <input
+              ref={v === focusTarget ? (controlRef as React.RefObject<HTMLInputElement | null>) : undefined}
               type="radio"
               name={id}
               checked={current === v}
@@ -176,20 +236,26 @@ function Question({ q, index, value, error, disabled, onChange }: QProps) {
     );
   } else if (q.answerType === "multi_select") {
     const picked = current as string[];
+    const firstSugKey = Array.isArray(sug) ? sug[0] : undefined;
+    const focusKey = firstSugKey ?? (options.length > 0 ? optionKey(options[0]) : undefined);
     control = (
       <fieldset className={styles.choices} aria-invalid={error ? true : undefined} aria-describedby={describedBy} disabled={disabled}>
         <legend className={fieldStyles.label}>{label}</legend>
-        {options.map((o) => (
-          <label key={o} className={styles.choice}>
-            <input
-              type="checkbox"
-              checked={picked.includes(o)}
-              onChange={(e) => onChange(e.target.checked ? [...picked, o] : picked.filter((x) => x !== o))}
-              aria-invalid={error ? true : undefined}
-            />
-            <span>{o}</span>
-          </label>
-        ))}
+        {options.map((o) => {
+          const key = optionKey(o);
+          return (
+            <label key={key} className={styles.choice}>
+              <input
+                ref={key === focusKey ? (controlRef as React.RefObject<HTMLInputElement | null>) : undefined}
+                type="checkbox"
+                checked={picked.includes(key)}
+                onChange={(e) => onChange(e.target.checked ? [...picked, key] : picked.filter((x) => x !== key))}
+                aria-invalid={error ? true : undefined}
+              />
+              <span>{key}</span>
+            </label>
+          );
+        })}
       </fieldset>
     );
   } else if (q.answerType === "single_select" || (q.answerType === "connection" && options.length > 0)) {
@@ -200,6 +266,7 @@ function Question({ q, index, value, error, disabled, onChange }: QProps) {
         </label>
         <div className={fieldStyles.selectWrap}>
           <select
+            ref={controlRef as React.RefObject<HTMLSelectElement | null>}
             id={id}
             className={fieldStyles.control}
             value={current as string}
@@ -207,11 +274,14 @@ function Question({ q, index, value, error, disabled, onChange }: QProps) {
             {...common}
           >
             <option value="">Choose…</option>
-            {options.map((o) => (
-              <option key={o} value={o}>
-                {o}
-              </option>
-            ))}
+            {options.map((o) => {
+              const key = optionKey(o);
+              return (
+                <option key={key} value={key}>
+                  {key}
+                </option>
+              );
+            })}
           </select>
           <Icon name="chevron-down" size={16} className={fieldStyles.selectIcon} />
         </div>
@@ -224,6 +294,7 @@ function Question({ q, index, value, error, disabled, onChange }: QProps) {
           {label}
         </label>
         <input
+          ref={controlRef as React.RefObject<HTMLInputElement | null>}
           id={id}
           className={fieldStyles.control}
           type="text"
@@ -250,13 +321,26 @@ function Question({ q, index, value, error, disabled, onChange }: QProps) {
           {q.reason}
         </p>
       )}
+      {sug !== null && same(value, sug) && (
+        <p className={styles.suggestion}>
+          <span>Suggested by TeachOnce. Change it if it is not right.</span>
+        </p>
+      )}
       {sug !== null && !same(value, sug) && (
         <p className={styles.suggestion}>
           <span>
             Suggestion: <strong>{show(q, sug)}</strong>
           </span>
-          <Button size="sm" variant="secondary" disabled={disabled} onClick={() => onChange(sug)}>
-            Use this
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={disabled}
+            onClick={() => {
+              onChange(sug);
+              controlRef.current?.focus();
+            }}
+          >
+            Use the suggestion
           </Button>
         </p>
       )}
