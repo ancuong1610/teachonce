@@ -379,6 +379,11 @@ def _run_trial_task(
         provider = get_draft_provider()
         raw = provider.run_trial(state, confirmation=confirmation)
         result = ProviderTrialResult.model_validate(raw)
+        # Write evidence only for the apps the trial actually verified.
+        evidence = (
+            {f"verifiedConnections.{app}": value for app, value in result.verifiedConnections.items()}
+            if result.trialResult.status == "succeeded" else {}
+        )
         _cas_update(
             collection,
             draft_id,
@@ -387,6 +392,7 @@ def _run_trial_task(
             {
                 "status": "tested",
                 "trialResult": result.trialResult.model_dump(),
+                **evidence,
                 "state": result.state,
                 "error": None,
                 "failedFrom": None,
