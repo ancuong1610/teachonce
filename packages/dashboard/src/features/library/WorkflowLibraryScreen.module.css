@@ -1,382 +1,134 @@
-/* Workflow Library · Desktop 56:2 — body 1600x836, master 780 / detail 820,
-   each pane padded 30 and scrolling on its own. */
-
-.screen {
-  position: relative;
-  display: grid;
-  grid-template-columns: 780px minmax(0, 1fr);
+.page {
   flex: 1;
   min-height: 0;
-}
-
-.master,
-.detail {
-  min-height: 0;
   overflow-y: auto;
-  padding: 30px;
+  padding: var(--space-8) var(--space-6) 64px;
 }
 
-.master {
+.column {
+  max-width: 820px;
+  margin: 0 auto;
   display: flex;
   flex-direction: column;
-  border-right: 1px solid var(--color-border-default);
+  gap: var(--space-5);
 }
 
-/* Intro 59:3 — gap 7. */
-.intro {
+.header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+
+.headingGroup {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: var(--space-1);
+  min-width: 0;
 }
 
 .eyebrow {
   margin: 0;
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 13px;
+  font: var(--type-label);
   letter-spacing: 0.4px;
-  color: #667085;
+  color: var(--color-text-meta);
 }
 
 .title {
   margin: 0;
-  font-size: 28px;
-  font-weight: 600;
-  line-height: 34px;
-  color: #111827;
+  font: var(--type-display);
+  letter-spacing: var(--type-display-tracking);
+  color: var(--color-text-primary);
 }
 
 .subtitle {
   margin: 0;
-  font-size: 13px;
-  font-weight: 400;
-  line-height: 16px;
-  color: #667085;
+  font: var(--type-body);
+  color: var(--color-text-secondary);
 }
 
-/* Search and Create 59:7 — the search is 486 of the 720, the button 120. */
 .searchRow {
   display: flex;
-  align-items: center;
-  gap: 14px;
-  margin-top: 22px;
-  height: 44px;
 }
 
 .search {
-  width: 486px;
-  max-width: 100%;
-  height: 44px;
+  width: 100%;
+  max-width: 420px;
 }
 
-/* Workflow List 60:8 — gap 14. */
-.list {
+.alert {
   display: flex;
-  flex-direction: column;
-  gap: 14px;
-  margin-top: 22px;
-}
-
-.listHead {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.listTitle {
+  align-items: flex-start;
+  gap: var(--space-2);
   margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 18px;
-  color: #111827;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-control);
+  background: var(--color-record-surface);
+  border: 1px solid var(--color-record-text);
+  color: var(--color-record-text);
+  font: var(--type-body);
 }
 
-.listCount {
-  font-size: 12px;
-  font-weight: 400;
-  line-height: 15px;
-  color: #98a2b3;
-}
-
-.spacer {
-  flex: 1 1 auto;
-}
-
-/* Legend 60:13 */
-.legend {
-  display: inline-flex;
-  align-items: center;
-  gap: 14px;
-  font-size: 11px;
-  font-weight: 400;
-  line-height: 13px;
-  color: #667085;
-}
-
-.legendItem {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.legendDot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-}
-
-.legendDot[data-state="running"] {
-  background: var(--color-success);
-}
-
-.legendDot[data-state="stopped"] {
-  background: #98a2b3;
-}
-
-/* List helper 60:60 */
-.helper {
-  margin: 0;
-  font-size: 11px;
-  line-height: 16px;
-  color: #98a2b3;
-}
-
-/* ---------- Detail Pane 63:47 ---------- */
-
-.detail {
-  display: flex;
-  flex-direction: column;
-}
-
-/* Title Row 63:48 — h48. */
-.titleRow {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  min-height: 48px;
-}
-
-.detailIcon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+.alert svg {
   flex: none;
-  width: 48px;
-  height: 48px;
-  border-radius: 14px;
-  background: #f3f4f6;
-  color: #1f2937;
+  margin-top: 2px;
 }
 
-.identity {
+/* ---------- State cards (loading / error / empty) ---------- */
+
+.stateCard {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  flex: 1 1 auto;
-  min-width: 0;
+  gap: var(--space-3);
 }
 
-.detailTitle {
+.stateTitle {
   margin: 0;
-  font-size: 22px;
-  font-weight: 600;
-  line-height: 29px;
-  color: #111827;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font: var(--type-heading);
+  letter-spacing: var(--type-heading-tracking);
+  color: var(--color-text-primary);
 }
 
-.detailDescription {
+.stateBody {
   margin: 0;
-  font-size: 12px;
-  font-weight: 400;
-  line-height: 15px;
-  color: #667085;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font: var(--type-body);
+  color: var(--color-text-secondary);
 }
 
-/* Actions 63:62 — h48, the schedule control is the tall one and sets the row. */
-.actions {
+.stateActions {
   display: flex;
-  align-items: center;
-  gap: 10px;
   flex-wrap: wrap;
-  margin-top: 20px;
-  min-height: 48px;
+  gap: var(--space-3);
+  margin-top: var(--space-1);
 }
 
-/* Live Status 63:77 */
-.live {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 20px 0 0;
-  font-size: 12px;
-  line-height: 15px;
-  color: #475467;
-}
-
-.liveDot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--color-success);
-}
-
-.liveDot[data-state="stopped"],
-.liveDot[data-state="draft"] {
-  background: #98a2b3;
-}
-
-.liveDot[data-state="failed"] {
-  background: #f04438;
-}
-
-.timeline {
-  margin-top: 20px;
-}
-
-/* Recent Runs header 63:133 */
-.runsHead {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 20px;
-}
-
-.runsTitle {
+.onboardSteps {
   margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 19px;
-  color: #111827;
-}
-
-.viewAll {
-  padding: 0;
-  border: 0;
-  background: none;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 15px;
-  color: #475467;
-  cursor: pointer;
-}
-
-.viewAll:hover {
-  color: #111827;
-}
-
-.viewAll:focus-visible {
-  outline: none;
-  border-radius: 6px;
-  box-shadow: var(--effect-focus-ring);
-}
-
-.runs {
+  padding-left: 20px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  margin: 20px 0 0;
-  padding: 0;
-  list-style: none;
+  gap: var(--space-2);
+  font: var(--type-body);
+  color: var(--color-text-primary);
 }
 
-/* 195:5 "Viewport & layout". 1280–1439 keeps both panes and lets the detail
-   pane narrow; the timeline lane already scrolls rather than squeezing labels.
-   Below 1280 the detail pane leaves the grid and becomes a drawer over the
-   list, which keeps its full 780 — the rows have fixed columns and must not be
-   squeezed below legible size. */
-@media (max-width: 1439px) {
-  .master,
-  .detail {
-    padding: 24px;
-  }
-}
-
-@media (max-width: 1279px) {
-  .screen {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .master {
-    border-right: 0;
-  }
-  .detail {
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 20;
-    width: min(820px, 100%);
-    background: var(--color-surface-default);
-    border-left: 1px solid var(--color-border-default);
-    box-shadow: -12px 0 32px rgba(13, 18, 26, 0.12);
-    transform: translateX(100%);
-    visibility: hidden;
-    transition:
-      transform var(--motion-standard) ease,
-      visibility 0s linear var(--motion-standard);
-  }
-  .detail[data-open] {
-    transform: none;
-    visibility: visible;
-    transition: transform var(--motion-standard) ease;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .detail {
-    transition-duration: 1ms;
-  }
-}
-
-/* Empty Detail State lives centred in the pane it replaces. */
-.detailEmpty {
-  display: flex;
-  min-height: 0;
-  padding: 30px;
-  overflow-y: auto;
-}
-
-/* Loading veil 163:1921 — over the body, not the top bar. */
-.veil {
-  position: absolute;
-  inset: 0;
+.working {
   display: flex;
   align-items: center;
-  justify-content: center;
-  background: rgba(248, 250, 252, 0.32);
+  gap: var(--space-3);
+  margin: 0;
+  font: var(--type-body);
+  color: var(--color-text-secondary);
 }
 
-/* Loading status 163:1922 */
-.loadingPill {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  padding: 12px 18px;
-  border: 1px solid #dce1e8;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.88);
-  box-shadow: 0 10px 24px rgba(13, 18, 26, 0.1);
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 16px;
-  color: #1d2433;
-}
-
-/* 163:1923 is a 14px raster in the frame. Drawn as a ring here: a PNG on a
-   7-day URL is not something to ship, and a spinner has to actually turn. */
 .spinner {
-  width: 14px;
-  height: 14px;
   flex: none;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
-  border: 2px solid #d7dde6;
-  border-top-color: #1d2433;
+  border: 2px solid var(--color-border-default);
+  border-top-color: var(--color-action-primary);
   animation: spin 900ms linear infinite;
 }
 
@@ -388,59 +140,160 @@
 
 @media (prefers-reduced-motion: reduce) {
   .spinner {
-    animation-duration: 2400ms;
+    animation: none;
+    border-top-color: var(--color-border-default);
+    border-right-color: var(--color-action-primary);
   }
 }
 
-/* Run Failure Banner 160:1568 — 760x68, radius 14, px16 py14, gap 12. */
-.failure {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-top: 20px;
-  padding: 14px 16px;
-  border: 1px solid #f2c8c4;
-  border-radius: 14px;
-  background: #fff7f6;
-}
+/* ---------- Workflow list ---------- */
 
-.failureDot {
-  flex: none;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: #e5484d;
-}
-
-.failureCopy {
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--space-4);
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.cardHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+}
+
+.cardTitle {
+  margin: 0;
+  font: var(--type-heading);
+  letter-spacing: var(--type-heading-tracking);
+  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
   min-width: 0;
+  flex: 1 1 240px;
 }
 
-.failureTitle {
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 16px;
-  color: #7a271a;
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 
-.failureText {
-  font-size: 12px;
-  font-weight: 400;
-  line-height: 15px;
-  color: #9e4b40;
+.steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
 }
 
-/* Popovers are positioned against the control that opens them. */
-.anchor {
-  position: relative;
+.step {
+  display: flex;
+  gap: var(--space-2);
+  font: var(--type-body);
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.stepIndex {
+  flex: none;
+  color: var(--color-text-meta);
+  min-width: 18px;
+}
+
+.metaList {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  background: var(--color-surface-subtle);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-control);
+}
+
+.metaRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  font: var(--type-caption);
+}
+
+.metaLabel {
+  color: var(--color-text-meta);
+  min-width: 72px;
+}
+
+.metaValue {
+  margin: 0;
+  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.cardActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.primaryLink {
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--size-hit-target);
+  padding: 0 var(--space-5);
+  border-radius: var(--radius-control);
+  background: var(--color-action-primary);
+  color: var(--color-text-inverse);
+  font: var(--type-body-medium);
+  text-decoration: none;
+  transition: opacity var(--motion-standard) ease;
 }
 
-/* Modal backdrop 173:1845 — over the whole screen including the top bar.
-   Figma blur 4; its background-blur radius runs about twice the CSS one. */
+.primaryLink:hover {
+  opacity: 0.9;
+}
+
+.primaryLink:focus-visible {
+  outline: none;
+  box-shadow: var(--effect-focus-ring);
+}
+
+.confirmBox {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--color-surface-subtle);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-control);
+}
+
+.confirmText {
+  margin: 0;
+  font: var(--type-body-medium);
+  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.confirmActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+/* ---------- New workflow modal ---------- */
+
 .modalBackdrop {
   position: fixed;
   inset: 0;
@@ -448,22 +301,20 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px;
+  padding: var(--space-6);
   background: rgba(24, 32, 43, 0.24);
   -webkit-backdrop-filter: blur(2px);
   backdrop-filter: blur(2px);
 }
 
-/* After Start creating — copy from Recorder Ready Hint 173:1987. The shell is
-   the setup card's own: same width, radius and ground. */
 .prepared {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-2);
   width: 520px;
   max-width: 100%;
-  padding: 24px;
-  border: 1px solid #d7dde6;
+  padding: var(--space-6);
+  border: 1px solid var(--color-border-default);
   border-radius: 22px;
   background: rgba(255, 255, 255, 0.96);
   box-shadow: 0 18px 20px rgba(13, 18, 26, 0.16);
@@ -471,21 +322,42 @@
 
 .preparedTitle {
   margin: 0;
-  font-size: 20px;
-  font-weight: 600;
-  line-height: 26px;
-  color: #1d2433;
+  font: var(--type-heading);
+  letter-spacing: var(--type-heading-tracking);
+  color: var(--color-text-primary);
 }
 
 .preparedText {
   margin: 0;
-  font-size: 13px;
-  line-height: 19px;
-  color: #667085;
+  font: var(--type-body);
+  color: var(--color-text-secondary);
 }
 
 .preparedActions {
   display: flex;
   justify-content: flex-end;
-  margin-top: 8px;
+  margin-top: var(--space-2);
+}
+
+@media (max-width: 480px) {
+  .page {
+    padding: var(--space-4) var(--space-4) 48px;
+  }
+
+  .header {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .title {
+    font-size: 24px;
+    line-height: 30px;
+  }
+
+  .cardActions > a,
+  .cardActions > button,
+  .confirmActions > button,
+  .stateActions > button {
+    flex: 1 1 100%;
+  }
 }

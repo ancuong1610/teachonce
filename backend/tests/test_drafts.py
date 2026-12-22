@@ -35,6 +35,24 @@ class FakeDraftsCollection:
         with self._lock:
             self._docs[doc["draftId"]] = copy.deepcopy(doc)
 
+    def find(self, query: dict):
+        with self._lock:
+            results = []
+            for doc in self._docs.values():
+                matched = True
+                for k, v in query.items():
+                    actual = doc.get(k)
+                    if isinstance(v, dict) and "$nin" in v:
+                        if actual in v["$nin"]:
+                            matched = False
+                            break
+                    elif actual != v:
+                        matched = False
+                        break
+                if matched:
+                    results.append(copy.deepcopy(doc))
+            return results
+
     def find_one(self, query: dict):
         with self._lock:
             doc = self._docs.get(query.get("draftId"))
@@ -748,3 +766,109 @@ def test_can_retry_trial_flag(status, failed_from, expected):
         "questions": [], "trialResult": None, "error": None, "failedFrom": failed_from,
     }
     assert _serialize_draft(doc)["canRetryTrial"] is expected
+
+
+def test_list_drafts_filters_sorts_expires_and_hides_secrets(env):
+    from datetime import UTC, datetime
+
+    from bson import ObjectId
+
+    collection, _, client = env
+    now_ms = int(datetime.now(UTC).timestamp() * 1000)
+
+    def seed(draft_id: str, status: str, **extra):
+        doc = {
+            "draftId": draft_id,
+            "recordingId": RECORDING_ID,
+            "replacesDraftId": None,
+            "replacedByDraftId": None,
+            "revision": 1,
+            "status": status,
+            "goal": f"Goal {draft_id}",
+            "steps": [{"id": "s1", "label": "Read emails", "effect": "read", "app": "gmail"}],
+            "questions": [{"id": "q1", "text": "secret q"}],
+            "trialResult": None,
+            "error": None,
+            "state": {"secret": "must-not-leak"},
+            "failedFrom": None,
+            "startedAt": None,
+        }
+        doc.update(extra)
+        collection.insert_one(doc)
+
+    # Excluded statuses
+    seed("d_rejected", "rejected", createdAt="2026-12-22T10:00:00+00:00")
+    seed("d_replaced", "replaced", createdAt="2026-12-22T11:00:00+00:00")
+
+    # Older doc using Mongo _id generation_time only
+    oid_time = datetime(2026, 12, 20, 9, 0, 0, tzinfo=UTC)
+    seed("d_oid", "ready", _id=ObjectId.from_datetime(oid_time))
+
+    # Older doc using startedAt ms fallback (stale drafting -> gets expired)
+    seed("d_stale", "drafting", startedAt=now_ms - 900_000)
+
+    # Newest approved doc + pending change draft referencing it
+    seed("d_approved", "approved", createdAt="2026-12-22T08:00:00+00:00")
+    seed(
+        "d_change",
+        "needs_answers",
+        replacesDraftId="d_approved",
+        createdAt="2026-12-22T09:00:00+00:00",
+    )
+
+    resp = client.get("/api/v1/drafts")
+    assert resp.status_code == 200
+    items = resp.json()
+    assert [i["draftId"] for i in items] == ["d_change", "d_approved", "d_stale", "d_oid"]
+
+    for item in items:
+        assert "state" not in item
+        assert "recordingId" not in item
+        assert "questions" not in item
+        assert "error" not in item
+        assert item["createdAt"]
+
+    by_id = {i["draftId"]: i for i in items}
+    assert by_id["d_stale"]["status"] == "failed"
+    assert by_id["d_change"]["replacesDraftId"] == "d_approved"
+    assert by_id["d_oid"]["createdAt"] == oid_time.isoformat()
+
+
+def test_list_drafts_stores_created_at_and_limits_to_100(env):
+    collection, _, client = env
+    resp = client.post("/api/v1/drafts", json={"recordingId": RECORDING_ID})
+    assert resp.status_code == 202
+    created_id = resp.json()["draftId"]
+    assert isinstance(collection.find_one({"draftId": created_id})["createdAt"], str)
+
+    for i in range(105):
+        collection.insert_one(
+            {
+                "draftId": f"d_{i:03d}",
+                "recordingId": RECORDING_ID,
+                "replacesDraftId": None,
+                "revision": 1,
+                "status": "ready",
+                "goal": f"Task {i}",
+                "steps": [],
+                "questions": [],
+                "trialResult": None,
+                "error": None,
+                "state": {},
+                "startedAt": None,
+                "createdAt": f"2026-01-01T00:{i // 60:02d}:{i % 60:02d}+00:00",
+            }
+        )
+
+    listed = client.get("/api/v1/drafts")
+    assert listed.status_code == 200
+    assert len(listed.json()) == 100
+
+
+def test_list_drafts_returns_503_on_storage_error(env, monkeypatch):
+    _, _, client = env
+    broken = Mock()
+    broken.find.side_effect = PyMongoError("db down")
+    monkeypatch.setattr("app.drafts.drafts_collection", lambda: broken)
+    resp = client.get("/api/v1/drafts")
+    assert resp.status_code == 503

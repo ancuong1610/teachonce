@@ -74,6 +74,17 @@ export interface Draft {
   replacedByDraftId?: string | null;
 }
 
+export interface DraftListItem {
+  draftId: string;
+  revision: number;
+  status: DraftStatus;
+  goal: string;
+  steps: DraftStep[];
+  replacesDraftId?: string | null;
+  trialResult?: { status: string } | null;
+  createdAt?: string | null;
+}
+
 export interface DraftStatusResponse {
   draftId: string;
   revision: number;
@@ -155,6 +166,9 @@ const post = (path: string, body: unknown) =>
 
 export const createDraft = (recordingId: string) =>
   post("/drafts", { recordingId }) as Promise<{ draftId: string }>;
+
+export const listDrafts = () =>
+  call<DraftListItem[]>("/drafts");
 
 export const getDraft = (draftId: string) =>
   call<Draft>(`/drafts/${encodeURIComponent(draftId)}`);
