@@ -132,7 +132,7 @@ def env(monkeypatch):
     monkeypatch.setattr(schedules, "_now", lambda: NOW)
     for name in (
         "container_name", "gmail_credential_id", "excel_credential_id", "workbook_id",
-        "worksheet_id", "label_id", "notification_email",
+        "worksheet_id", "label_id",
     ):
         monkeypatch.setattr(settings, f"live_run_{name}", "synthetic-only")
     monkeypatch.setattr(settings, "live_run_enabled", True)
