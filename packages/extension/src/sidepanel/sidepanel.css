@@ -880,4 +880,4 @@ body {
 .sp__reviewCard[data-over] { outline: 2px dashed currentColor; outline-offset: 2px; }
 .sp__gridItem img { -webkit-user-drag: none; }
 .sp__gridMove { width: 100%; font: inherit; font-size: 11px; }
-.sp__stepTools { display: flex; gap: 8px; margin-top: 8px; }
+.sp__stepTools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }

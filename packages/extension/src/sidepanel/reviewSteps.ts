@@ -5,7 +5,13 @@
  * until the next step starts. Editing steps only moves those start times, so
  * screenshots and actions can never end up in an order that did not happen.
  */
-import type { CaptureMarker, PhaseMarker } from "@teachonce/shared";
+import type { CaptureMarker, PhaseMarker, RecordingStream } from "@teachonce/shared";
+
+/** A stretch of time whose actions the user deleted: `from` up to, not including, `to`. */
+export interface TimeRange {
+  from: number;
+  to: number;
+}
 
 /** The step owning a moment: the last one that has started by then. */
 export function stepIndexAt(steps: PhaseMarker[], at: number): number {
@@ -75,4 +81,50 @@ export function eventsForSteps(events: unknown[], steps: PhaseMarker[]): unknown
     }
     return [ev];
   });
+}
+
+export function stepRange(steps: PhaseMarker[], index: number): TimeRange {
+  return {
+    from: index === 0 ? 0 : steps[index].at,
+    to: steps[index + 1]?.at ?? Number.MAX_SAFE_INTEGER,
+  };
+}
+
+/** When a click or typing happened; null for events that only describe the page. */
+function actionTime(ev: unknown): number | null {
+  const e = ev as { type?: unknown; timestamp?: unknown; data?: { source?: unknown } };
+  const isAction = e?.type === 3 && (e.data?.source === 2 || e.data?.source === 5);
+  return isAction && typeof e.timestamp === "number" ? e.timestamp : null;
+}
+
+/** Steps (by index) in which something was clicked or typed. */
+export function stepsWithActions(steps: PhaseMarker[], streams: RecordingStream[]): Set<number> {
+  const found = new Set<number>();
+  for (const stream of streams) {
+    for (const ev of stream.events) {
+      const at = actionTime(ev);
+      /* Of the mouse events only a click (type 2) is ever sent. */
+      const { data } = ev as { data?: { source?: number; type?: number } };
+      if (at !== null && (data?.source !== 2 || data.type === 2)) found.add(stepIndexAt(steps, at));
+    }
+  }
+  return found;
+}
+
+/** Sites where something was still clicked or typed. */
+export function originsWithActions(streams: RecordingStream[]): string[] {
+  const used = streams.filter((s) => s.events.some((ev) => actionTime(ev) !== null));
+  return [...new Set(used.map((s) => s.meta.topOrigin))];
+}
+
+/** The recording without the clicks and typing the user deleted. Page state stays. */
+export function dropActions(streams: RecordingStream[], ranges: TimeRange[]): RecordingStream[] {
+  if (ranges.length === 0) return streams;
+  return streams.map((stream) => ({
+    ...stream,
+    events: stream.events.filter((ev) => {
+      const at = actionTime(ev);
+      return at === null || !ranges.some((r) => at >= r.from && at < r.to);
+    }),
+  }));
 }

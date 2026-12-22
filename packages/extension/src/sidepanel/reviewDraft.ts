@@ -5,6 +5,7 @@ import {
 } from "@teachonce/shared";
 
 import { reviewDraftStorageKey } from "../config";
+import type { TimeRange } from "./reviewSteps";
 
 export interface ReviewDraft {
   workflowName?: string;
@@ -15,6 +16,8 @@ export interface ReviewDraft {
   captions?: Record<string, string>;
   /** Set once the user repairs the steps; replaces the recorded step list. */
   steps?: PhaseMarker[];
+  /** Times whose actions the user deleted with a step; never sent. */
+  dropped?: TimeRange[];
 }
 
 export const EMPTY_REVIEW_DRAFT: ReviewDraft = {
@@ -80,6 +83,12 @@ function sanitizeDraft(raw: unknown): ReviewDraft {
   if (Object.keys(captions).length > 0) draft.captions = captions;
   const steps = sanitizeSteps(obj.steps);
   if (steps) draft.steps = steps;
+  if (Array.isArray(obj.dropped)) {
+    const dropped = (obj.dropped as TimeRange[]).filter(
+      (r) => typeof r?.from === "number" && typeof r.to === "number",
+    );
+    if (dropped.length > 0) draft.dropped = dropped;
+  }
   return draft;
 }
 

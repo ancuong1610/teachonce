@@ -1,7 +1,16 @@
 import type { CaptureMarker, PhaseMarker } from "@teachonce/shared";
 import { describe, expect, it } from "vitest";
 
-import { addStep, assignSteps, eventsForSteps, moveCapture, removeStep } from "./reviewSteps";
+import {
+  addStep,
+  assignSteps,
+  dropActions,
+  eventsForSteps,
+  moveCapture,
+  removeStep,
+  stepRange,
+  stepsWithActions,
+} from "./reviewSteps";
 
 const step = (id: string, at: number): PhaseMarker => ({ id, at, title: id });
 const shot = (id: string, at: number): CaptureMarker => ({ id, at, phaseId: "a", thumb: "" });
@@ -49,5 +58,23 @@ describe("repairing steps", () => {
     expect(eventsForSteps(events, [step("a", 0), step("b", 25)])).toEqual([
       { timestamp: 20, data: { tag: "teachonce-capture", payload: { id: "2", phaseId: "a" } } },
     ]);
+  });
+});
+
+describe("deleting a step with its contents", () => {
+  const click = (timestamp: number) => ({ type: 3, timestamp, data: { source: 2, type: 2 } });
+  const page = { type: 2, timestamp: 26, data: {} };
+  const streams = [{ meta: {} as never, events: [click(10), page, click(30), click(60)] }];
+  const steps = [step("a", 0), step("b", 25), step("c", 50)];
+
+  it("drops only that step's clicks and typing, keeping page state", () => {
+    const [kept] = dropActions(streams, [stepRange(steps, 1)]);
+    expect(kept.events).toEqual([click(10), page, click(60)]);
+    expect([...stepsWithActions(steps, [kept])]).toEqual([0, 2]);
+  });
+
+  it("covers everything before and after for the first and last step", () => {
+    const [kept] = dropActions(streams, [stepRange(steps, 0), stepRange(steps, 2)]);
+    expect(kept.events).toEqual([page, click(30)]);
   });
 });

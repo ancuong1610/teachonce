@@ -44,9 +44,15 @@ import {
 import {
   addStep,
   assignSteps,
+  dropActions,
   eventsForSteps,
   moveCapture,
+  originsWithActions,
   removeStep,
+  stepIndexAt,
+  stepRange,
+  stepsWithActions,
+  type TimeRange,
 } from "./reviewSteps";
 
 export type ReviewLoadStatus = "idle" | "loading" | "ready" | "empty";
@@ -79,6 +85,7 @@ export async function prepareCleanedSessionForSend(params: {
   reviewedAt?: number;
   /** The steps on screen, in case the last step edit is not stored yet. */
   fallbackSteps?: PhaseMarker[];
+  fallbackDropped?: TimeRange[];
 }): Promise<{ cleaned: RecordedSession; jsonBytes: number }> {
   const { session, streams, captureMetaById, customEvents } = params;
   const [persistedDraft, persistedRemoved] = await Promise.all([
@@ -115,9 +122,14 @@ export async function prepareCleanedSessionForSend(params: {
     ]),
   ];
 
+  const ranges = [...(persistedDraft.dropped ?? []), ...(params.fallbackDropped ?? [])];
+  const keptStreams = dropActions(streams, ranges);
+
   const sessionToClean: RecordedSession = {
     ...session,
     workflowName,
+    /* The start page may belong to a deleted step. */
+    href: ranges.length > 0 ? (originsWithActions(keptStreams)[0] ?? "") : session.href,
     phases: steps ?? session.phases,
     /* A screenshot taken at Stop can push a moved step 1 ms past the end. */
     endedAt: Math.max(session.endedAt, ...(steps ?? []).map((s) => s.at)),
@@ -126,7 +138,7 @@ export async function prepareCleanedSessionForSend(params: {
 
   const cleaned = await cleanMultiStreamSessionInBrowser(
     sessionToClean,
-    streams,
+    keptStreams,
     captureMetaById,
     persistedDraft.redactions,
     {
@@ -144,6 +156,7 @@ export function useReview(sessionId: string | null, enabled: boolean) {
   const [loadStatus, setLoadStatus] = useState<ReviewLoadStatus>("idle");
   const [recorded, setSession] = useState<RecordedSession | null>(null);
   const [steps, setSteps] = useState<PhaseMarker[] | undefined>(undefined);
+  const [dropped, setDropped] = useState<TimeRange[]>([]);
   const [streams, setStreams] = useState<RecordingStream[]>([]);
   const [captureMetaById, setCaptureMetaById] = useState<
     Record<string, CaptureFrameMetadata>
@@ -242,6 +255,7 @@ export function useReview(sessionId: string | null, enabled: boolean) {
         setRemovedCaptureIds(persistedRemoved);
         setRedactions(draft.redactions);
         setSteps(draft.steps);
+        setDropped(draft.dropped ?? []);
         setRemovedLabels(new Set(draft.removedLabels));
         setWorkflowNameState(draft.workflowName ?? loaded.session.workflowName);
         setTaskDescriptionState(
@@ -283,6 +297,13 @@ export function useReview(sessionId: string | null, enabled: boolean) {
             JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
         setRedactions(keep(nextDraft?.redactions ?? {}));
         setSteps(keep(nextDraft?.steps));
+        /* A deletion is never undone, even by an older stored draft. */
+        setDropped((prev) => {
+          const added = (nextDraft?.dropped ?? []).filter(
+            (r) => !prev.some((p) => p.from === r.from && p.to === r.to),
+          );
+          return added.length > 0 ? [...prev, ...added] : prev;
+        });
         const labels = nextDraft?.removedLabels ?? [];
         setRemovedLabels((prev) =>
           labels.length === prev.size && labels.every((l) => prev.has(l))
@@ -372,6 +393,15 @@ export function useReview(sessionId: string | null, enabled: boolean) {
     }));
   }, [session, keptCaptures]);
 
+  const keptStreams = useMemo(() => dropActions(streams, dropped), [streams, dropped]);
+  /* A step is empty when it has neither a screenshot nor a click or typing. */
+  const stepsWithContent = useMemo(() => {
+    if (!session) return new Set<number>();
+    const found = stepsWithActions(session.phases, keptStreams);
+    for (const c of keptCaptures) found.add(stepIndexAt(session.phases, c.at));
+    return found;
+  }, [session, keptStreams, keptCaptures]);
+
   // Recompute visible button names per step whenever the session, kept captures, or masks change.
   useEffect(() => {
     if (!keptSession) {
@@ -381,7 +411,7 @@ export function useReview(sessionId: string | null, enabled: boolean) {
     let cancelled = false;
     void computeVisibleLabelsByPhaseMultiStreamInBrowser(
       keptSession,
-      streams,
+      keptStreams,
       captureMetaById,
       redactions,
       keptCustomEvents,
@@ -395,7 +425,7 @@ export function useReview(sessionId: string | null, enabled: boolean) {
     return () => {
       cancelled = true;
     };
-  }, [keptSession, streams, captureMetaById, redactions, keptCustomEvents]);
+  }, [keptSession, keptStreams, captureMetaById, redactions, keptCustomEvents]);
 
   const labelsByPhase = useMemo(() => {
     const byPhaseId: Record<string, string[]> = {};
@@ -513,6 +543,30 @@ export function useReview(sessionId: string | null, enabled: boolean) {
     [editSteps],
   );
 
+  /** Delete a step together with its screenshots, clicks and typing. */
+  const handleDeleteStepContents = useCallback(
+    (index: number) => {
+      if (!session || !sessionId || session.phases.length < 2) return;
+      const phase = session.phases[index];
+      if (!phase) return;
+      const nextDropped = [...dropped, stepRange(session.phases, index)];
+      const nextRemoved = new Set(removedCaptureIds);
+      for (const c of keptCaptures) if (c.phaseId === phase.id) nextRemoved.add(c.id);
+      const nextSteps = removeStep(session.phases, index);
+      setDropped(nextDropped);
+      setRemovedCaptureIds(nextRemoved);
+      setSteps(nextSteps);
+      void Promise.all([
+        patchReviewDraft(sessionId, { steps: nextSteps, dropped: nextDropped }),
+        saveRemovedCaptureIds(sessionId, nextRemoved),
+      ]).catch(() =>
+        /* Send still uses what is on screen, so nothing deleted goes out now. */
+        setCleanError("Could not save the deletion. Please check before closing."),
+      );
+    },
+    [session, sessionId, dropped, removedCaptureIds, keptCaptures],
+  );
+
   const cleanAndSend = useCallback(async () => {
     if (!session || isBusy) return;
     setCleanError(null);
@@ -533,6 +587,7 @@ export function useReview(sessionId: string | null, enabled: boolean) {
       const prepared = await prepareCleanedSessionForSend({
         session: recorded ?? session,
         fallbackSteps: steps,
+        fallbackDropped: dropped,
         streams,
         captureMetaById,
         customEvents,
@@ -611,6 +666,7 @@ export function useReview(sessionId: string | null, enabled: boolean) {
     session,
     recorded,
     steps,
+    dropped,
     isBusy,
     streams,
     captureMetaById,
@@ -625,6 +681,22 @@ export function useReview(sessionId: string | null, enabled: boolean) {
     setDownloadError(null);
     setDownloadMessage(null);
     try {
+      /* Rebuild the file: the copy from a failed send may hold what was deleted since. */
+      if (session) {
+        const { cleaned } = await prepareCleanedSessionForSend({
+          session: recorded ?? session,
+          fallbackSteps: steps,
+          fallbackDropped: dropped,
+          streams,
+          captureMetaById,
+          customEvents,
+          fallbackWorkflowName: workflowName,
+          fallbackTaskDescription: taskDescription,
+          fallbackRemovedLabels: removedLabels,
+          fallbackRemovedCaptureIds: removedCaptureIds,
+        });
+        await chrome.storage.local.set({ [CLEANED_SESSION_STORAGE_KEY]: cleaned });
+      }
       const res = (await chrome.runtime.sendMessage({
         type: "TEACHONCE_DOWNLOAD_CLEANED",
         filename: session ? `teachonce-recording-${session.id}.json` : undefined,
@@ -640,7 +712,19 @@ export function useReview(sessionId: string | null, enabled: boolean) {
       console.warn("[TeachOnce] Download failed:", errorMessage(e));
       setDownloadError("Could not download the file. Please try again.");
     }
-  }, [session]);
+  }, [
+    session,
+    recorded,
+    steps,
+    dropped,
+    streams,
+    captureMetaById,
+    customEvents,
+    workflowName,
+    taskDescription,
+    removedLabels,
+    removedCaptureIds,
+  ]);
 
   const handleDiscard = useCallback(async (): Promise<boolean> => {
     if (isBusy || !session) return false;
@@ -707,6 +791,13 @@ export function useReview(sessionId: string | null, enabled: boolean) {
     handleMoveCapture,
     handleAddStep,
     handleRemoveStep,
+    handleDeleteStepContents,
+    stepsWithContent,
+    /* Set once something was deleted: the recorder's site list is then too wide. */
+    keptHosts:
+      dropped.length > 0
+        ? originsWithActions(keptStreams).map((o) => URL.parse(o)?.host ?? o)
+        : undefined,
     cleanAndSend,
     handleDownloadCleaned,
     handleDiscard,

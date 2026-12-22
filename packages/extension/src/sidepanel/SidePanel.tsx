@@ -381,6 +381,7 @@ export function SidePanel() {
   const session = review.session;
 
   /* ---------- Control centre: review, redact, confirm & send ---------- */
+  const hosts = review.keptHosts ?? state.hosts ?? [];
   const hasOtherLabels = review.labelsByPhase.otherLabels.length > 0;
   const statusTone = review.isFailed
     ? "bad"
@@ -448,9 +449,9 @@ export function SidePanel() {
               ? ` · ${plural(review.totalMasks, "redaction")}`
               : ""}
           </span>
-          {state.hosts && state.hosts.length > 0 && (
+          {hosts.length > 0 && (
             <span className="sp__sites" data-testid="included-sites">
-              Sites: {state.hosts.join(", ")}
+              Sites: {hosts.join(", ")}
             </span>
           )}
         </div>
@@ -488,7 +489,9 @@ export function SidePanel() {
                 stepCount={session.phases.length}
                 onMoveCapture={review.handleMoveCapture}
                 onAddStep={() => review.handleAddStep(index - 1)}
+                hasContent={review.stepsWithContent.has(index - 1)}
                 onRemoveStep={() => review.handleRemoveStep(index - 1)}
+                onDeleteContents={() => review.handleDeleteStepContents(index - 1)}
                 onRename={(t) => void review.renamePhase(phase.id, t)}
                 onOpenCapture={(captureId) => {
                   setError(null);
@@ -780,7 +783,9 @@ function ReviewStepCard({
   stepCount,
   onMoveCapture,
   onAddStep,
+  hasContent,
   onRemoveStep,
+  onDeleteContents,
   onRename,
   onOpenCapture,
   onRemoveCapture,
@@ -796,7 +801,9 @@ function ReviewStepCard({
   stepCount: number;
   onMoveCapture: (captureId: string, targetStep: number) => void;
   onAddStep: () => void;
+  hasContent: boolean;
   onRemoveStep: () => void;
+  onDeleteContents: () => void;
   onRename: (title: string) => void;
   onOpenCapture: (captureId: string) => void;
   onRemoveCapture: (captureId: string) => void;
@@ -806,6 +813,8 @@ function ReviewStepCard({
   const [draft, setDraft] = useState(title);
   useEffect(() => setDraft(title), [title]);
   const [over, setOver] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const neighbour = index === 1 ? 2 : index - 1;
 
   return (
     <li
@@ -938,12 +947,51 @@ function ReviewStepCard({
         <button type="button" className="sp__act" disabled={busy} onClick={onAddStep}>
           + Add step below
         </button>
-        {captures.length === 0 && stepCount > 1 && (
-          <button type="button" className="sp__act" disabled={busy} onClick={onRemoveStep}>
-            Remove step
+        {stepCount > 1 && !deleting && (
+          <button
+            type="button"
+            className="sp__act"
+            disabled={busy}
+            onClick={() => (hasContent ? setDeleting(true) : onRemoveStep())}
+          >
+            Delete step
           </button>
         )}
       </div>
+
+      {deleting && stepCount > 1 && (
+        <div className="sp__stepTools" role="group" aria-label={`Delete step ${index}`}>
+          <button
+            type="button"
+            className="sp__act"
+            disabled={busy}
+            onClick={() => {
+              setDeleting(false);
+              onRemoveStep();
+            }}
+          >
+            Keep contents (join step {neighbour})
+          </button>
+          <button
+            type="button"
+            className="sp__act"
+            disabled={busy}
+            onClick={() => {
+              const sure = window.confirm(
+                `Delete step ${index} with its screenshots, clicks and typing? None of it will be sent. This cannot be undone.`,
+              );
+              if (!sure) return;
+              setDeleting(false);
+              onDeleteContents();
+            }}
+          >
+            Delete everything
+          </button>
+          <button type="button" className="sp__act" onClick={() => setDeleting(false)}>
+            Cancel
+          </button>
+        </div>
+      )}
 
       {labels.length > 0 && (
         <div className="sp__stepLabels">
