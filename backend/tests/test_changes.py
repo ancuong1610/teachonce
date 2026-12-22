@@ -16,10 +16,18 @@ from pymongo import ReturnDocument
 from app import ai_provider
 from app.core.config import settings
 from app.draft_provider import (
+    DraftResult,
     ProviderNotConfiguredError,
+    SimulatedDraftProvider,
     UnavailableDraftProvider,
 )
-from app.drafts import STALE_REVISION_DETAIL, WRONG_STATE_DETAIL
+from app.drafts import (
+    PROVIDER_ERROR_CODE,
+    PROVIDER_ERROR_MESSAGE,
+    SECRET_IN_CHANGE_MESSAGE_DETAIL,
+    STALE_REVISION_DETAIL,
+    WRONG_STATE_DETAIL,
+)
 from app.main import app
 
 
@@ -139,7 +147,7 @@ def test_change_from_ready_creates_new_draft_and_keeps_old_unchanged(sim_env, ca
     ready = _create_ready_draft(client)
     old_doc_before = collection.find_one({"draftId": ready["draftId"]})
 
-    secret_msg = "UNIQUE_CHANGE_MESSAGE_9911 only keep From and Subject"
+    secret_msg = "UNIQUE_CHANGE_9911 only keep From and Subject"
     resp = client.post(
         f"/api/v1/drafts/{ready['draftId']}/changes",
         json={"revision": ready["revision"], "message": secret_msg},
@@ -406,3 +414,134 @@ def test_ai_provider_propose_change_and_error_mapping(monkeypatch):
     mapped = ai_provider._map_drafting_error(drafting.DraftingError("INVALID_CHANGE", "secret detail"))
     assert mapped.code == "invalid_change"
     assert "secret detail" not in mapped.message
+
+
+@pytest.mark.parametrize(
+    "secret_message",
+    [
+        "search for password: supersecret123",
+        "use sk-1234567890123456789012345",
+    ],
+)
+def test_change_refuses_secrets_in_message(sim_env, secret_message):
+    collection, _, client = sim_env
+    ready = _create_ready_draft(client)
+    before = set(collection._docs)
+
+    resp = client.post(
+        f"/api/v1/drafts/{ready['draftId']}/changes",
+        json={"revision": ready["revision"], "message": secret_message},
+    )
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == SECRET_IN_CHANGE_MESSAGE_DETAIL
+    assert "supersecret123" not in resp.text
+    assert "sk-1234567890123456789012345" not in resp.text
+    assert set(collection._docs) == before
+
+
+@pytest.mark.parametrize(
+    "allowed_message",
+    [
+        "search for password reset emails",
+        "send the summary to alice@example.com",
+        "ignore emails containing [removed]",
+    ],
+)
+def test_change_allows_ordinary_words_and_emails(sim_env, allowed_message):
+    _, _, client = sim_env
+    ready = _create_ready_draft(client)
+
+    resp = client.post(
+        f"/api/v1/drafts/{ready['draftId']}/changes",
+        json={"revision": ready["revision"], "message": allowed_message},
+    )
+    assert resp.status_code == 202
+
+
+def test_change_rechecks_source_draft_before_insert(sim_env, monkeypatch):
+    collection, _, client = sim_env
+    ready = _create_ready_draft(client)
+    draft_id = ready["draftId"]
+
+    # Revision changed while loading the recording -> 409 stale revision, nothing inserted
+    from app import drafts as drafts_mod
+
+    orig_load = drafts_mod._load_authorized_packet
+
+    def bump_revision(recording_id_hex: str):
+        collection._docs[draft_id]["revision"] += 1
+        return orig_load(recording_id_hex)
+
+    monkeypatch.setattr("app.drafts._load_authorized_packet", bump_revision)
+    before = set(collection._docs)
+    resp = client.post(
+        f"/api/v1/drafts/{draft_id}/changes",
+        json={"revision": ready["revision"], "message": "Only keep From"},
+    )
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == STALE_REVISION_DETAIL
+    assert set(collection._docs) == before
+
+    # Status changed while loading the recording -> 409 wrong state, nothing inserted
+    current_rev = collection._docs[draft_id]["revision"]
+
+    def mark_rejected(recording_id_hex: str):
+        collection._docs[draft_id]["status"] = "rejected"
+        return orig_load(recording_id_hex)
+
+    monkeypatch.setattr("app.drafts._load_authorized_packet", mark_rejected)
+    resp = client.post(
+        f"/api/v1/drafts/{draft_id}/changes",
+        json={"revision": current_rev, "message": "Only keep From"},
+    )
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == WRONG_STATE_DETAIL
+    assert set(collection._docs) == before
+
+
+def test_validation_error_does_not_echo_input_ctx_or_url(sim_env):
+    _, _, client = sim_env
+    ready = _create_ready_draft(client)
+    sentinel = "RAW_INPUT_SECRET_VALUE_4455"
+
+    resp = client.post(
+        f"/api/v1/drafts/{ready['draftId']}/changes",
+        json={"revision": ready["revision"], "message": sentinel * 30},
+    )
+    assert resp.status_code == 422
+    assert sentinel not in resp.text
+    body = resp.json()
+    assert isinstance(body["detail"], list)
+    assert body["detail"]
+    for item in body["detail"]:
+        assert set(item) == {"loc", "msg", "type"}
+        assert "input" not in item
+        assert "ctx" not in item
+        assert "url" not in item
+
+
+def test_change_result_without_questions_fails_draft(sim_env, monkeypatch):
+    _, _, client = sim_env
+    ready = _create_ready_draft(client)
+
+    class EmptyQuestionsProvider(SimulatedDraftProvider):
+        def propose_change(self, state, message, *, packet, draft_id):
+            return DraftResult(
+                goal="Updated goal",
+                steps=[],
+                questions=[],
+                state={"provider": "simulated", "draftId": draft_id, "stage": "ready"},
+            )
+
+    monkeypatch.setattr("app.drafts.get_draft_provider", lambda: EmptyQuestionsProvider())
+    resp = client.post(
+        f"/api/v1/drafts/{ready['draftId']}/changes",
+        json={"revision": ready["revision"], "message": "Only keep From"},
+    )
+    assert resp.status_code == 202
+    failed = client.get(f"/api/v1/drafts/{resp.json()['draftId']}").json()
+    assert failed["status"] == "failed"
+    assert failed["error"] == {
+        "code": PROVIDER_ERROR_CODE,
+        "message": PROVIDER_ERROR_MESSAGE,
+    }

@@ -20,7 +20,7 @@ from app.draft_provider import (
     TrialNotConfiguredError,
     get_draft_provider,
 )
-from app.packet import build_packet
+from app.packet import build_packet, has_secret
 from app.recordings import RecordedSession, recordings
 
 logger = logging.getLogger(__name__)
@@ -32,6 +32,7 @@ DRAFT_NOT_FOUND_DETAIL = "Draft not found"
 RECORDING_NOT_FOUND_DETAIL = "Recording not found"
 STORAGE_UNAVAILABLE_DETAIL = "Draft storage unavailable"
 AI_FORBIDDEN_DETAIL = "Recording is not approved for AI use"
+SECRET_IN_CHANGE_MESSAGE_DETAIL = "Please leave out passwords and keys."
 
 PROVIDER_NOT_CONFIGURED_CODE = "ai_not_configured"
 PROVIDER_NOT_CONFIGURED_MESSAGE = "AI draft provider is not configured."
@@ -392,7 +393,19 @@ def _run_change_task(
         raw = provider.propose_change(
             source_state, message, packet=packet, draft_id=draft_id
         )
-        _apply_draft_result(collection, draft_id, expected_revision, "drafting", raw)
+        result = DraftResult.model_validate(raw)
+        if not result.questions:
+            logger.error("Draft change result had no questions: draft_id=%s", draft_id)
+            _fail_draft(
+                collection,
+                draft_id,
+                expected_revision,
+                "drafting",
+                PROVIDER_ERROR_CODE,
+                PROVIDER_ERROR_MESSAGE,
+            )
+            return
+        _apply_draft_result(collection, draft_id, expected_revision, "drafting", result)
     except ProviderNotConfiguredError:
         _fail_draft(
             collection,
@@ -692,21 +705,30 @@ def decide_draft(draft_id: str, body: DecisionRequest):
     return _serialize_draft(updated)
 
 
-@router.post("/drafts/{draft_id}/changes", status_code=202)
-def propose_draft_change(draft_id: str, body: ChangeRequest, background_tasks: BackgroundTasks):
-    collection = drafts_collection()
-    doc = _get_draft_or_404(collection, draft_id)
-    if doc["revision"] != body.revision:
+def _check_changeable_draft(doc: dict[str, Any], expected_revision: int) -> None:
+    if doc["revision"] != expected_revision:
         raise HTTPException(409, STALE_REVISION_DETAIL)
     if doc["status"] not in CHANGE_ALLOWED_STATUSES:
         raise HTTPException(409, WRONG_STATE_DETAIL)
     if not isinstance(doc.get("state"), dict):
         raise HTTPException(409, WRONG_STATE_DETAIL)
+
+
+@router.post("/drafts/{draft_id}/changes", status_code=202)
+def propose_draft_change(draft_id: str, body: ChangeRequest, background_tasks: BackgroundTasks):
+    if has_secret(body.message):
+        raise HTTPException(422, SECRET_IN_CHANGE_MESSAGE_DETAIL)
+    collection = drafts_collection()
+    doc = _get_draft_or_404(collection, draft_id)
+    _check_changeable_draft(doc, body.revision)
     packet = _load_authorized_packet(doc["recordingId"])
+    # Re-read and re-check revision and status right before inserting.
+    latest = _get_draft_or_404(collection, draft_id)
+    _check_changeable_draft(latest, body.revision)
     new_draft_id = uuid4().hex
     new_doc = {
         "draftId": new_draft_id,
-        "recordingId": doc["recordingId"],
+        "recordingId": latest["recordingId"],
         "replacesDraftId": draft_id,
         "revision": 1,
         "status": "drafting",
@@ -727,7 +749,7 @@ def propose_draft_change(draft_id: str, body: ChangeRequest, background_tasks: B
         _run_change_task,
         new_draft_id,
         1,
-        doc["state"],
+        latest["state"],
         body.message.strip(),
         packet,
     )

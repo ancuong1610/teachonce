@@ -450,3 +450,34 @@ def test_change_cases_with_fake_model(case):
     deps, _ = _deps(case["fakeModelOutput"])
     ok, reason = run_change_case(case, ready, base_packet, deps)
     assert ok, reason
+
+
+def test_propose_change_refuses_draft_with_extra_blocking_issue():
+    from teachonce_ai.contracts.workflow_draft import ReadinessIssue
+
+    ready, base_packet = _ready_draft()
+    deps, model = _deps({**NO_CHANGE, "emailSearch": "from:globex"})
+    extra_issue = ReadinessIssue(
+        issue_id="OTHER_BLOCKING_ISSUE",
+        severity="blocking",
+        message="Unresolved blocking issue.",
+    )
+    blocked_wf = ready.workflow_draft.model_copy(
+        update={
+            "readiness": ready.workflow_draft.readiness.model_copy(
+                update={"issues": [*ready.workflow_draft.readiness.issues, extra_issue]}
+            )
+        }
+    )
+    blocked = ready.model_copy(update={"workflow_draft": blocked_wf})
+
+    with pytest.raises(DraftingError) as exc:
+        propose_change(
+            blocked,
+            "Search from:globex",
+            packet=base_packet,
+            draft_id="d_blocked",
+            dependencies=deps,
+        )
+    assert exc.value.code == "DRAFT_NOT_READY"
+    assert model.calls == []

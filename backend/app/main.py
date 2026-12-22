@@ -2,7 +2,9 @@ import logging
 from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from gridfs.errors import NoFile
 from pymongo.errors import PyMongoError
 from python_multipart.exceptions import MultipartParseError
@@ -18,6 +20,17 @@ logging.getLogger("python_multipart.multipart").setLevel(logging.ERROR)
 
 MAX_BYTES = 32 * 1024 * 1024
 app = FastAPI()
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_exception_handler(request: Request, exc: RequestValidationError):
+    detail = [
+        {"loc": err.get("loc"), "msg": err.get("msg"), "type": err.get("type")}
+        for err in exc.errors()
+    ]
+    return JSONResponse(status_code=422, content={"detail": detail})
+
+
 app.include_router(drafts_router)
 app.add_middleware(
     CORSMiddleware,

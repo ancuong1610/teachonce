@@ -396,6 +396,7 @@ def propose_change(
             "DRAFT_NOT_READY",
             "Only a ready gmail-to-excel draft with no open questions can be changed",
         )
+    _assert_ready_to_finalize(draft.workflow_draft)
     _validate_draft_context(draft, packet, dependencies)
 
     workflow_draft = draft.workflow_draft
