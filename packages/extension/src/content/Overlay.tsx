@@ -336,7 +336,10 @@ export function Overlay() {
 
   const capture = useCallback(async () => {
     const host = document.getElementById(OVERLAY_HOST_ID);
-    if (host) host.style.setProperty("visibility", "hidden", "important");
+    if (host) {
+      host.style.setProperty("visibility", "hidden", "important");
+      host.style.setProperty("opacity", "0", "important");
+    }
     try {
       await nextFrames();
       const thumb = await grabShot();
@@ -349,7 +352,10 @@ export function Overlay() {
         window.setTimeout(() => setShotFailed(false), 2400);
       }
     } finally {
-      if (host) host.style.setProperty("visibility", "visible", "important");
+      if (host) {
+        host.style.setProperty("visibility", "visible", "important");
+        host.style.setProperty("opacity", "1", "important");
+      }
     }
   }, [flashConfirm]);
 

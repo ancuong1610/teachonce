@@ -26,6 +26,7 @@ class Capture(StrictModel):
     at: Millis
     phaseId: Identifier
     thumb: str
+    caption: str = Field(default="", max_length=200)
 
 
 class Event(StrictModel):

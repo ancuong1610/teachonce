@@ -5,6 +5,7 @@ import {
   type CaptureMarker,
   type CensorRegion,
   type InspectorMode,
+  type PhaseMarker,
   type RecordedSession,
 } from "@teachonce/shared";
 
@@ -13,8 +14,10 @@ import { loadRawRecording } from "../recordingDb";
 import { loadRemovedCaptureIds } from "../sidepanel/removedCaptures";
 import {
   loadReviewDraft,
+  saveCaptureCaption,
   saveCaptureRedactions,
 } from "../sidepanel/reviewDraft";
+import { assignSteps } from "../sidepanel/reviewSteps";
 import { removeAllReviewLayers, type ActiveLayerRecord } from "./controller";
 
 function isTabMode(): boolean {
@@ -32,6 +35,7 @@ export function LayerPage() {
 
   const [authorized, setAuthorized] = useState(false);
   const [session, setSession] = useState<RecordedSession | null>(null);
+  const [captions, setCaptions] = useState<Record<string, string>>({});
   const [removedIds, setRemovedIds] = useState<Set<string>>(() => new Set());
   const [redactions, setRedactions] = useState<Record<string, CensorRegion[]>>({});
   const [activeCaptureId, setActiveCaptureId] = useState<string | null>(null);
@@ -108,7 +112,17 @@ export function LayerPage() {
         }
 
         sessionIdRef.current = loaded.session.id;
-        setSession(loaded.session);
+        const steps: PhaseMarker[] | undefined = draft.steps;
+        setSession(
+          steps
+            ? {
+                ...loaded.session,
+                phases: steps,
+                captures: assignSteps(loaded.session.captures, steps),
+              }
+            : loaded.session,
+        );
+        setCaptions(draft.captions ?? {});
         setRemovedIds(persistedRemoved);
         setRedactions(draft.redactions);
         setActiveCaptureId(record.captureId);
@@ -233,6 +247,13 @@ export function LayerPage() {
       total={phaseMeta.phaseCaptures.length}
       regions={redactions[activeCapture.id] ?? []}
       mode={mode}
+      caption={captions[activeCapture.id] ?? ""}
+      onCaptionChange={(text) => {
+        setCaptions((prev) => ({ ...prev, [activeCapture.id]: text }));
+        void saveCaptureCaption(session.id, activeCapture.id, text).catch(() =>
+          window.alert("Could not save the description. Please type it again."),
+        );
+      }}
       onModeChange={setMode}
       onPrev={
         phaseMeta.captureIndex > 0

@@ -190,6 +190,8 @@ export interface CaptureMarker {
   phaseId: string;
   /** data-URI thumbnail (redacted). */
   thumb: string;
+  /** The user's own words on what this picture means in its step. */
+  caption?: string;
 }
 
 /** A rectangular redaction region stored as fractions (0..1) of the image. */
@@ -204,6 +206,7 @@ export interface CensorRegion {
 
 /** Maximum allowed length for `SessionReview.taskDescription`. */
 export const MAX_TASK_DESCRIPTION_LENGTH = 1000;
+export const MAX_CAPTION_LENGTH = 200;
 
 /** User review confirmation agreed with the back end. */
 export interface SessionReview {

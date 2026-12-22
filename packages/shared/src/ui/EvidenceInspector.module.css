@@ -327,3 +327,11 @@
   height: 44px;
   transform: translate(-50%, -50%);
 }
+
+.heading { flex: 1; min-width: 0; }
+.caption { display: flex; align-items: center; gap: 6px; }
+.captionInput {
+  width: 100%; min-width: 0; font: inherit; font-weight: 600; color: inherit;
+  background: transparent; border: 0; border-bottom: 1px dashed currentColor; padding: 2px 0;
+}
+.srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

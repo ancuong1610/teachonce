@@ -392,6 +392,12 @@ def build_packet(session: RecordedSession, recording_id: str):
     task = label(session.workflowName, "Recorded task") if allowed else "Recorded task"
     description = description_text(review.taskDescription) if allowed else ""
     annotations = [{"kind": "task_description", "text": description}] if description else []
+    for n, p in enumerate(session.phases, 1):
+        for capture in session.captures:
+            if allowed and capture.phaseId == p.id:
+                note = description_text(capture.caption, limit=200)
+                if note:
+                    annotations.append({"kind": "picture_note", "text": f"Step {n}: {note}"})
     keep_ids = all(label(p.id, "") for p in session.phases)
     phases = [
         {

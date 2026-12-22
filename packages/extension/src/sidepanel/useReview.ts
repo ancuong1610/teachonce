@@ -7,6 +7,7 @@ import {
   type CensorRegion,
   type ExtensionMessage,
   type LabelsByPhase,
+  type PhaseMarker,
   type RecordedSession,
   type RecordingStream,
   type SendState,
@@ -37,8 +38,16 @@ import {
 import {
   loadReviewDraft,
   patchReviewDraft,
+  renameDraftStep,
   type ReviewDraft,
 } from "./reviewDraft";
+import {
+  addStep,
+  assignSteps,
+  eventsForSteps,
+  moveCapture,
+  removeStep,
+} from "./reviewSteps";
 
 export type ReviewLoadStatus = "idle" | "loading" | "ready" | "empty";
 
@@ -79,8 +88,18 @@ export async function prepareCleanedSessionForSend(params: {
     ...persistedRemoved,
     ...params.fallbackRemovedCaptureIds,
   ]);
-  const keptCaptures = session.captures.filter((c) => !removedIds.has(c.id));
-  const keptCustomEvents = filterRemovedCaptureEvents(customEvents, removedIds);
+  const steps = persistedDraft.steps;
+  const captions = persistedDraft.captions ?? {};
+  let keptCaptures = session.captures.filter((c) => !removedIds.has(c.id));
+  let keptCustomEvents = filterRemovedCaptureEvents(customEvents, removedIds);
+  if (steps) {
+    keptCaptures = assignSteps(keptCaptures, steps);
+    keptCustomEvents = eventsForSteps(keptCustomEvents, steps);
+  }
+  keptCaptures = keptCaptures.map((c) => {
+    const caption = captions[c.id]?.trim();
+    return caption ? { ...c, caption } : c;
+  });
 
   const workflowName =
     (persistedDraft.workflowName ?? params.fallbackWorkflowName).trim() ||
@@ -97,6 +116,7 @@ export async function prepareCleanedSessionForSend(params: {
   const sessionToClean: RecordedSession = {
     ...session,
     workflowName,
+    phases: steps ?? session.phases,
     captures: keptCaptures,
   };
 
@@ -118,7 +138,8 @@ export async function prepareCleanedSessionForSend(params: {
 
 export function useReview(sessionId: string | null, enabled: boolean) {
   const [loadStatus, setLoadStatus] = useState<ReviewLoadStatus>("idle");
-  const [session, setSession] = useState<RecordedSession | null>(null);
+  const [recorded, setSession] = useState<RecordedSession | null>(null);
+  const [steps, setSteps] = useState<PhaseMarker[] | undefined>(undefined);
   const [streams, setStreams] = useState<RecordingStream[]>([]);
   const [captureMetaById, setCaptureMetaById] = useState<
     Record<string, CaptureFrameMetadata>
@@ -143,6 +164,14 @@ export function useReview(sessionId: string | null, enabled: boolean) {
   const [sendState, setSendState] = useState<SendState>(IDLE_SEND_STATE);
   const [sentSnapshot, setSentSnapshot] = useState<{ handoffUrl: string } | null>(null);
   const mountedRef = useRef(true);
+  /* What the user sees: the recording with their step repairs applied. */
+  const session = useMemo(
+    () =>
+      recorded && steps
+        ? { ...recorded, phases: steps, captures: assignSteps(recorded.captures, steps) }
+        : recorded,
+    [recorded, steps],
+  );
 
   useEffect(() => {
     mountedRef.current = true;
@@ -208,6 +237,7 @@ export function useReview(sessionId: string | null, enabled: boolean) {
         setCustomEvents(loaded.recording.customEvents ?? []);
         setRemovedCaptureIds(persistedRemoved);
         setRedactions(draft.redactions);
+        setSteps(draft.steps);
         setRemovedLabels(new Set(draft.removedLabels));
         setWorkflowNameState(draft.workflowName ?? loaded.session.workflowName);
         setTaskDescriptionState(
@@ -242,6 +272,7 @@ export function useReview(sessionId: string | null, enabled: boolean) {
       if (changes[draftKey]) {
         const nextDraft = changes[draftKey].newValue as ReviewDraft | undefined;
         setRedactions(nextDraft?.redactions ?? {});
+        setSteps(nextDraft?.steps);
         setRemovedLabels(new Set(nextDraft?.removedLabels ?? []));
         if (typeof nextDraft?.workflowName === "string") {
           setWorkflowNameState(nextDraft.workflowName);
@@ -307,10 +338,10 @@ export function useReview(sessionId: string | null, enabled: boolean) {
     return session.captures.filter((c) => !removedCaptureIds.has(c.id));
   }, [session, removedCaptureIds]);
 
-  const keptCustomEvents = useMemo(
-    () => filterRemovedCaptureEvents(customEvents, removedCaptureIds),
-    [customEvents, removedCaptureIds],
-  );
+  const keptCustomEvents = useMemo(() => {
+    const kept = filterRemovedCaptureEvents(customEvents, removedCaptureIds);
+    return steps ? eventsForSteps(kept, steps) : kept;
+  }, [customEvents, removedCaptureIds, steps]);
 
   const keptSession = useMemo(() => {
     if (!session) return null;
@@ -421,6 +452,10 @@ export function useReview(sessionId: string | null, enabled: boolean) {
             }
           : prev,
       );
+      setSteps((prev) =>
+        prev?.map((p) => (p.id === phaseId ? { ...p, title: trimmed } : p)),
+      );
+      if (sessionId) await renameDraftStep(sessionId, phaseId, trimmed).catch(() => undefined);
       try {
         await chrome.runtime.sendMessage({
           type: "TEACHONCE_RENAME_PHASE",
@@ -431,7 +466,35 @@ export function useReview(sessionId: string | null, enabled: boolean) {
         /* ignore */
       }
     },
-    [],
+    [sessionId],
+  );
+
+  const editSteps = useCallback(
+    (edit: (current: PhaseMarker[]) => PhaseMarker[]) => {
+      if (!session || !sessionId) return;
+      const next = edit(session.phases);
+      if (next === session.phases) return;
+      setSteps(next);
+      void patchReviewDraft(sessionId, { steps: next }).catch(() =>
+        setCleanError("Could not save the step change. Please try again."),
+      );
+    },
+    [session, sessionId],
+  );
+
+  const handleMoveCapture = useCallback(
+    (captureId: string, target: number) =>
+      editSteps((s) => moveCapture(s, keptCaptures, captureId, target)),
+    [editSteps, keptCaptures],
+  );
+  const handleAddStep = useCallback(
+    (index: number) =>
+      editSteps((s) => addStep(s, index, crypto.randomUUID(), session?.endedAt ?? 0)),
+    [editSteps, session],
+  );
+  const handleRemoveStep = useCallback(
+    (index: number) => editSteps((s) => removeStep(s, index)),
+    [editSteps],
   );
 
   const cleanAndSend = useCallback(async () => {
@@ -622,6 +685,9 @@ export function useReview(sessionId: string | null, enabled: boolean) {
     handleRemoveCapture,
     handleRemoveLabel,
     renamePhase,
+    handleMoveCapture,
+    handleAddStep,
+    handleRemoveStep,
     cleanAndSend,
     handleDownloadCleaned,
     handleDiscard,

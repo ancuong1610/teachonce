@@ -465,6 +465,13 @@ export function SidePanel() {
           </div>
         )}
 
+        {review.keptCaptures.length > 0 && (
+          <p className="sp__note">
+            Drag a screenshot onto another step, or use “Move to…”. What you did
+            around it moves along, so your steps stay in the order they happened.
+          </p>
+        )}
+
         <ol className="sp__list">
           {review.phaseGroups.map(({ phase, index, captures }) => {
             const stepLabels = review.labelsByPhase.byPhaseId[phase.id] ?? [];
@@ -478,6 +485,10 @@ export function SidePanel() {
                 redactions={review.redactions}
                 labels={stepLabels}
                 busy={review.isBusy}
+                stepCount={session.phases.length}
+                onMoveCapture={review.handleMoveCapture}
+                onAddStep={() => review.handleAddStep(index - 1)}
+                onRemoveStep={() => review.handleRemoveStep(index - 1)}
                 onRename={(t) => void review.renamePhase(phase.id, t)}
                 onOpenCapture={(captureId) => {
                   setError(null);
@@ -558,7 +569,7 @@ export function SidePanel() {
               Sent: {plural(session.phases.length, "step")},{" "}
               {plural(review.keptCaptures.length, "screenshot")} (with your
               redactions burned in), what you clicked and typed into (not what
-              you typed), website addresses, your task name and note. Text on
+              you typed), website addresses, your task name, note and picture descriptions. Text on
               pages is removed, but screenshots can still show what is not
               covered by a box.
             </p>
@@ -756,6 +767,8 @@ function LivePhaseCard({
   );
 }
 
+const CAPTURE_DRAG = "text/x-teachonce-capture";
+
 function ReviewStepCard({
   phaseId,
   index,
@@ -764,6 +777,10 @@ function ReviewStepCard({
   redactions,
   labels,
   busy,
+  stepCount,
+  onMoveCapture,
+  onAddStep,
+  onRemoveStep,
   onRename,
   onOpenCapture,
   onRemoveCapture,
@@ -776,6 +793,10 @@ function ReviewStepCard({
   redactions: Record<string, { id: string; x: number; y: number; w: number; h: number }[]>;
   labels: string[];
   busy: boolean;
+  stepCount: number;
+  onMoveCapture: (captureId: string, targetStep: number) => void;
+  onAddStep: () => void;
+  onRemoveStep: () => void;
   onRename: (title: string) => void;
   onOpenCapture: (captureId: string) => void;
   onRemoveCapture: (captureId: string) => void;
@@ -784,9 +805,28 @@ function ReviewStepCard({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(title);
   useEffect(() => setDraft(title), [title]);
+  const [over, setOver] = useState(false);
 
   return (
-    <li className="sp__card sp__reviewCard" data-phase-id={phaseId}>
+    <li
+      className="sp__card sp__reviewCard"
+      data-phase-id={phaseId}
+      data-over={over || undefined}
+      onDragOver={(e) => {
+        if (busy || !e.dataTransfer.types.includes(CAPTURE_DRAG)) return;
+        e.preventDefault();
+        setOver(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setOver(false);
+        const captureId = e.dataTransfer.getData(CAPTURE_DRAG);
+        if (captureId && !busy) onMoveCapture(captureId, index - 1);
+      }}
+    >
       <div className="sp__reviewStepHead">
         <span className="sp__index">{index}</span>
         <div className="sp__copy">
@@ -834,7 +874,12 @@ function ReviewStepCard({
             );
             const maskCount = capRegions.length;
             return (
-              <div key={cap.id} className="sp__gridItem">
+              <div
+                key={cap.id}
+                className="sp__gridItem"
+                draggable={!busy}
+                onDragStart={(e) => e.dataTransfer.setData(CAPTURE_DRAG, cap.id)}
+              >
                 <div className="sp__gridFrame">
                   <EvidenceThumbnail
                     src={cap.thumb}
@@ -863,11 +908,42 @@ function ReviewStepCard({
                     Remove
                   </button>
                 </div>
+                {stepCount > 1 && (
+                  <select
+                    className="sp__gridMove"
+                    aria-label={`Move screenshot ${ci + 1} of step ${index} to another step`}
+                    disabled={busy}
+                    value=""
+                    onChange={(e) => onMoveCapture(cap.id, Number(e.target.value))}
+                  >
+                    <option value="" disabled>
+                      Move to…
+                    </option>
+                    {Array.from({ length: stepCount }, (_, i) =>
+                      i === index - 1 ? null : (
+                        <option key={i} value={i}>
+                          Step {i + 1}
+                        </option>
+                      ),
+                    )}
+                  </select>
+                )}
               </div>
             );
           })}
         </div>
       )}
+
+      <div className="sp__stepTools">
+        <button type="button" className="sp__act" disabled={busy} onClick={onAddStep}>
+          + Add step below
+        </button>
+        {captures.length === 0 && stepCount > 1 && (
+          <button type="button" className="sp__act" disabled={busy} onClick={onRemoveStep}>
+            Remove step
+          </button>
+        )}
+      </div>
 
       {labels.length > 0 && (
         <div className="sp__stepLabels">

@@ -704,6 +704,7 @@ async function setOverlayVisibility(tabId: number, visible: boolean): Promise<vo
         const host = document.getElementById("teachonce-overlay-host");
         if (host) {
           host.style.setProperty("visibility", vis ? "visible" : "hidden", "important");
+          host.style.setProperty("opacity", vis ? "1" : "0", "important");
         }
         const layer = document.getElementById(layerId);
         if (layer) {

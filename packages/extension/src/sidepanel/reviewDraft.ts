@@ -1,4 +1,8 @@
-import type { CensorRegion } from "@teachonce/shared";
+import {
+  MAX_CAPTION_LENGTH,
+  type CensorRegion,
+  type PhaseMarker,
+} from "@teachonce/shared";
 
 import { reviewDraftStorageKey } from "../config";
 
@@ -7,6 +11,10 @@ export interface ReviewDraft {
   taskDescription?: string;
   redactions: Record<string, CensorRegion[]>;
   removedLabels: string[];
+  /** What each screenshot means, by capture id. */
+  captions?: Record<string, string>;
+  /** Set once the user repairs the steps; replaces the recorded step list. */
+  steps?: PhaseMarker[];
 }
 
 export const EMPTY_REVIEW_DRAFT: ReviewDraft = {
@@ -36,6 +44,24 @@ function sanitizeRegions(raw: unknown): Record<string, CensorRegion[]> {
   return out;
 }
 
+function sanitizeCaptions(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  return Object.fromEntries(
+    Object.entries(raw as Record<string, unknown>).flatMap(([id, text]) =>
+      typeof text === "string" && text ? [[id, text.slice(0, MAX_CAPTION_LENGTH)]] : [],
+    ),
+  );
+}
+
+function sanitizeSteps(raw: unknown): PhaseMarker[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const steps = raw.filter(
+    (s): s is PhaseMarker =>
+      typeof s?.id === "string" && typeof s.at === "number" && typeof s.title === "string",
+  );
+  return steps.length > 0 ? steps : undefined;
+}
+
 function sanitizeDraft(raw: unknown): ReviewDraft {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return { redactions: {}, removedLabels: [] };
@@ -50,6 +76,10 @@ function sanitizeDraft(raw: unknown): ReviewDraft {
   };
   if (typeof obj.workflowName === "string") draft.workflowName = obj.workflowName;
   if (typeof obj.taskDescription === "string") draft.taskDescription = obj.taskDescription;
+  const captions = sanitizeCaptions(obj.captions);
+  if (Object.keys(captions).length > 0) draft.captions = captions;
+  const steps = sanitizeSteps(obj.steps);
+  if (steps) draft.steps = steps;
   return draft;
 }
 
@@ -152,6 +182,36 @@ export async function saveCaptureRedactions(
       delete nextRedactions[captureId];
     }
     return patchReviewDraftUnlocked(sessionId, { redactions: nextRedactions });
+  });
+}
+
+/** Save what one screenshot means. An empty text removes it. */
+export async function saveCaptureCaption(
+  sessionId: string,
+  captureId: string,
+  text: string,
+): Promise<ReviewDraft> {
+  return withDraftLock(sessionId, async () => {
+    const current = await loadReviewDraft(sessionId);
+    const captions = { ...current.captions };
+    if (text) captions[captureId] = text.slice(0, MAX_CAPTION_LENGTH);
+    else delete captions[captureId];
+    return patchReviewDraftUnlocked(sessionId, { captions });
+  });
+}
+
+/** Keep a rename when the steps were edited (the recorded list no longer applies). */
+export async function renameDraftStep(
+  sessionId: string,
+  stepId: string,
+  title: string,
+): Promise<void> {
+  await withDraftLock(sessionId, async () => {
+    const { steps } = await loadReviewDraft(sessionId);
+    if (!steps) return;
+    await patchReviewDraftUnlocked(sessionId, {
+      steps: steps.map((s) => (s.id === stepId ? { ...s, title } : s)),
+    });
   });
 }
 
