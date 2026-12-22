@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 from gridfs.errors import NoFile
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pymongo import MongoClient, ReturnDocument
 from pymongo.errors import PyMongoError
 
@@ -20,7 +20,7 @@ from app.draft_provider import (
     TrialNotConfiguredError,
     get_draft_provider,
 )
-from app.packet import build_packet
+from app.packet import build_packet, has_secret
 from app.recordings import RecordedSession, recordings
 
 logger = logging.getLogger(__name__)
@@ -32,6 +32,7 @@ DRAFT_NOT_FOUND_DETAIL = "Draft not found"
 RECORDING_NOT_FOUND_DETAIL = "Recording not found"
 STORAGE_UNAVAILABLE_DETAIL = "Draft storage unavailable"
 AI_FORBIDDEN_DETAIL = "Recording is not approved for AI use"
+SECRET_IN_CHANGE_MESSAGE_DETAIL = "Please leave out passwords and keys."
 
 PROVIDER_NOT_CONFIGURED_CODE = "ai_not_configured"
 PROVIDER_NOT_CONFIGURED_MESSAGE = "AI draft provider is not configured."
@@ -53,6 +54,7 @@ INTERRUPTED_TESTING_MESSAGE = (
 
 ACTIVE_STATUSES = ("drafting", "testing")
 TRIAL_ALLOWED_STATUSES = ("ready", "tested")
+CHANGE_ALLOWED_STATUSES = ("ready", "tested", "approved")
 REJECT_ALLOWED_STATUSES = ("needs_answers", "ready", "tested", "failed")
 
 
@@ -84,6 +86,16 @@ class DecisionRequest(StrictRequest):
     decision: Literal["approve", "reject"]
 
 
+class ChangeRequest(StrictRequest):
+    revision: int = Field(ge=1)
+    message: str = Field(min_length=1, max_length=500)
+
+    @field_validator("message", mode="before")
+    @classmethod
+    def _strip_message(cls, value: Any) -> Any:
+        return value.strip() if isinstance(value, str) else value
+
+
 @lru_cache
 def drafts_collection():
     client = MongoClient(settings.mongodb_uri, serverSelectionTimeoutMS=5000)
@@ -99,6 +111,7 @@ def _serialize_draft(doc: dict[str, Any]) -> dict[str, Any]:
         "draftId": doc["draftId"],
         "revision": doc["revision"],
         "status": doc["status"],
+        "replacesDraftId": doc.get("replacesDraftId"),
         "goal": doc["goal"],
         "steps": doc["steps"],
         "questions": doc["questions"],
@@ -365,6 +378,69 @@ def _run_draft_task(
         )
 
 
+def _run_change_task(
+    draft_id: str,
+    expected_revision: int,
+    source_state: dict[str, Any],
+    message: str,
+    packet: dict[str, Any],
+) -> None:
+    collection = drafts_collection()
+    try:
+        provider = get_draft_provider()
+        raw = provider.propose_change(
+            source_state, message, packet=packet, draft_id=draft_id
+        )
+        result = DraftResult.model_validate(raw)
+        if not result.questions:
+            logger.error("Draft change result had no questions: draft_id=%s", draft_id)
+            _fail_draft(
+                collection,
+                draft_id,
+                expected_revision,
+                "drafting",
+                PROVIDER_ERROR_CODE,
+                PROVIDER_ERROR_MESSAGE,
+            )
+            return
+        _apply_draft_result(collection, draft_id, expected_revision, "drafting", result)
+    except ProviderNotConfiguredError:
+        _fail_draft(
+            collection,
+            draft_id,
+            expected_revision,
+            "drafting",
+            PROVIDER_NOT_CONFIGURED_CODE,
+            PROVIDER_NOT_CONFIGURED_MESSAGE,
+        )
+    except DraftProviderError as exc:
+        logger.error("Draft change provider error: draft_id=%s code=%s", draft_id, exc.code)
+        _fail_draft(
+            collection,
+            draft_id,
+            expected_revision,
+            "drafting",
+            exc.code,
+            exc.message,
+        )
+    except PyMongoError:
+        logger.error("Draft change save failed: draft_id=%s", draft_id)
+    except Exception as exc:
+        logger.error(
+            "Draft change provider failed: draft_id=%s error_type=%s",
+            draft_id,
+            type(exc).__name__,
+        )
+        _fail_draft(
+            collection,
+            draft_id,
+            expected_revision,
+            "drafting",
+            PROVIDER_ERROR_CODE,
+            PROVIDER_ERROR_MESSAGE,
+        )
+
+
 def _run_trial_task(
     draft_id: str,
     expected_revision: int,
@@ -379,6 +455,11 @@ def _run_trial_task(
         provider = get_draft_provider()
         raw = provider.run_trial(state, confirmation=confirmation)
         result = ProviderTrialResult.model_validate(raw)
+        # Write evidence only for the apps the trial actually verified.
+        evidence = (
+            {f"verifiedConnections.{app}": value for app, value in result.verifiedConnections.items()}
+            if result.trialResult.status == "succeeded" else {}
+        )
         _cas_update(
             collection,
             draft_id,
@@ -387,6 +468,7 @@ def _run_trial_task(
             {
                 "status": "tested",
                 "trialResult": result.trialResult.model_dump(),
+                **evidence,
                 "state": result.state,
                 "error": None,
                 "failedFrom": None,
@@ -476,6 +558,7 @@ def create_draft(body: CreateDraftRequest, background_tasks: BackgroundTasks):
     doc = {
         "draftId": draft_id,
         "recordingId": recording_id_hex,
+        "replacesDraftId": None,
         "revision": 1,
         "status": "drafting",
         "goal": "",
@@ -624,3 +707,54 @@ def decide_draft(draft_id: str, body: DecisionRequest):
     if updated is None:
         raise _conflict_after_failed_cas(collection, draft_id, body.revision)
     return _serialize_draft(updated)
+
+
+def _check_changeable_draft(doc: dict[str, Any], expected_revision: int) -> None:
+    if doc["revision"] != expected_revision:
+        raise HTTPException(409, STALE_REVISION_DETAIL)
+    if doc["status"] not in CHANGE_ALLOWED_STATUSES:
+        raise HTTPException(409, WRONG_STATE_DETAIL)
+    if not isinstance(doc.get("state"), dict):
+        raise HTTPException(409, WRONG_STATE_DETAIL)
+
+
+@router.post("/drafts/{draft_id}/changes", status_code=202)
+def propose_draft_change(draft_id: str, body: ChangeRequest, background_tasks: BackgroundTasks):
+    if has_secret(body.message):
+        raise HTTPException(422, SECRET_IN_CHANGE_MESSAGE_DETAIL)
+    collection = drafts_collection()
+    doc = _get_draft_or_404(collection, draft_id)
+    _check_changeable_draft(doc, body.revision)
+    packet = _load_authorized_packet(doc["recordingId"])
+    # Re-read and re-check revision and status right before inserting.
+    latest = _get_draft_or_404(collection, draft_id)
+    _check_changeable_draft(latest, body.revision)
+    new_draft_id = uuid4().hex
+    new_doc = {
+        "draftId": new_draft_id,
+        "recordingId": latest["recordingId"],
+        "replacesDraftId": draft_id,
+        "revision": 1,
+        "status": "drafting",
+        "goal": "",
+        "steps": [],
+        "questions": [],
+        "trialResult": None,
+        "error": None,
+        "state": None,
+        "failedFrom": None,
+        "startedAt": _now_ms(),
+    }
+    try:
+        collection.insert_one(new_doc)
+    except PyMongoError:
+        raise HTTPException(503, STORAGE_UNAVAILABLE_DETAIL) from None
+    background_tasks.add_task(
+        _run_change_task,
+        new_draft_id,
+        1,
+        latest["state"],
+        body.message.strip(),
+        packet,
+    )
+    return {"draftId": new_draft_id, "status": "drafting"}

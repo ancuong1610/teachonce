@@ -100,6 +100,16 @@ increments `revision`.
   returns `200` with the draft. Approval requires `status: "tested"` with a
   succeeded `trialResult` and never activates a workflow. Reject is allowed from
   `needs_answers`, `ready`, `tested`, or `failed`.
+- `POST /api/v1/drafts/{draftId}/changes` with `{revision, message}` (`message`
+  1–500 characters after trimming) proposes a change to a draft in `ready`,
+  `tested`, or `approved`. It re-checks recording approval and AI permission,
+  creates a new draft document with `replacesDraftId` pointing to the original
+  draft (leaving the original unchanged), does not store or log `message`, and
+  returns `202` with `{draftId, status}`. Questions for changed fields include
+  `currentAnswer` alongside `suggestedAnswer`. Returns `409` for other states
+  or stale revisions, and `422` for empty or oversized messages. On failure the
+  new draft is marked `failed` with a plain error code/message (such as
+  `"invalid_change"` or `"change_not_supported"`).
 
 By default, no AI draft provider is configured and new drafts fail with error
 code `"ai_not_configured"`. For local frontend integration, set
@@ -113,3 +123,8 @@ six `TEACHONCE_TRIAL_*` variables documented in
 [trial setup](docs/trial.md). If any of them is missing, starting a trial
 stores error code `"trial_not_configured"` and returns the draft to its earlier
 status so it can be tried again later.
+
+## Manual workflow runs
+
+See [manual runs](docs/runs.md) for the approved-revision API, connection
+evidence, live settings and recovery of an uncertain execution.

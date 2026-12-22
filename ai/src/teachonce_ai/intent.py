@@ -7,7 +7,7 @@ and builds the whole ``WorkflowDraft`` itself.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -92,7 +92,7 @@ class IntentOutput(BaseModel):
     summary_email_to: str | None
 
 
-def intent_output_schema() -> dict[str, Any]:
+def strict_json_schema(model_type: type[BaseModel]) -> dict[str, Any]:
     """Strict-mode friendly JSON schema: no unions, refs, patterns, titles or defaults."""
 
     def clean(node: Any) -> Any:
@@ -105,7 +105,7 @@ def intent_output_schema() -> dict[str, Any]:
         if any_of is not None:
             types = [item.get("type") for item in any_of]
             if len(any_of) != 2 or "null" not in types:
-                raise ValueError("unsupported union in intent schema")
+                raise ValueError("unsupported union in strict schema")
             other = next(item for item in any_of if item.get("type") != "null")
             node.update(clean(other))
             node["type"] = [other["type"], "null"]
@@ -120,7 +120,12 @@ def intent_output_schema() -> dict[str, Any]:
             for key, item in node.items()
         }
 
-    return clean(IntentOutput.model_json_schema(by_alias=True))
+    return clean(model_type.model_json_schema(by_alias=True))
+
+
+def intent_output_schema() -> dict[str, Any]:
+    """Strict-mode friendly JSON schema: no unions, refs, patterns, titles or defaults."""
+    return strict_json_schema(IntentOutput)
 
 
 def task_description(packet: InteractionPacket) -> str | None:
@@ -178,27 +183,33 @@ def build_request(packet: InteractionPacket, description: str | None) -> dict[st
     }
 
 
-def _call_model(
-    model: StructuredModelPort, request: dict[str, Any]
-) -> IntentOutput:
+def call_structured_model[T: BaseModel](
+    model: StructuredModelPort,
+    request: dict[str, Any],
+    output_type: type[T],
+    *,
+    max_output_tokens: int = INTENT_MAX_OUTPUT_TOKENS,
+    max_calls: int = MAX_MODEL_CALLS,
+    error_factory: Callable[[str], Exception] = IntentFailed,
+) -> T:
     current = request
-    for attempt in range(MAX_MODEL_CALLS):
+    for attempt in range(max_calls):
         try:
-            response = model.generate(current, max_output_tokens=INTENT_MAX_OUTPUT_TOKENS)
+            response = model.generate(current, max_output_tokens=max_output_tokens)
         except OpenRouterMalformedOutput:
-            if attempt == MAX_MODEL_CALLS - 1:
-                raise IntentFailed("model output is invalid") from None
+            if attempt == max_calls - 1:
+                raise error_factory("model output is invalid") from None
             current = {**request, "validationProblems": [{"field": [], "type": "malformed_json"}]}
             continue
         except Exception as error:
-            raise IntentFailed("model generation failed") from error
+            raise error_factory("model generation failed") from error
         try:
             if not isinstance(response, Mapping):
                 raise ValueError("not an object")
-            return IntentOutput.model_validate(dict(response))
+            return output_type.model_validate(dict(response))
         except (ValidationError, ValueError) as error:
-            if attempt == MAX_MODEL_CALLS - 1:
-                raise IntentFailed("model output is invalid") from None
+            if attempt == max_calls - 1:
+                raise error_factory("model output is invalid") from None
             problems = (
                 [
                     {"field": [str(p) for p in item["loc"][:3]], "type": str(item["type"])}
@@ -209,6 +220,19 @@ def _call_model(
             )
             current = {**request, "validationProblems": problems}
     raise AssertionError("unreachable")
+
+
+def _call_model(
+    model: StructuredModelPort, request: dict[str, Any]
+) -> IntentOutput:
+    return call_structured_model(
+        model,
+        request,
+        IntentOutput,
+        max_output_tokens=INTENT_MAX_OUTPUT_TOKENS,
+        max_calls=MAX_MODEL_CALLS,
+        error_factory=IntentFailed,
+    )
 
 
 _SCOPE_WIDENING = re.compile(
@@ -473,6 +497,8 @@ __all__ = [
     "IntentNotSupported",
     "IntentOutput",
     "build_request",
+    "call_structured_model",
     "intent_output_schema",
     "plan_gmail_to_excel",
+    "strict_json_schema",
 ]
