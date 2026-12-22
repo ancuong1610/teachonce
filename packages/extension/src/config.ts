@@ -22,6 +22,9 @@ export const SEND_STATE_STORAGE_KEY = "teachonce:send-state";
 /** Storage key holding a one-line notice for the side panel (e.g. limit reached). */
 export const NOTICE_STORAGE_KEY = "teachonce:recorder-notice";
 
+/** Set once the user has closed the short how-to above the steps. */
+export const STEPS_HINT_STORAGE_KEY = "teachonce:steps-hint-dismissed";
+
 /** Storage key holding whether the in-page recorder toolbar is hidden to a corner pill. */
 export const TOOLBAR_HIDDEN_KEY = "teachonce:toolbar-hidden";
 

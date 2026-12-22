@@ -879,5 +879,38 @@ body {
 
 .sp__reviewCard[data-over] { outline: 2px dashed currentColor; outline-offset: 2px; }
 .sp__gridItem img { -webkit-user-drag: none; }
-.sp__gridMove { width: 100%; font: inherit; font-size: 11px; }
+.sp__iconBtn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 8px;
+  background: var(--color-surface-default);
+  color: var(--color-text-primary);
+  cursor: pointer;
+}
+.sp__iconBtn:hover:not(:disabled),
+.sp__iconBtn[aria-pressed="true"] { background: var(--color-action-pressed); }
+.sp__iconBtn:focus-visible { outline: none; box-shadow: var(--effect-focus-ring); }
+.sp__iconBtn:disabled { opacity: 0.5; cursor: default; }
+.sp__moveBar { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.sp__moveBar[data-editing] {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 6px 8px;
+  border: 1px solid var(--color-border-card);
+  border-radius: 10px;
+  background: var(--color-surface-default);
+}
+.sp__moveCount { margin-right: auto; font-size: 11px; color: var(--color-text-meta); }
+.sp__moveSelect { font: inherit; font-size: 11px; }
+.sp__gridTick { position: absolute; top: 6px; left: 6px; z-index: 1; width: 18px; height: 18px; margin: 0; cursor: pointer; }
+.sp__gridItem[data-ticked] .sp__gridFrame { outline: 2px solid var(--color-action-primary); }
+.sp__moveNote:empty { position: absolute; }
 .sp__stepTools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.sp__banner > svg, .sp__banner > button { flex: none; white-space: nowrap; }

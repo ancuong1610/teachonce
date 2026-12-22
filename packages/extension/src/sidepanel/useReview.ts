@@ -46,7 +46,7 @@ import {
   assignSteps,
   dropActions,
   eventsForSteps,
-  moveCapture,
+  moveCaptures,
   originsWithActions,
   removeStep,
   stepIndexAt,
@@ -528,9 +528,9 @@ export function useReview(sessionId: string | null, enabled: boolean) {
     [session, sessionId, steps],
   );
 
-  const handleMoveCapture = useCallback(
-    (captureId: string, target: number) =>
-      editSteps((s) => moveCapture(s, keptCaptures, captureId, target)),
+  const handleMoveCaptures = useCallback(
+    (captureIds: string[], target: number) =>
+      editSteps((s) => moveCaptures(s, keptCaptures, captureIds, target)),
     [editSteps, keptCaptures],
   );
   const handleAddStep = useCallback(
@@ -788,7 +788,7 @@ export function useReview(sessionId: string | null, enabled: boolean) {
     handleRemoveCapture,
     handleRemoveLabel,
     renamePhase,
-    handleMoveCapture,
+    handleMoveCaptures,
     handleAddStep,
     handleRemoveStep,
     handleDeleteStepContents,

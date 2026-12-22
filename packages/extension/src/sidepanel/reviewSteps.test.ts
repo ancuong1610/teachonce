@@ -7,6 +7,7 @@ import {
   dropActions,
   eventsForSteps,
   moveCapture,
+  moveCaptures,
   removeStep,
   stepRange,
   stepsWithActions,
@@ -42,6 +43,15 @@ describe("repairing steps", () => {
     for (const s of [back, moveCapture(steps, shots, "1", 2)]) {
       expect(s.map((p) => p.at)).toEqual([...s.map((p) => p.at)].sort((x, y) => x - y));
     }
+  });
+
+  it("moves several ticked pictures, taking what lies between with them", () => {
+    const steps = [step("a", 0), step("b", 100)];
+    expect(where(moveCaptures(steps, shots, ["4", "2"], 1))).toBe("abbb");
+    expect(where(moveCaptures([step("a", 0), step("b", 5)], shots, ["1", "3"], 0))).toBe("aaab");
+    // from both sides into the middle step
+    const three = [step("a", 0), step("b", 15), step("c", 35)];
+    expect(where(moveCaptures(three, shots, ["1", "4"], 1))).toBe("bbbb");
   });
 
   it("removes an empty step", () => {

@@ -20,9 +20,11 @@ import {
   SAVED_SESSION_ID_KEY,
   SEND_STATE_STORAGE_KEY,
   STATE_STORAGE_KEY,
+  STEPS_HINT_STORAGE_KEY,
 } from "../config";
 import { openReviewLayer } from "../layer/controller";
 import { IDLE_SEND_STATE } from "../sendFlow";
+import { assignSteps, moveCaptures } from "./reviewSteps";
 import { useReview } from "./useReview";
 
 const IDLE: RecorderState = {
@@ -73,6 +75,22 @@ export function SidePanel() {
   const [persistedSendState, setPersistedSendState] =
     useState<SendState>(IDLE_SEND_STATE);
   const [, setTick] = useState(0);
+  const [editShots, setEditShots] = useState(false);
+  const [tickedIds, setTickedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [moveNote, setMoveNote] = useState("");
+  const [hintOpen, setHintOpen] = useState(false);
+
+  useEffect(() => {
+    void chrome.storage.local
+      .get(STEPS_HINT_STORAGE_KEY)
+      .then((v) => setHintOpen(!v[STEPS_HINT_STORAGE_KEY]));
+  }, []);
+
+  useEffect(() => {
+    setEditShots(false);
+    setTickedIds(new Set());
+    setMoveNote("");
+  }, [sessionId]);
 
   useEffect(() => {
     void chrome.storage.local
@@ -380,6 +398,32 @@ export function SidePanel() {
 
   const session = review.session;
 
+  /* A removed screenshot may still be in the set. */
+  const ticked = review.keptCaptures.filter((c) => tickedIds.has(c.id)).map((c) => c.id);
+  const canMove = session.phases.length > 1 && review.keptCaptures.length > 0;
+  const editing = editShots && canMove;
+
+  const setEditMode = (on: boolean) => {
+    setEditShots(on);
+    setTickedIds(new Set());
+    setMoveNote("");
+  };
+
+  const moveShots = (ids: string[], target: number) => {
+    const next = moveCaptures(session.phases, review.keptCaptures, ids, target);
+    if (next === session.phases) return;
+    const changed = assignSteps(review.keptCaptures, next).filter(
+      (c, i) => c.phaseId !== review.keptCaptures[i].phaseId,
+    );
+    const along = changed.filter((c) => !ids.includes(c.id)).length;
+    setMoveNote(
+      `Moved ${plural(changed.length, "screenshot")} to step ${target + 1}.` +
+        (along > 0 ? ` ${along} came along to keep the order.` : ""),
+    );
+    setTickedIds(new Set());
+    review.handleMoveCaptures(ids, target);
+  };
+
   /* ---------- Control centre: review, redact, confirm & send ---------- */
   const hosts = review.keptHosts ?? state.hosts ?? [];
   const hasOtherLabels = review.labelsByPhase.otherLabels.length > 0;
@@ -466,14 +510,80 @@ export function SidePanel() {
           </div>
         )}
 
-        {review.keptCaptures.length > 0 && (
-          <p className="sp__note">
-            Drag a screenshot onto another step, or use “Move to…”. What you did
-            around it moves along, so your steps stay in the order they happened.
-          </p>
+        {hintOpen && (
+          <div className="sp__banner" data-tone="neutral" role="note">
+            <Icon name="info" size={13} />
+            <span>
+              + adds a step and − deletes one. Drag screenshots between steps,
+              or tick several with the pencil. What you did around them moves
+              along.
+            </span>
+            <button
+              type="button"
+              className="sp__act"
+              onClick={() => {
+                setHintOpen(false);
+                void chrome.storage.local.set({ [STEPS_HINT_STORAGE_KEY]: true });
+              }}
+            >
+              Got it
+            </button>
+          </div>
         )}
 
-        <ol className="sp__list">
+        {canMove && (
+          <div
+            className="sp__moveBar"
+            data-editing={editing || undefined}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") setEditMode(false);
+            }}
+          >
+            {editing && (
+              <>
+                <span className="sp__moveCount">{ticked.length} selected</span>
+                <select
+                  className="sp__moveSelect"
+                  aria-label="Move selected screenshots to a step"
+                  disabled={review.isBusy || ticked.length === 0}
+                  value=""
+                  onChange={(e) => moveShots(ticked, Number(e.target.value))}
+                >
+                  <option value="" disabled>
+                    Move to…
+                  </option>
+                  {session.phases.map((phase, i) => (
+                    <option key={phase.id} value={i}>
+                      Step {i + 1}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
+            <button
+              type="button"
+              className="sp__iconBtn"
+              aria-label="Select screenshots to move"
+              aria-pressed={editing}
+              title={editing ? "Done selecting" : "Select screenshots to move"}
+              disabled={review.isBusy}
+              onClick={() => setEditMode(!editing)}
+            >
+              <Icon name={editing ? "check" : "pencil"} size={14} />
+            </button>
+          </div>
+        )}
+
+        <p className="sp__note sp__moveNote" role="status">
+          {moveNote}
+        </p>
+
+        <ol
+          className="sp__list"
+          onKeyDown={(e) => {
+            if (editing && e.key === "Escape") setEditMode(false);
+          }}
+        >
           {review.phaseGroups.map(({ phase, index, captures }) => {
             const stepLabels = review.labelsByPhase.byPhaseId[phase.id] ?? [];
             return (
@@ -487,7 +597,16 @@ export function SidePanel() {
                 labels={stepLabels}
                 busy={review.isBusy}
                 stepCount={session.phases.length}
-                onMoveCapture={review.handleMoveCapture}
+                onMoveCaptures={moveShots}
+                editShots={editing}
+                ticked={ticked}
+                onTick={(captureId) =>
+                  setTickedIds((prev) => {
+                    const next = new Set(prev);
+                    if (!next.delete(captureId)) next.add(captureId);
+                    return next;
+                  })
+                }
                 onAddStep={() => review.handleAddStep(index - 1)}
                 hasContent={review.stepsWithContent.has(index - 1)}
                 onRemoveStep={() => review.handleRemoveStep(index - 1)}
@@ -781,7 +900,10 @@ function ReviewStepCard({
   labels,
   busy,
   stepCount,
-  onMoveCapture,
+  onMoveCaptures,
+  editShots,
+  ticked,
+  onTick,
   onAddStep,
   hasContent,
   onRemoveStep,
@@ -799,7 +921,10 @@ function ReviewStepCard({
   labels: string[];
   busy: boolean;
   stepCount: number;
-  onMoveCapture: (captureId: string, targetStep: number) => void;
+  onMoveCaptures: (captureIds: string[], targetStep: number) => void;
+  editShots: boolean;
+  ticked: string[];
+  onTick: (captureId: string) => void;
   onAddStep: () => void;
   hasContent: boolean;
   onRemoveStep: () => void;
@@ -832,8 +957,8 @@ function ReviewStepCard({
       onDrop={(e) => {
         e.preventDefault();
         setOver(false);
-        const captureId = e.dataTransfer.getData(CAPTURE_DRAG);
-        if (captureId && !busy) onMoveCapture(captureId, index - 1);
+        const data = e.dataTransfer.getData(CAPTURE_DRAG);
+        if (data && !busy) onMoveCaptures(data.split("\n"), index - 1);
       }}
     >
       <div className="sp__reviewStepHead">
@@ -873,6 +998,29 @@ function ReviewStepCard({
         >
           Rename
         </button>
+        <button
+          type="button"
+          className="sp__iconBtn"
+          aria-label={`Add a step below step ${index}`}
+          title="Add a step below"
+          disabled={busy}
+          onClick={onAddStep}
+        >
+          <Icon name="plus" size={14} />
+        </button>
+        {stepCount > 1 && (
+          <button
+            type="button"
+            className="sp__iconBtn"
+            aria-label={`Delete step ${index}`}
+            aria-expanded={hasContent ? deleting : undefined}
+            title="Delete this step"
+            disabled={busy}
+            onClick={() => (hasContent ? setDeleting(!deleting) : onRemoveStep())}
+          >
+            <Icon name="minus" size={14} />
+          </button>
+        )}
       </div>
 
       {captures.length > 0 && (
@@ -886,10 +1034,25 @@ function ReviewStepCard({
               <div
                 key={cap.id}
                 className="sp__gridItem"
+                data-ticked={(editShots && ticked.includes(cap.id)) || undefined}
                 draggable={!busy}
-                onDragStart={(e) => e.dataTransfer.setData(CAPTURE_DRAG, cap.id)}
+                onDragStart={(e) => {
+                  /* Dragging a ticked screenshot takes all the ticked ones. */
+                  const ids = editShots && ticked.includes(cap.id) ? ticked : [cap.id];
+                  e.dataTransfer.setData(CAPTURE_DRAG, ids.join("\n"));
+                }}
               >
                 <div className="sp__gridFrame">
+                  {editShots && (
+                    <input
+                      type="checkbox"
+                      className="sp__gridTick"
+                      aria-label={`Select screenshot ${ci + 1} of step ${index}`}
+                      disabled={busy}
+                      checked={ticked.includes(cap.id)}
+                      onChange={() => onTick(cap.id)}
+                    />
+                  )}
                   <EvidenceThumbnail
                     src={cap.thumb}
                     redacted={maskCount > 0}
@@ -917,47 +1080,11 @@ function ReviewStepCard({
                     Remove
                   </button>
                 </div>
-                {stepCount > 1 && (
-                  <select
-                    className="sp__gridMove"
-                    aria-label={`Move screenshot ${ci + 1} of step ${index} to another step`}
-                    disabled={busy}
-                    value=""
-                    onChange={(e) => onMoveCapture(cap.id, Number(e.target.value))}
-                  >
-                    <option value="" disabled>
-                      Move to…
-                    </option>
-                    {Array.from({ length: stepCount }, (_, i) =>
-                      i === index - 1 ? null : (
-                        <option key={i} value={i}>
-                          Step {i + 1}
-                        </option>
-                      ),
-                    )}
-                  </select>
-                )}
               </div>
             );
           })}
         </div>
       )}
-
-      <div className="sp__stepTools">
-        <button type="button" className="sp__act" disabled={busy} onClick={onAddStep}>
-          + Add step below
-        </button>
-        {stepCount > 1 && !deleting && (
-          <button
-            type="button"
-            className="sp__act"
-            disabled={busy}
-            onClick={() => (hasContent ? setDeleting(true) : onRemoveStep())}
-          >
-            Delete step
-          </button>
-        )}
-      </div>
 
       {deleting && stepCount > 1 && (
         <div className="sp__stepTools" role="group" aria-label={`Delete step ${index}`}>

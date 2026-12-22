@@ -46,6 +46,19 @@ export function moveCapture(
   return steps.map((s, i) => (i > target && i <= source ? { ...s, at: moved.at + 1 } : s));
 }
 
+/**
+ * Move several screenshots to one step. Each follows the rule of `moveCapture`,
+ * so anything recorded between them and the target goes along.
+ */
+export function moveCaptures(
+  steps: PhaseMarker[],
+  captures: CaptureMarker[],
+  captureIds: string[],
+  target: number,
+): PhaseMarker[] {
+  return captureIds.reduce((s, id) => moveCapture(s, captures, id, target), steps);
+}
+
 /** Add an empty step after `index`. It fills up when screenshots are moved into it. */
 export function addStep(
   steps: PhaseMarker[],
