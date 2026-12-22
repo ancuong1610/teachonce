@@ -432,6 +432,8 @@ try {
     `chrome-extension://${extId}/src/review/index.html?session=${encodeURIComponent(savedId)}`,
   );
   await reviewPage.waitForSelector("text=Nothing has been sent yet.");
+  // Open the button-names <details> before checking button names.
+  await reviewPage.locator("details summary").click();
   await reviewPage.waitForSelector(`text=${FRAME_COVERED_BTN}`, { timeout: 5000 });
   await reviewPage.waitForSelector("text=Save", { timeout: 5000 });
   await reviewPage.waitForSelector("text=Archive", { timeout: 5000 });
@@ -470,7 +472,7 @@ try {
   ).catch(() => undefined);
 
   // 8. Send to stand-in server and verify everything.
-  await reviewPage.getByRole("button", { name: "Send" }).click();
+  await reviewPage.getByRole("button", { name: "Send to TeachOnce" }).click();
   await reviewPage.waitForSelector(
     "text=Your recording was sent to TeachOnce. The copy in this browser was deleted.",
   );

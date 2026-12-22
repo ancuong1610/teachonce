@@ -681,6 +681,9 @@ export function ReviewPage() {
           Delete recording
         </button>
         <div className={styles.footerActions}>
+          <p className={styles.consent}>
+            TeachOnce and its AI will receive the cleaned recording.
+          </p>
           {isFailed && (
             <Button
               variant="secondary"

@@ -15,6 +15,7 @@ import {
 } from "@teachonce/shared";
 
 import {
+  DASHBOARD_ORIGIN,
   PENDING_WORKFLOW_KEY,
   SAVED_SESSION_ID_KEY,
   SEND_STATE_STORAGE_KEY,
@@ -151,8 +152,13 @@ export function Overlay() {
   const toastToken = useRef(0);
   /* Shutter flash after a successful capture. */
   const [flash, setFlash] = useState(0);
-  /* Toolbar hidden flag (synced across tabs via storage). */
+  const isDashboard = window.location.origin === DASHBOARD_ORIGIN;
+  /* Toolbar hidden flag (synced across tabs via storage). Wait until the
+     stored flag has been read before rendering the bar or corner button. */
   const [hidden, setHidden] = useState(false);
+  const [hiddenLoaded, setHiddenLoaded] = useState(
+    () => !chrome.storage?.local,
+  );
   const [revealing, setRevealing] = useState(false);
   const prevHiddenRef = useRef(false);
   /* Saved session & send state for showing "Review & send" when idle. */
@@ -173,21 +179,29 @@ export function Overlay() {
   // Sync live state, hidden flag, saved session id, and send state from storage
   // so every tab's toolbar stays in sync.
   useEffect(() => {
-    void chrome.storage?.local
-      ?.get([
-        STATE_STORAGE_KEY,
-        TOOLBAR_HIDDEN_KEY,
-        SAVED_SESSION_ID_KEY,
-        SEND_STATE_STORAGE_KEY,
-      ])
-      .then((v) => {
-        const next = v?.[STATE_STORAGE_KEY] as RecorderState | undefined;
-        if (next) setState(next);
-        setHidden(v?.[TOOLBAR_HIDDEN_KEY] === true);
-        setSavedSessionId((v?.[SAVED_SESSION_ID_KEY] as string | undefined) ?? null);
-        setSendState((v?.[SEND_STATE_STORAGE_KEY] as SendState | undefined) ?? { phase: "idle" });
-      })
-      .catch(() => undefined);
+    const storage = chrome.storage?.local;
+    if (!storage) {
+      setHiddenLoaded(true);
+    } else {
+      void storage
+        .get([
+          STATE_STORAGE_KEY,
+          TOOLBAR_HIDDEN_KEY,
+          SAVED_SESSION_ID_KEY,
+          SEND_STATE_STORAGE_KEY,
+        ])
+        .then((v) => {
+          const next = v?.[STATE_STORAGE_KEY] as RecorderState | undefined;
+          if (next) setState(next);
+          setHidden(v?.[TOOLBAR_HIDDEN_KEY] === true);
+          setSavedSessionId((v?.[SAVED_SESSION_ID_KEY] as string | undefined) ?? null);
+          setSendState((v?.[SEND_STATE_STORAGE_KEY] as SendState | undefined) ?? { phase: "idle" });
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          setHiddenLoaded(true);
+        });
+    }
 
     const onChange = (
       changes: Record<string, chrome.storage.StorageChange>,
@@ -200,6 +214,7 @@ export function Overlay() {
       }
       if (changes[TOOLBAR_HIDDEN_KEY]) {
         setHidden(changes[TOOLBAR_HIDDEN_KEY].newValue === true);
+        setHiddenLoaded(true);
       }
       if (changes[SAVED_SESSION_ID_KEY]) {
         setSavedSessionId(
@@ -317,6 +332,7 @@ export function Overlay() {
   }, [flashConfirm]);
 
   const capture = useCallback(async () => {
+    if (isDashboard) return;
     const host = document.getElementById(OVERLAY_HOST_ID);
     if (host) host.style.setProperty("visibility", "hidden", "important");
     try {
@@ -333,7 +349,7 @@ export function Overlay() {
     } finally {
       if (host) host.style.setProperty("visibility", "visible", "important");
     }
-  }, [flashConfirm]);
+  }, [flashConfirm, isDashboard]);
 
   const rename = useCallback((id: string, title: string) => {
     void chrome.runtime
@@ -454,6 +470,18 @@ export function Overlay() {
 
   const setTilt = (deg: number) =>
     barRef.current?.style.setProperty("--tilt", `${deg.toFixed(2)}deg`);
+
+  // Reset drag state if the toolbar is hidden mid-drag so the drop-zone ghost clears.
+  useEffect(() => {
+    if (!hidden) return;
+    const d = dragRef.current;
+    if (d) {
+      window.clearTimeout(d.still);
+      dragRef.current = null;
+    }
+    setTilt(0);
+    setDragging(false);
+  }, [hidden]);
 
   useEffect(() => {
     void chrome.storage?.local
@@ -676,7 +704,7 @@ export function Overlay() {
       )}
 
       {/* Context Hint — shown only while recording and not hidden. */}
-      {live && !hidden && !counting && (
+      {live && hiddenLoaded && !hidden && !counting && (
         <div className="to-context-hint">
           Recording across tabs · Sensitive fields are redacted
         </div>
@@ -716,7 +744,7 @@ export function Overlay() {
         {announcement}
       </span>
 
-      {hidden ? (
+      {hiddenLoaded && (hidden ? (
         <button
           type="button"
           className="to-show-fab"
@@ -803,11 +831,13 @@ export function Overlay() {
               data-confirmed={captureConfirmed || undefined}
               data-failed={shotFailed || undefined}
               onClick={() => void capture()}
-              disabled={!live}
+              disabled={!live || isDashboard}
               title={
-                shotFailed
-                  ? "Bring this tab to the front, then take the screenshot again."
-                  : "Take a screenshot for the current step"
+                isDashboard
+                  ? "Screenshots of TeachOnce itself are not taken"
+                  : shotFailed
+                    ? "Bring this tab to the front, then take the screenshot again."
+                    : "Take a screenshot for the current step"
               }
             >
               <Icon
@@ -860,7 +890,7 @@ export function Overlay() {
             </button>
           </div>
         </div>
-      )}
+      ))}
     </>
   );
 }

@@ -2,6 +2,7 @@ import {
   PENDING_WORKFLOW_KEY,
   PREPARED_MESSAGE,
   PREPARE_MESSAGE,
+  TOOLBAR_HIDDEN_KEY,
 } from "../config";
 
 /*
@@ -25,6 +26,7 @@ function listenForPrepare(): void {
     void chrome.storage.local
       .set({
         [PENDING_WORKFLOW_KEY]: { name, goal, at: Date.now() },
+        [TOOLBAR_HIDDEN_KEY]: false,
       })
       .then(() => window.postMessage({ type: PREPARED_MESSAGE }, window.location.origin));
   });

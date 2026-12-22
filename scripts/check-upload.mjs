@@ -360,7 +360,7 @@ try {
           status: "stopped",
           startedAt: 1000,
           endedAt: 2000,
-          phases: [{ id: "p1", at: 1000, title: "Phase 1" }],
+          phases: [{ id: "p1", at: 1000, title: "Step 1" }],
           customEvents: [],
           rawBytes: 0,
           eventCount: 0,
@@ -409,7 +409,7 @@ try {
   );
   await bigReviewPage.waitForSelector("text=Nothing has been sent yet.");
   nextStatus = 201;
-  await bigReviewPage.getByRole("button", { name: "Send" }).click();
+  await bigReviewPage.getByRole("button", { name: "Send to TeachOnce" }).click();
   await bigReviewPage.waitForSelector(
     "text=Your recording was sent to TeachOnce. The copy in this browser was deleted.",
   );
@@ -653,6 +653,9 @@ try {
     bodyText.includes("TeachOnce and its AI will receive the cleaned recording."),
   );
 
+  // Open the button-names <details> before inspecting or removing labels.
+  await reviewPage.locator("details summary").click();
+
   // Assert shadow, iframe, and covered button names are PRESENT before masking.
   for (const label of [COVERED_BTN_LABEL, SHADOW_BTN_LABEL, IFRAME_BTN_LABEL]) {
     await reviewPage.waitForSelector(`text=${label}`, { timeout: 5000 });
@@ -727,7 +730,7 @@ try {
 
   // Enter initial description and click Send while backend returns 503.
   await reviewPage.locator("textarea").fill("First description attempt");
-  await reviewPage.getByRole("button", { name: "Send" }).click();
+  await reviewPage.getByRole("button", { name: "Send to TeachOnce" }).click();
   await reviewPage.waitForSelector("text=We could not send your recording. Nothing was sent. Please try again.");
   assert.equal(downloads, 0, "failed upload must NOT download automatically");
 

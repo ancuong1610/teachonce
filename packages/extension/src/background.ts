@@ -12,6 +12,7 @@ import {
 import {
   BACKEND_URL,
   CLEANED_SESSION_STORAGE_KEY,
+  DASHBOARD_ORIGIN,
   DASHBOARD_URL,
   NOTICE_STORAGE_KEY,
   SAVED_SESSION_ID_KEY,
@@ -515,6 +516,9 @@ async function captureVisibleForTab(
   windowId: number,
 ): Promise<{ dataUrl: string; viewport: { width: number; height: number } | null }> {
   const tab = await chrome.tabs.get(tabId);
+  if (tab.url && toOrigin(tab.url) === DASHBOARD_ORIGIN) {
+    throw new Error("Screenshots of TeachOnce itself are not taken.");
+  }
   if (!tab.active) {
     throw new Error("The recorded tab is not in front — bring it back to capture this step.");
   }
@@ -580,6 +584,9 @@ async function handleCapture(
   const tab = await findActiveTab(senderTab);
   if (!tab?.id || tab.windowId == null) {
     return { ok: false, error: "No tab to capture." };
+  }
+  if (tab.url && toOrigin(tab.url) === DASHBOARD_ORIGIN) {
+    return { ok: false, error: "Screenshots of TeachOnce itself are not taken." };
   }
 
   try {
@@ -809,6 +816,13 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
       const windowId = sender.tab?.windowId;
       if (tabId == null || windowId == null) {
         sendResponse({ dataUrl: null, error: "No tab to capture." });
+        return true;
+      }
+      if (sender.tab?.url && toOrigin(sender.tab.url) === DASHBOARD_ORIGIN) {
+        sendResponse({
+          dataUrl: null,
+          error: "Screenshots of TeachOnce itself are not taken.",
+        });
         return true;
       }
       (async () => {

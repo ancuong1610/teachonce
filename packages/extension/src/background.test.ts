@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { SEND_STATE_STORAGE_KEY, STATE_STORAGE_KEY } from "./config";
+import { DASHBOARD_ORIGIN, SEND_STATE_STORAGE_KEY, STATE_STORAGE_KEY } from "./config";
 
 function deferred<T = unknown>() {
   let resolve!: (v: T) => void;
@@ -404,5 +404,30 @@ describe("background audit fixes", () => {
     // Final mirrored state must be idle, never overwritten back to recording.
     await new Promise((r) => setTimeout(r, 20));
     expect((env.storage[STATE_STORAGE_KEY] as { status?: string })?.status).toBe("idle");
+  });
+
+  it("refuses TEACHONCE_CAPTURE and TEACHONCE_CAPTURE_SHOT on DASHBOARD_ORIGIN", async () => {
+    const rec = makeActiveRec("rec-dash-cap");
+    const env = await setupBackground({
+      activeRec: rec,
+      openTabs: [{ id: 1, url: `${DASHBOARD_ORIGIN}/library` }],
+    });
+    await vi.waitFor(() => expect(env.storageSet).toHaveBeenCalled());
+
+    const capRes = (await sendRuntime(
+      env,
+      { type: "TEACHONCE_CAPTURE" },
+      { tab: { id: 1, windowId: 1, url: `${DASHBOARD_ORIGIN}/library` } as chrome.tabs.Tab },
+    )) as { ok?: boolean; error?: string };
+    expect(capRes.ok).toBe(false);
+    expect(capRes.error).toContain("TeachOnce");
+
+    const shotRes = (await sendRuntime(
+      env,
+      { type: "TEACHONCE_CAPTURE_SHOT" },
+      { tab: { id: 1, windowId: 1, url: `${DASHBOARD_ORIGIN}/library` } as chrome.tabs.Tab },
+    )) as { dataUrl?: string | null; error?: string };
+    expect(shotRes.dataUrl).toBeNull();
+    expect(shotRes.error).toContain("TeachOnce");
   });
 });
