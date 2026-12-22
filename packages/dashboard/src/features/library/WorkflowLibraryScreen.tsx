@@ -303,8 +303,13 @@ export function WorkflowLibraryScreen() {
       setConfirmRemoveId(null);
       await loadList(false);
     } catch (err) {
-      setRemoveError("We couldn't remove that workflow right now. Please try again.");
-      if (err instanceof ApiError && err.status === 409) {
+      const changed = err instanceof ApiError && err.status === 409;
+      setRemoveError(
+        changed
+          ? "This workflow changed in the meantime, so nothing was removed. The list is now up to date."
+          : "We couldn't remove that workflow right now. Please try again.",
+      );
+      if (changed) {
         setConfirmRemoveId(null);
         await loadList(false);
       }
@@ -448,8 +453,10 @@ export function WorkflowLibraryScreen() {
                     <div className={styles.cardHead}>
                       <h2 className={styles.cardTitle}>{title}</h2>
                       <div className={styles.chips}>
-                        {isChangeWaiting && (
-                          <StatusPill tone="warning">Change waiting for you</StatusPill>
+                        {item.replacesDraftId && item.status !== "approved" && (
+                          <StatusPill tone="warning">
+                            {isChangeWaiting ? "Change waiting for you" : "Change to a workflow"}
+                          </StatusPill>
                         )}
                         <StatusPill tone={meta.tone}>{meta.label}</StatusPill>
                       </div>
