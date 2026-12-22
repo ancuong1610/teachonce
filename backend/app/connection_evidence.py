@@ -4,7 +4,7 @@ import json
 from hashlib import sha256
 from typing import Literal
 
-ConnectionApp = Literal["gmail", "excel"]
+ConnectionApp = Literal["gmail", "excel", "sheets"]
 
 
 def connection_evidence(app: ConnectionApp, container: str, credential_id: str) -> str:

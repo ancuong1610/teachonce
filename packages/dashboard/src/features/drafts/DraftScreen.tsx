@@ -42,8 +42,10 @@ const SHOW_COUNTER_AT = 400;
 const CHANGE_HINT = "For example: only invoices from Acme, or leave out the subject column";
 const REPLACE_BANNER = "Your current workflow stays as it is until you approve this one.";
 
-const TRY_IT_SENTENCE =
+const TRY_IT_SENTENCE_EXCEL =
   "This reads up to 5 emails and adds rows to your test Excel file. It does not send email or change your inbox.";
+const TRY_IT_SENTENCE_SHEETS =
+  "This reads up to 5 emails and adds rows to your test Google Sheet. It does not send email or change your inbox.";
 
 const APP_NAME = { gmail: "Gmail", excel: "Excel", sheets: "Google Sheets" } as const;
 
@@ -381,6 +383,7 @@ export function DraftScreen() {
   }
 
   const draft = view.draft;
+  const isSheets = draft.steps.some((s) => s.app === "sheets");
   const trialOk = draft.trialResult?.status === "succeeded";
   const questions = draft.questions.slice(0, MAX_QUESTIONS);
   const invalidAnswer = draft.status === "needs_answers" && draft.error?.code === "invalid_answer";
@@ -585,7 +588,9 @@ export function DraftScreen() {
               <h2 id="try-h" className={styles.h2}>
                 {draft.status === "ready" ? "Try it" : "Try again"}
               </h2>
-              <p className={styles.body}>{TRY_IT_SENTENCE}</p>
+              <p className={styles.body}>
+                {isSheets ? TRY_IT_SENTENCE_SHEETS : TRY_IT_SENTENCE_EXCEL}
+              </p>
               <div className={styles.actions}>
                 <Button variant="primary" size="lg" icon="flask" disabled={busy} onClick={tryIt}>
                   {draft.status === "ready" ? "Try it" : "Try again"}
@@ -649,6 +654,7 @@ export function DraftScreen() {
               <RunItSection
                 draftId={draft.draftId}
                 revision={draft.revision}
+                spreadsheetApp={isSheets ? "sheets" : "excel"}
                 activeRunId={activeRunId}
                 needsReviewRun={needsReviewRun}
                 onRunStarted={bumpRuns}

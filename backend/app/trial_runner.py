@@ -64,6 +64,7 @@ ALLOWED_NODE_TYPES = frozenset(
         "n8n-nodes-base.gmail",
         "n8n-nodes-base.set",
         "n8n-nodes-base.microsoftExcel",
+        "n8n-nodes-base.googleSheets",
         "n8n-nodes-base.noOp",
     }
 )
@@ -71,8 +72,10 @@ ALLOWED_NODE_TYPES = frozenset(
 _MANUAL_TRIGGER_TYPE = "n8n-nodes-base.manualTrigger"
 _GMAIL_TYPE = "n8n-nodes-base.gmail"
 _EXCEL_TYPE = "n8n-nodes-base.microsoftExcel"
+_SHEETS_TYPE = "n8n-nodes-base.googleSheets"
 _GMAIL_CREDENTIAL_TYPE = "gmailOAuth2"
 _EXCEL_CREDENTIAL_TYPE = "microsoftExcelOAuth2Api"
+_SHEETS_CREDENTIAL_TYPE = "googleSheetsOAuth2Api"
 
 _IMPORT_SUCCESS_RE = re.compile(r"\bSuccessfully imported 1 workflow\.")
 _IMPORT_FAILURE_MARKER = "An error occurred while importing workflows"
@@ -99,8 +102,10 @@ _NOT_FOUND_NEEDLES = (
     "workbook not found",
     "worksheet not found",
     "sheet not found",
+    "spreadsheet not found",
     "table not found",
     "resource could not be found",
+    "requested entity was not found",
 )
 
 TrialErrorCategory = Literal["auth_expired", "not_found", "timeout", "other"]
@@ -158,7 +163,7 @@ class TrialExecutionResult:
     error_category: TrialErrorCategory | None = None
     gmail_count: int | None = None
     rows_written: int = 0
-    failed_node_type: Literal["gmail", "excel", "other"] | None = None
+    failed_node_type: Literal["gmail", "excel", "sheets", "other"] | None = None
     unconfirmed: bool = False
 
 
@@ -359,6 +364,16 @@ def _is_excel_append_node(node: Mapping[str, Any]) -> bool:
     )
 
 
+def _is_sheets_append_node(node: Mapping[str, Any]) -> bool:
+    params = node.get("parameters")
+    return (
+        node.get("type") == _SHEETS_TYPE
+        and isinstance(params, Mapping)
+        and params.get("resource") == "sheet"
+        and params.get("operation") == "append"
+    )
+
+
 def validate_timezone(timezone: str) -> str:
     """Return the IANA timezone name if zoneinfo knows it, else raise ValueError."""
     if not isinstance(timezone, str) or not timezone.strip() or timezone != timezone.strip():
@@ -429,7 +444,9 @@ def _validate_node_credentials(
     node: Mapping[str, Any],
     *,
     expected_gmail_credential_id: str,
-    expected_excel_credential_id: str,
+    expected_excel_credential_id: str = "",
+    expected_sheets_credential_id: str = "",
+    spreadsheet: Literal["excel", "sheets"] = "excel",
 ) -> None:
     credentials = node.get("credentials")
     if credentials is None:
@@ -437,10 +454,16 @@ def _validate_node_credentials(
     if not isinstance(credentials, Mapping):
         raise TrialSafetyError("disallowed_credential")
 
-    allowed = {
-        _GMAIL_CREDENTIAL_TYPE: expected_gmail_credential_id,
-        _EXCEL_CREDENTIAL_TYPE: expected_excel_credential_id,
-    }
+    if spreadsheet == "sheets":
+        allowed = {
+            _GMAIL_CREDENTIAL_TYPE: expected_gmail_credential_id,
+            _SHEETS_CREDENTIAL_TYPE: expected_sheets_credential_id,
+        }
+    else:
+        allowed = {
+            _GMAIL_CREDENTIAL_TYPE: expected_gmail_credential_id,
+            _EXCEL_CREDENTIAL_TYPE: expected_excel_credential_id,
+        }
     for cred_type, cred_ref in credentials.items():
         expected_id = allowed.get(cred_type)
         actual_id = cred_ref.get("id") if isinstance(cred_ref, Mapping) else None
@@ -454,26 +477,74 @@ def _validate_node_credentials(
             raise TrialSafetyError("disallowed_credential")
 
 
-def _is_id_locator(locator: Any, expected_id: Any) -> bool:
+_EXACT_LOCATOR_KEYS = frozenset({"__rl", "mode", "value"})
+_ALLOWED_SHEETS_APPEND_PARAM_KEYS = frozenset(
+    {"resource", "operation", "documentId", "sheetName", "columns", "options"}
+)
+_ALLOWED_SHEETS_COLUMNS_KEYS = frozenset({"mappingMode", "value"})
+
+
+def _is_id_locator(locator: Any, expected_id: Any, *, exact_keys: bool = False) -> bool:
     """True only for a literal resource locator: __rl true, mode "id", exact non-expression id."""
     return (
         isinstance(expected_id, str)
         and bool(expected_id)
         and not expected_id.startswith("=")
         and isinstance(locator, Mapping)
+        and (not exact_keys or set(locator) == _EXACT_LOCATOR_KEYS)
         and locator.get("__rl") is True
         and locator.get("mode") == "id"
         and locator.get("value") == expected_id
     )
 
 
+def _is_name_locator(locator: Any, expected_name: Any) -> bool:
+    """True only for a literal resource locator: __rl true, mode "name", exact non-expression name."""
+    return (
+        isinstance(expected_name, str)
+        and bool(expected_name)
+        and not expected_name.startswith("=")
+        and isinstance(locator, Mapping)
+        and set(locator) == _EXACT_LOCATOR_KEYS
+        and locator.get("__rl") is True
+        and locator.get("mode") == "name"
+        and locator.get("value") == expected_name
+    )
+
+
+def _has_allowed_sheets_params(params: Mapping[str, Any]) -> bool:
+    if not set(params) <= _ALLOWED_SHEETS_APPEND_PARAM_KEYS:
+        return False
+    if "options" in params:
+        options = params.get("options")
+        if not isinstance(options, Mapping) or len(options) != 0:
+            return False
+    return True
+
+
+def _has_auto_map_columns(params: Mapping[str, Any]) -> bool:
+    columns = params.get("columns")
+    if not isinstance(columns, Mapping) or set(columns) != _ALLOWED_SHEETS_COLUMNS_KEYS:
+        return False
+    value = columns.get("value")
+    return (
+        columns.get("mappingMode") == "autoMapInputData"
+        and isinstance(value, Mapping)
+        and len(value) == 0
+    )
+
+
 def validate_trial_workflow(
     workflow: Mapping[str, Any],
     *,
-    expected_workbook_id: str,
+    expected_workbook_id: str = "",
     expected_worksheet_id: str | None = None,
     expected_gmail_credential_id: str | None = None,
     expected_excel_credential_id: str | None = None,
+    spreadsheet: Literal["excel", "sheets"] = "excel",
+    expected_spreadsheet_id: str = "",
+    expected_sheet_name: str | None = None,
+    expected_sheets_credential_id: str | None = None,
 ) -> None:
     """Enforce all trial safety invariants as an allowlist immediately before import."""
     if not isinstance(workflow, Mapping):
@@ -508,13 +579,18 @@ def validate_trial_workflow(
         raise TrialSafetyError("invalid_workflow")
 
     manual_trigger_count = 0
-    has_excel_append = False
+    has_target_append = False
+    disallowed_target_type = _EXCEL_TYPE if spreadsheet == "sheets" else _SHEETS_TYPE
 
     for node in nodes:
         if not isinstance(node, Mapping):
             raise TrialSafetyError("invalid_workflow")
         node_type = node.get("type")
-        if not isinstance(node_type, str) or node_type not in ALLOWED_NODE_TYPES:
+        if (
+            not isinstance(node_type, str)
+            or node_type not in ALLOWED_NODE_TYPES
+            or node_type == disallowed_target_type
+        ):
             raise TrialSafetyError("disallowed_node_type")
 
         continue_on_fail = node.get("continueOnFail")
@@ -529,6 +605,8 @@ def validate_trial_workflow(
             node,
             expected_gmail_credential_id=expected_gmail_credential_id or "",
             expected_excel_credential_id=expected_excel_credential_id or "",
+            expected_sheets_credential_id=expected_sheets_credential_id or "",
+            spreadsheet=spreadsheet,
         )
 
         if node_type == _MANUAL_TRIGGER_TYPE:
@@ -557,7 +635,7 @@ def validate_trial_workflow(
         if node_type == _EXCEL_TYPE:
             if not _is_excel_append_node(node):
                 raise TrialSafetyError("disallowed_excel_operation")
-            has_excel_append = True
+            has_target_append = True
             params = node.get("parameters") or {}
             if not _is_id_locator(params.get("workbook"), expected_workbook_id):
                 raise TrialSafetyError("workbook_mismatch")
@@ -566,10 +644,30 @@ def validate_trial_workflow(
             ):
                 raise TrialSafetyError("worksheet_mismatch")
 
+        if node_type == _SHEETS_TYPE:
+            if not _is_sheets_append_node(node):
+                raise TrialSafetyError("disallowed_sheets_operation")
+            has_target_append = True
+            params = node.get("parameters") or {}
+            if not _has_allowed_sheets_params(params):
+                raise TrialSafetyError("disallowed_sheets_operation")
+            if not _is_id_locator(
+                params.get("documentId"), expected_spreadsheet_id, exact_keys=True
+            ):
+                raise TrialSafetyError("spreadsheet_mismatch")
+            if expected_sheet_name is not None and not _is_name_locator(
+                params.get("sheetName"), expected_sheet_name
+            ):
+                raise TrialSafetyError("sheet_name_mismatch")
+            if not _has_auto_map_columns(params):
+                raise TrialSafetyError("disallowed_sheets_operation")
+
     if manual_trigger_count != 1:
         raise TrialSafetyError("non_manual_trigger")
-    if not has_excel_append:
-        raise TrialSafetyError("missing_excel_node")
+    if not has_target_append:
+        raise TrialSafetyError(
+            "missing_sheets_node" if spreadsheet == "sheets" else "missing_excel_node"
+        )
 
 
 def _default_run_command(command: list[str], *, timeout: int) -> subprocess.CompletedProcess[str]:
@@ -718,6 +816,8 @@ def _parse_execution_result(
     returncode: int,
     stdout: str,
     stderr: str,
+    *,
+    spreadsheet: Literal["excel", "sheets"] = "excel",
 ) -> TrialExecutionResult:
     if returncode in _TIMEOUT_EXIT_CODES:
         return TrialExecutionResult(
@@ -726,23 +826,26 @@ def _parse_execution_result(
             unconfirmed=True,
         )
 
+    target_node_kind: Literal["excel", "sheets"] = "sheets" if spreadsheet == "sheets" else "excel"
+    is_target_node = _is_sheets_append_node if spreadsheet == "sheets" else _is_excel_append_node
+
     gmail_names = {
         str(n.get("name"))
         for n in workflow.get("nodes", [])
         if isinstance(n, Mapping) and _is_gmail_search_node(n) and n.get("name")
     }
-    excel_names = {
+    target_names = {
         str(n.get("name"))
         for n in workflow.get("nodes", [])
-        if isinstance(n, Mapping) and _is_excel_append_node(n) and n.get("name")
+        if isinstance(n, Mapping) and is_target_node(n) and n.get("name")
     }
 
     payload = _extract_json_payload(stdout)
     gmail_count: int | None = None
     gmail_ran = False
-    excel_ran = False
+    target_ran = False
     rows_written = 0
-    failed_node_type: Literal["gmail", "excel", "other"] | None = None
+    failed_node_type: Literal["gmail", "excel", "sheets", "other"] | None = None
     structured_errors: list[Any] = []
     run_data: Mapping[str, Any] | None = None
     all_runs_succeeded = True
@@ -760,8 +863,8 @@ def _parse_execution_result(
                         failed_node_type = (
                             "gmail"
                             if name in gmail_names
-                            else "excel"
-                            if name in excel_names and failed_node_type is None
+                            else target_node_kind
+                            if name in target_names and failed_node_type is None
                             else failed_node_type or "other"
                         )
                         continue
@@ -770,8 +873,8 @@ def _parse_execution_result(
                             all_runs_succeeded = False
                             if name in gmail_names:
                                 failed_node_type = "gmail"
-                            elif name in excel_names:
-                                failed_node_type = failed_node_type or "excel"
+                            elif name in target_names:
+                                failed_node_type = failed_node_type or target_node_kind
                             else:
                                 failed_node_type = failed_node_type or "other"
                 for name in gmail_names:
@@ -783,17 +886,17 @@ def _parse_execution_result(
                     if node_errs:
                         failed_node_type = "gmail"
                         structured_errors.extend(node_errs)
-                for name in excel_names:
+                for name in target_names:
                     count = _count_node_output_items(run_data, name)
                     if count is not None:
-                        excel_ran = True
+                        target_ran = True
                         rows_written += count
                     node_errs = _node_error_objects(run_data, name)
                     if node_errs:
-                        failed_node_type = failed_node_type or "excel"
+                        failed_node_type = failed_node_type or target_node_kind
                         structured_errors.extend(node_errs)
                 for name in run_data:
-                    if name in gmail_names or name in excel_names:
+                    if name in gmail_names or name in target_names:
                         continue
                     node_errs = _node_error_objects(run_data, name)
                     if node_errs:
@@ -822,7 +925,7 @@ def _parse_execution_result(
     if returncode != 0 or structured_errors or logged_failure or broker_port_conflict:
         category = _classify_structured_errors(structured_errors)
         unconfirmed = broker_port_conflict or (
-            category == "other" and not (gmail_ran and gmail_count == 0 and not excel_ran)
+            category == "other" and not (gmail_ran and gmail_count == 0 and not target_ran)
         )
         return TrialExecutionResult(
             status="failed",
@@ -838,7 +941,7 @@ def _parse_execution_result(
     # 2. finished is True, status is "success", and every node run has executionStatus "success"
     # 3. No error at top level or in any node (checked above)
     # 4. Gmail search node ran
-    # 5. Either Gmail returned 0 emails, OR Excel append node ran with output (> 0 items)
+    # 5. Either Gmail returned 0 emails, OR target append node ran with output (> 0 items)
     if (
         payload is None
         or run_data is None
@@ -856,13 +959,13 @@ def _parse_execution_result(
             unconfirmed=True,
         )
 
-    if gmail_count != 0 and not (excel_ran and rows_written > 0):
+    if gmail_count != 0 and not (target_ran and rows_written > 0):
         return TrialExecutionResult(
             status="failed",
             error_category="other",
             gmail_count=gmail_count,
             rows_written=rows_written,
-            failed_node_type="excel",
+            failed_node_type=target_node_kind,
             unconfirmed=True,
         )
 
@@ -1028,10 +1131,14 @@ def run_trial_workflow(
     *,
     container: str,
     draft_id: str,
-    expected_workbook_id: str,
+    expected_workbook_id: str = "",
     expected_worksheet_id: str | None = None,
     expected_gmail_credential_id: str | None = None,
     expected_excel_credential_id: str | None = None,
+    spreadsheet: Literal["excel", "sheets"] = "excel",
+    expected_spreadsheet_id: str = "",
+    expected_sheet_name: str | None = None,
+    expected_sheets_credential_id: str | None = None,
     timeout_seconds: int = 120,
     runner: CommandRunner | None = None,
 ) -> TrialExecutionResult:
@@ -1046,6 +1153,10 @@ def run_trial_workflow(
         expected_worksheet_id=expected_worksheet_id,
         expected_gmail_credential_id=expected_gmail_credential_id,
         expected_excel_credential_id=expected_excel_credential_id,
+        spreadsheet=spreadsheet,
+        expected_spreadsheet_id=expected_spreadsheet_id,
+        expected_sheet_name=expected_sheet_name,
+        expected_sheets_credential_id=expected_sheets_credential_id,
     )
     workflow_id = str(workflow["id"])
 
@@ -1071,4 +1182,6 @@ def run_trial_workflow(
             status="failed",
             error_category="other",
         )
-    return _parse_execution_result(workflow, result.returncode, result.stdout, result.stderr)
+    return _parse_execution_result(
+        workflow, result.returncode, result.stdout, result.stderr, spreadsheet=spreadsheet
+    )

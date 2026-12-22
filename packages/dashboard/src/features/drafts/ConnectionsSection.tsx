@@ -12,6 +12,7 @@ import { getConnections, type ConnectionApp, type ConnectionEntry, type Connecti
 const APP_LABEL: Record<ConnectionApp, string> = {
   gmail: "Gmail",
   excel: "Excel",
+  sheets: "Google Sheets",
 };
 
 const STATUS_META: Record<ConnectionStatus, { tone: BadgeTone; text: string }> = {

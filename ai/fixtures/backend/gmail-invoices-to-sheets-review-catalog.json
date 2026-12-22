@@ -1,0 +1,114 @@
+{
+  "catalogVersion": "gmail-invoices-to-sheets-review-catalog-1",
+  "capabilities": [
+    {
+      "capabilityId": "workflow.manual_start",
+      "version": "1",
+      "risk": "read",
+      "applications": ["n8n.local"],
+      "runtimeBindings": [{
+        "runtime": "n8n",
+        "nodeType": "n8n-nodes-base.manualTrigger",
+        "allowedVersions": [1],
+        "runtimeOutputs": [{"name": "trigger"}]
+      }]
+    },
+    {
+      "capabilityId": "gmail.search_messages",
+      "version": "1",
+      "risk": "read",
+      "applications": ["mail.google.com", "gmail.google.com"],
+      "runtimeBindings": [{
+        "runtime": "n8n",
+        "nodeType": "n8n-nodes-base.gmail",
+        "allowedVersions": [2.2],
+        "parameterBindings": [
+          {"parameterPath": "resource", "sourceKind": "constant", "constant": "message"},
+          {"parameterPath": "operation", "sourceKind": "constant", "constant": "getAll"},
+          {"parameterPath": "filters.q", "sourceKind": "config", "sourceField": "query"},
+          {"parameterPath": "limit", "sourceKind": "config", "sourceField": "limit"}
+        ],
+        "runtimeInputs": [{"name": "trigger"}],
+        "runtimeOutputs": [{"name": "messages"}],
+        "outputFields": ["id", "threadId", "snippet", "internalDate", "From", "To", "Cc", "Bcc", "Subject", "labels"]
+      }]
+    },
+    {
+      "capabilityId": "n8n.map_fields",
+      "version": "1",
+      "risk": "transform",
+      "applications": ["n8n.local"],
+      "runtimeBindings": [{
+        "runtime": "n8n",
+        "nodeType": "n8n-nodes-base.set",
+        "allowedVersions": [3.4],
+        "parameterBindings": [
+          {"parameterPath": "mode", "sourceKind": "constant", "constant": "manual"},
+          {"parameterPath": "includeOtherFields", "sourceKind": "constant", "constant": false}
+        ],
+        "runtimeInputs": [{"name": "messages"}],
+        "runtimeOutputs": [{"name": "rows"}]
+      }]
+    },
+    {
+      "capabilityId": "google_sheets.append_rows",
+      "version": "1",
+      "risk": "write",
+      "applications": ["docs.google.com", "sheets.google.com"],
+      "runtimeBindings": [{
+        "runtime": "n8n",
+        "nodeType": "n8n-nodes-base.googleSheets",
+        "allowedVersions": [4.7],
+        "parameterBindings": [
+          {"parameterPath": "resource", "sourceKind": "constant", "constant": "sheet"},
+          {"parameterPath": "operation", "sourceKind": "constant", "constant": "append"},
+          {"parameterPath": "columns.mappingMode", "sourceKind": "constant", "constant": "autoMapInputData"},
+          {"parameterPath": "columns.value", "sourceKind": "constant", "constant": {}},
+          {"parameterPath": "sheetName.value", "sourceKind": "connection_slot", "sourceField": "tabName", "unresolvedAllowed": true},
+          {"parameterPath": "documentId.value", "sourceKind": "connection_slot", "sourceField": "resourceRef", "unresolvedAllowed": true}
+        ],
+        "runtimeInputs": [{"name": "rows"}],
+        "runtimeOutputs": [{"name": "appended"}]
+      }]
+    },
+    {
+      "capabilityId": "gmail.mark_processed",
+      "version": "1",
+      "risk": "write",
+      "applications": ["mail.google.com", "gmail.google.com"],
+      "runtimeBindings": [{
+        "runtime": "n8n",
+        "nodeType": "n8n-nodes-base.gmail",
+        "allowedVersions": [2.2],
+        "parameterBindings": [
+          {"parameterPath": "resource", "sourceKind": "constant", "constant": "message"},
+          {"parameterPath": "operation", "sourceKind": "constant", "constant": "addLabels"},
+          {"parameterPath": "messageId", "sourceKind": "field_reference", "sourceField": "id"},
+          {"parameterPath": "labelIds", "sourceKind": "connection_slot", "sourceField": "labelRef", "unresolvedAllowed": true}
+        ],
+        "runtimeInputs": [{"name": "messages"}],
+        "runtimeOutputs": [{"name": "processed"}]
+      }]
+    },
+    {
+      "capabilityId": "gmail.send_message",
+      "version": "1",
+      "risk": "write",
+      "applications": ["mail.google.com", "gmail.google.com"],
+      "runtimeBindings": [{
+        "runtime": "n8n",
+        "nodeType": "n8n-nodes-base.gmail",
+        "allowedVersions": [2.2],
+        "parameterBindings": [
+          {"parameterPath": "resource", "sourceKind": "constant", "constant": "message"},
+          {"parameterPath": "operation", "sourceKind": "constant", "constant": "send"},
+          {"parameterPath": "sendTo", "sourceKind": "config", "sourceField": "sendTo"},
+          {"parameterPath": "subject", "sourceKind": "config", "sourceField": "subject"},
+          {"parameterPath": "message", "sourceKind": "config", "sourceField": "message"}
+        ],
+        "runtimeInputs": [{"name": "processed"}],
+        "executeOnce": true
+      }]
+    }
+  ]
+}

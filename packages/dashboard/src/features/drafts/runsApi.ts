@@ -43,7 +43,7 @@ export interface ScheduleState {
   nextRunAt: string | null;
 }
 
-export type ConnectionApp = "gmail" | "excel";
+export type ConnectionApp = "gmail" | "excel" | "sheets";
 export type ConnectionStatus = "connected" | "not_checked" | "not_connected" | "reconnect";
 
 export interface ConnectionEntry {

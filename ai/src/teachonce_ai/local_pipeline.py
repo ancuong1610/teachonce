@@ -44,6 +44,10 @@ _REVIEW_TASKS = {
         "gmail-to-sheets-review-catalog.json",
         "gmail-to-sheets-review-policy.json",
     ),
+    "gmail-invoices-to-sheets": (
+        "gmail-invoices-to-sheets-review-catalog.json",
+        "gmail-invoices-to-sheets-review-policy.json",
+    ),
     "gmail-to-excel": (
         "gmail-to-excel-review-catalog.json",
         "gmail-to-excel-review-policy.json",
