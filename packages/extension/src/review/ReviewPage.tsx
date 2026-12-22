@@ -33,6 +33,11 @@ import {
   UPLOAD_TIMEOUT_MS,
   errorMessage,
 } from "../upload";
+import {
+  filterRemovedCaptureEvents,
+  loadRemovedCaptureIds,
+  saveRemovedCaptureIds,
+} from "./removedCaptures";
 import styles from "./ReviewPage.module.css";
 
 function plural(n: number, one: string, many = `${one}s`): string {
@@ -112,8 +117,9 @@ export function ReviewPage() {
     void Promise.all([
       loadRawRecording(sessionIdParam),
       chrome.storage.local.get(SEND_STATE_STORAGE_KEY),
+      loadRemovedCaptureIds(sessionIdParam),
     ])
-      .then(([loaded, store]) => {
+      .then(([loaded, store, persistedRemoved]) => {
         if (cancelled) return;
         const storedSend = store[SEND_STATE_STORAGE_KEY] as SendState | undefined;
 
@@ -139,7 +145,7 @@ export function ReviewPage() {
         }
 
         setSession(loaded.session);
-        setRemovedCaptureIds(new Set());
+        setRemovedCaptureIds(persistedRemoved);
         setStreams(loaded.streams);
         setCaptureMetaById(loaded.captureMetaById);
         setCustomEvents(loaded.recording.customEvents ?? []);
@@ -193,6 +199,11 @@ export function ReviewPage() {
     return session.captures.filter((c) => !removedCaptureIds.has(c.id));
   }, [session, removedCaptureIds]);
 
+  const keptCustomEvents = useMemo(
+    () => filterRemovedCaptureEvents(customEvents, removedCaptureIds),
+    [customEvents, removedCaptureIds],
+  );
+
   const keptSession = useMemo(() => {
     if (!session) return null;
     return { ...session, captures: keptCaptures };
@@ -232,7 +243,7 @@ export function ReviewPage() {
       streams,
       captureMetaById,
       redactions,
-      customEvents,
+      keptCustomEvents,
     )
       .then((labels) => {
         if (!cancelled) setAvailableLabels(labels);
@@ -243,19 +254,25 @@ export function ReviewPage() {
     return () => {
       cancelled = true;
     };
-  }, [keptSession, streams, captureMetaById, redactions, customEvents]);
+  }, [keptSession, streams, captureMetaById, redactions, keptCustomEvents]);
 
-  const handleRemoveCapture = useCallback((captureId: string) => {
-    setRemovedCaptureIds((prev) => {
-      const next = new Set(prev);
-      next.add(captureId);
-      return next;
-    });
-    setActive((prev) => {
-      if (!prev) return null;
-      return null;
-    });
-  }, []);
+  const handleRemoveCapture = useCallback(
+    (captureId: string) => {
+      setRemovedCaptureIds((prev) => {
+        const next = new Set(prev);
+        next.add(captureId);
+        if (sessionIdParam) {
+          void saveRemovedCaptureIds(sessionIdParam, next).catch(() => undefined);
+        }
+        return next;
+      });
+      setActive((prev) => {
+        if (!prev) return null;
+        return null;
+      });
+    },
+    [sessionIdParam],
+  );
 
   const visibleLabels = useMemo(
     () => availableLabels.filter((label) => !removedLabels.has(label)),
@@ -337,7 +354,7 @@ export function ReviewPage() {
           taskDescription,
           reviewedAt: Date.now(),
           removedLabels,
-          customEvents,
+          customEvents: keptCustomEvents,
         },
       );
       const jsonSize = new Blob([JSON.stringify(cleaned)]).size;
@@ -408,7 +425,7 @@ export function ReviewPage() {
     } finally {
       if (timer !== undefined) window.clearTimeout(timer);
     }
-  }, [session, keptCaptures, isBusy, redactions, workflowName, taskDescription, removedLabels, streams, captureMetaById, customEvents]);
+  }, [session, keptCaptures, isBusy, redactions, workflowName, taskDescription, removedLabels, streams, captureMetaById, keptCustomEvents]);
 
   const handleDownloadCleaned = useCallback(async () => {
     setDownloadError(null);

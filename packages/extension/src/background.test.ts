@@ -616,4 +616,350 @@ describe("automatic screenshots and password guard", () => {
 
     expect(env.addCapture).toHaveBeenCalledTimes(40);
   });
+
+  it("finding 1: stopRecording times out hung pre-stop screenshot at 1500ms and discards late save", async () => {
+    vi.useFakeTimers();
+    const rec = makeActiveRec("rec-stop-hang");
+    const env = await setupBackground({ activeRec: rec });
+    await vi.advanceTimersByTimeAsync(10);
+
+    const captureGate = deferred<string>();
+    env.captureVisibleTab.mockImplementationOnce(() => captureGate.promise);
+
+    let stopDone = false;
+    const stopPromise = sendRuntime(env, { type: "TEACHONCE_STOP" }).then((r) => {
+      stopDone = true;
+      return r;
+    });
+
+    await vi.advanceTimersByTimeAsync(1490);
+    expect(stopDone).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(20);
+    const res = (await stopPromise) as { ok: boolean };
+    expect(res.ok).toBe(true);
+    expect(env.activeRec).toBeUndefined();
+
+    // Even if captureVisibleTab eventually resolves after timeout, nothing is saved.
+    captureGate.resolve("data:image/jpeg;base64,LATE");
+    await vi.advanceTimersByTimeAsync(50);
+    expect(env.addCapture).not.toHaveBeenCalled();
+  });
+
+  it("finding 1: overlay hiding races requestAnimationFrame with a 100ms timer", async () => {
+    vi.useFakeTimers();
+    const rec = makeActiveRec("rec-overlay-raf");
+    const env = await setupBackground({ activeRec: rec });
+    await vi.advanceTimersByTimeAsync(10);
+
+    let capturedHideFn: ((vis: boolean) => Promise<void>) | undefined;
+    env.executeScript.mockImplementation(async (opts: { args?: unknown[]; func: (vis: boolean) => Promise<void> }) => {
+      if (Array.isArray(opts.args) && opts.args[0] === false) {
+        capturedHideFn = opts.func;
+      }
+      return [{ result: { hasPassword: false, opaqueVisibleIframes: 0 } }];
+    });
+
+    await sendRuntime(
+      env,
+      { type: "TEACHONCE_CAPTURE" },
+      { tab: { id: 1, windowId: 1, url: "https://app.test/" } as chrome.tabs.Tab },
+    );
+
+    expect(capturedHideFn).toBeDefined();
+
+    // Simulate a stuck rAF that never fires, and a minimal document stub.
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    const prevRaf = (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame;
+    (globalThis as { document?: unknown }).document = { getElementById: () => null };
+    (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame = () => 1;
+    try {
+      let resolved = false;
+      const p = capturedHideFn!(false).then(() => {
+        resolved = true;
+      });
+      await vi.advanceTimersByTimeAsync(99);
+      expect(resolved).toBe(false);
+      await vi.advanceTimersByTimeAsync(2);
+      await p;
+      expect(resolved).toBe(true);
+    } finally {
+      (globalThis as { document?: unknown }).document = prevDoc;
+      (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame = prevRaf;
+    }
+  });
+
+  it("finding 2: password check fails closed on missing frame result or empty results", async () => {
+    const rec = makeActiveRec("rec-pw-missing");
+    const env = await setupBackground({ activeRec: rec });
+    await vi.waitFor(() => expect(env.storageSet).toHaveBeenCalled());
+
+    env.executeScript.mockResolvedValueOnce([{ result: { hasPassword: false, opaqueVisibleIframes: 0 } }, { result: undefined }]);
+    const cap1 = (await sendRuntime(
+      env,
+      { type: "TEACHONCE_CAPTURE" },
+      { tab: { id: 1, windowId: 1, url: "https://app.test/" } as chrome.tabs.Tab },
+    )) as { ok?: boolean };
+    expect(cap1.ok).toBe(false);
+    expect(env.captureVisibleTab).not.toHaveBeenCalled();
+
+    env.executeScript.mockResolvedValueOnce([]);
+    const cap2 = (await sendRuntime(
+      env,
+      { type: "TEACHONCE_CAPTURE" },
+      { tab: { id: 1, windowId: 1, url: "https://app.test/" } as chrome.tabs.Tab },
+    )) as { ok?: boolean };
+    expect(cap2.ok).toBe(false);
+    expect(env.captureVisibleTab).not.toHaveBeenCalled();
+  });
+
+  it("finding 2: fails closed if a visible non-ad iframe returned no result, allows when frame answered", async () => {
+    const rec = makeActiveRec("rec-pw-iframe");
+    const env = await setupBackground({ activeRec: rec });
+    await vi.waitFor(() => expect(env.storageSet).toHaveBeenCalled());
+
+    // Only 1 frame returned, yet top frame reported 1 unchecked visible cross-origin iframe.
+    env.executeScript.mockResolvedValueOnce([{ result: { hasPassword: false, opaqueVisibleIframes: 1 } }]);
+    const blocked = (await sendRuntime(
+      env,
+      { type: "TEACHONCE_CAPTURE" },
+      { tab: { id: 1, windowId: 1, url: "https://app.test/" } as chrome.tabs.Tab },
+    )) as { ok?: boolean };
+    expect(blocked.ok).toBe(false);
+    expect(env.captureVisibleTab).not.toHaveBeenCalled();
+
+    // Both frames returned clean results -> allowed.
+    env.executeScript.mockResolvedValueOnce([
+      { result: { hasPassword: false, opaqueVisibleIframes: 1 } },
+      { result: { hasPassword: false, opaqueVisibleIframes: 0 } },
+    ]);
+    const allowed = (await sendRuntime(
+      env,
+      { type: "TEACHONCE_CAPTURE" },
+      { tab: { id: 1, windowId: 1, url: "https://app.test/" } as chrome.tabs.Tab },
+    )) as { ok?: boolean };
+    expect(allowed.ok).toBe(true);
+    expect(env.captureVisibleTab).toHaveBeenCalledTimes(1);
+  });
+
+  it("finding 2: injected password check walks open shadow roots and ignores ad iframes", async () => {
+    const rec = makeActiveRec("rec-pw-shadow");
+    const env = await setupBackground({ activeRec: rec });
+    await vi.waitFor(() => expect(env.storageSet).toHaveBeenCalled());
+
+    let pwCheckFn: (() => { hasPassword: boolean; opaqueVisibleIframes: number }) | undefined;
+    env.executeScript.mockImplementationOnce(async (opts: { func: () => { hasPassword: boolean; opaqueVisibleIframes: number } }) => {
+      pwCheckFn = opts.func;
+      return [{ result: { hasPassword: false, opaqueVisibleIframes: 0 } }];
+    });
+
+    await sendRuntime(
+      env,
+      { type: "TEACHONCE_CAPTURE" },
+      { tab: { id: 1, windowId: 1, url: "https://app.test/" } as chrome.tabs.Tab },
+    );
+    expect(pwCheckFn).toBeDefined();
+
+    // Minimal fake DOM with an open shadow root containing a visible password input and an ad iframe.
+    class FakeHTMLElement {
+      tagName: string;
+      shadowRoot: FakeShadowRoot | null = null;
+      attrs: Record<string, string>;
+      rect: { width: number; height: number };
+      constructor(tagName: string, attrs: Record<string, string> = {}, rect = { width: 200, height: 150 }) {
+        this.tagName = tagName;
+        this.attrs = attrs;
+        this.rect = rect;
+      }
+      getAttribute(k: string) {
+        return this.attrs[k] ?? null;
+      }
+      getBoundingClientRect() {
+        return this.rect;
+      }
+    }
+    class FakeIFrame extends FakeHTMLElement {
+      get contentDocument() {
+        throw new Error("cross-origin");
+      }
+    }
+    class FakeShadowRoot {
+      children: FakeHTMLElement[];
+      constructor(children: FakeHTMLElement[]) {
+        this.children = children;
+      }
+      querySelectorAll(sel: string) {
+        if (sel === "*") return this.children;
+        return this.children.filter((c) => c.tagName === "INPUT" && c.attrs.type === "password");
+      }
+    }
+
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    const prevWin = (globalThis as { window?: unknown }).window;
+    const prevHTMLElement = (globalThis as { HTMLElement?: unknown }).HTMLElement;
+    const prevHTMLIFrameElement = (globalThis as { HTMLIFrameElement?: unknown }).HTMLIFrameElement;
+
+    const hostWithPw = new FakeHTMLElement("DIV");
+    hostWithPw.shadowRoot = new FakeShadowRoot([new FakeHTMLElement("INPUT", { type: "password" }, { width: 120, height: 24 })]);
+    const adIframe = new FakeIFrame("IFRAME", { src: "https://securepubads.g.doubleclick.net/gampad/ads" }, { width: 300, height: 250 });
+
+    (globalThis as { HTMLElement?: unknown }).HTMLElement = FakeHTMLElement;
+    (globalThis as { HTMLIFrameElement?: unknown }).HTMLIFrameElement = FakeIFrame;
+    (globalThis as { window?: unknown }).window = {
+      getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1" }),
+    };
+
+    try {
+      (globalThis as { document?: unknown }).document = {
+        querySelectorAll: (sel: string) => (sel === "*" ? [hostWithPw, adIframe] : []),
+      };
+      expect(pwCheckFn!()).toEqual({ hasPassword: true, opaqueVisibleIframes: 0 });
+
+      // Remove password input: ad iframe should NOT increment opaqueVisibleIframes.
+      hostWithPw.shadowRoot = new FakeShadowRoot([]);
+      expect(pwCheckFn!()).toEqual({ hasPassword: false, opaqueVisibleIframes: 0 });
+
+      // Non-ad visible cross-origin iframe SHOULD increment opaqueVisibleIframes.
+      const loginIframe = new FakeIFrame("IFRAME", { src: "https://auth.example.com/login" }, { width: 400, height: 300 });
+      (globalThis as { document?: unknown }).document = {
+        querySelectorAll: (sel: string) => (sel === "*" ? [adIframe, loginIframe] : []),
+      };
+      expect(pwCheckFn!()).toEqual({ hasPassword: false, opaqueVisibleIframes: 1 });
+    } finally {
+      (globalThis as { document?: unknown }).document = prevDoc;
+      (globalThis as { window?: unknown }).window = prevWin;
+      (globalThis as { HTMLElement?: unknown }).HTMLElement = prevHTMLElement;
+      (globalThis as { HTMLIFrameElement?: unknown }).HTMLIFrameElement = prevHTMLIFrameElement;
+    }
+  });
+
+  it("finding 3: captureVisibleForTab requires windowId match and discards if tab deactivates during capture", async () => {
+    const rec = makeActiveRec("rec-win-check");
+    const env = await setupBackground({ activeRec: rec });
+    await vi.waitFor(() => expect(env.storageSet).toHaveBeenCalled());
+
+    // windowId mismatch before capture.
+    env.tabsGet.mockResolvedValueOnce({
+      id: 1,
+      windowId: 99,
+      url: "https://app.test/",
+      active: true,
+      width: 1280,
+      height: 720,
+    });
+    const mismatch = (await sendRuntime(
+      env,
+      { type: "TEACHONCE_CAPTURE" },
+      { tab: { id: 1, windowId: 1, url: "https://app.test/" } as chrome.tabs.Tab },
+    )) as { ok?: boolean };
+    expect(mismatch.ok).toBe(false);
+    expect(env.captureVisibleTab).not.toHaveBeenCalled();
+
+    // Tab becomes inactive while captureVisibleTab is running -> image discarded.
+    env.tabsGet
+      .mockResolvedValueOnce({
+        id: 1,
+        windowId: 1,
+        url: "https://app.test/",
+        active: true,
+        width: 1280,
+        height: 720,
+      })
+      .mockResolvedValueOnce({
+        id: 1,
+        windowId: 1,
+        url: "https://app.test/",
+        active: false,
+        width: 1280,
+        height: 720,
+      });
+    const switched = (await sendRuntime(
+      env,
+      { type: "TEACHONCE_CAPTURE" },
+      { tab: { id: 1, windowId: 1, url: "https://app.test/" } as chrome.tabs.Tab },
+    )) as { ok?: boolean };
+    expect(switched.ok).toBe(false);
+    expect(env.captureVisibleTab).toHaveBeenCalledTimes(1);
+    expect(env.addCapture).not.toHaveBeenCalled();
+  });
+
+  it("finding 4: capture mutex serializes concurrent manual and auto shots so visibility restore never races", async () => {
+    const rec = makeActiveRec("rec-mutex");
+    const env = await setupBackground({ activeRec: rec });
+    await vi.waitFor(() => expect(env.storageSet).toHaveBeenCalled());
+
+    const visOrder: boolean[] = [];
+    env.executeScript.mockImplementation(async (opts: { args?: unknown[] }) => {
+      if (Array.isArray(opts.args) && opts.args.length === 1) {
+        visOrder.push(Boolean(opts.args[0]));
+      }
+      return [{ result: { hasPassword: false, opaqueVisibleIframes: 0 } }];
+    });
+
+    const firstCapGate = deferred<string>();
+    env.captureVisibleTab
+      .mockImplementationOnce(() => firstCapGate.promise)
+      .mockResolvedValueOnce("data:image/jpeg;base64,BBBB");
+
+    // Start two manual captures concurrently (one via TEACHONCE_CAPTURE, one via TEACHONCE_CAPTURE_SHOT).
+    const p1 = sendRuntime(
+      env,
+      { type: "TEACHONCE_CAPTURE" },
+      { tab: { id: 1, windowId: 1, url: "https://app.test/" } as chrome.tabs.Tab },
+    );
+    const p2 = sendRuntime(
+      env,
+      { type: "TEACHONCE_CAPTURE_SHOT" },
+      { tab: { id: 1, windowId: 1, url: "https://app.test/" } as chrome.tabs.Tab },
+    );
+
+    await vi.waitFor(() => expect(visOrder).toEqual([false]));
+    firstCapGate.resolve("data:image/jpeg;base64,AAAA");
+    await Promise.all([p1, p2]);
+
+    // Strictly serialized: hide, show, hide, show.
+    expect(visOrder).toEqual([false, true, false, true]);
+  });
+
+  it("finding 5: manual shot does not save if recording stopped/discarded during capture", async () => {
+    const rec = makeActiveRec("rec-discard-race");
+    const env = await setupBackground({ activeRec: rec });
+    await vi.waitFor(() => expect(env.storageSet).toHaveBeenCalled());
+
+    const capGate = deferred<string>();
+    env.captureVisibleTab.mockImplementationOnce(() => capGate.promise);
+
+    const shotPromise = sendRuntime(
+      env,
+      { type: "TEACHONCE_CAPTURE" },
+      { tab: { id: 1, windowId: 1, url: "https://app.test/" } as chrome.tabs.Tab },
+    );
+
+    await vi.waitFor(() => expect(env.captureVisibleTab).toHaveBeenCalledTimes(1));
+
+    // Recording is no longer active when capture returns (e.g. stopped or switched).
+    env.getActiveRecording.mockResolvedValueOnce(undefined);
+    capGate.resolve("data:image/jpeg;base64,STALE");
+
+    const res = (await shotPromise) as { ok?: boolean };
+    expect(res.ok).toBe(false);
+    expect(env.addCapture).not.toHaveBeenCalled();
+  });
+
+  it("finding 6: discardRecording cleans up persisted removed-captures key", async () => {
+    const env = await setupBackground({
+      initialStorage: {
+        "teachonce:saved-session-id": "rec-disc",
+        "teachonce:removed-captures:rec-disc": ["c1", "c2"],
+      },
+    });
+    await vi.waitFor(() => expect(env.storageSet).toHaveBeenCalled());
+
+    const res = (await sendRuntime(env, {
+      type: "TEACHONCE_DISCARD_RECORDING",
+      sessionId: "rec-disc",
+    })) as { ok: boolean };
+    expect(res.ok).toBe(true);
+    expect(env.storage["teachonce:removed-captures:rec-disc"]).toBeUndefined();
+  });
 });

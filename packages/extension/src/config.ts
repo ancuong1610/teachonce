@@ -34,3 +34,10 @@ export const PREPARED_MESSAGE = "teachonce:prepared";
 
 /** Storage key for where the toolbar was moved to, one entry per site origin. */
 export const TOOLBAR_POSITION_KEY = "teachonce:toolbar-position";
+
+/** Storage key prefix holding removed screenshot ids per session in review. */
+export const REMOVED_CAPTURES_KEY_PREFIX = "teachonce:removed-captures:";
+
+export function removedCapturesStorageKey(sessionId: string): string {
+  return `${REMOVED_CAPTURES_KEY_PREFIX}${sessionId}`;
+}
