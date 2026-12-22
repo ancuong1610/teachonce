@@ -24,6 +24,7 @@ from teachonce_ai.drafting import (
     _to_draft_result,
     answer_questions,
     apply_trial_setup,
+    build_run_workflow,
     build_trial_workflow,
     create_draft,
     load_drafting_dependencies,
@@ -610,3 +611,167 @@ def test_user_may_type_a_wider_scope_deliberately():
         packet=packet, dependencies=deps,
     )
     assert "query" not in {q.id.split("_", 2)[2] for q in after.questions}
+
+
+def test_build_run_workflow_rejects_invalid_inputs_and_non_excel_drafts():
+    packet = _packet(None)
+    deps, _, _ = _deps(EMPTY)
+    unready = create_draft(packet, draft_id="draft_run_unready", dependencies=deps)
+    setup = _fake_setup()
+
+    with pytest.raises(DraftingError) as exc:
+        build_run_workflow(
+            unready, confirmation=_confirmation(), setup=setup, dependencies=deps
+        )
+    assert exc.value.code == "DRAFT_NOT_READY"
+
+    ready_deps, _, _ = _deps(DESCRIBED)
+    ready = _ready(ready_deps, draft_id="draft_run_invalid")
+
+    with pytest.raises(DraftingError) as exc:
+        build_run_workflow(
+            ready,
+            confirmation={
+                "confirmed": False,
+                "actorId": "user-review",
+                "confirmedAt": "2026-12-21T20:00:00Z",
+            },
+            setup=setup,
+            dependencies=ready_deps,
+        )
+    assert exc.value.code == "INVALID_CONFIRMATION"
+
+    missing_key = dict(setup)
+    del missing_key["labelId"]
+    with pytest.raises(DraftingError) as exc:
+        build_run_workflow(
+            ready, confirmation=_confirmation(), setup=missing_key, dependencies=ready_deps
+        )
+    assert exc.value.code == "INVALID_SETUP"
+
+    extra_key = {**setup, "extra": "unexpected"}
+    with pytest.raises(DraftingError) as exc:
+        build_run_workflow(
+            ready, confirmation=_confirmation(), setup=extra_key, dependencies=ready_deps
+        )
+    assert exc.value.code == "INVALID_SETUP"
+
+    expr_setup = {**setup, "workbookId": "={{ $json.id }}"}
+    with pytest.raises(DraftingError) as exc:
+        build_run_workflow(
+            ready, confirmation=_confirmation(), setup=expr_setup, dependencies=ready_deps
+        )
+    assert exc.value.code == "INVALID_SETUP"
+
+    # Non-gmail-to-excel task refused
+    other_task_deps = replace(ready_deps, task="gmail-to-sheets")
+    with pytest.raises(DraftingError) as exc:
+        build_run_workflow(
+            ready, confirmation=_confirmation(), setup=setup, dependencies=other_task_deps
+        )
+    assert exc.value.code == "UNSUPPORTED_TASK"
+
+    # Non-gmail-to-excel draft steps refused even with gmail-to-excel deps
+    wrong_step = ready.workflow_draft.steps[0].model_copy(
+        update={"capability": "google_sheets.append_rows"}
+    )
+    wrong_draft = ready.model_copy(
+        update={
+            "workflow_draft": ready.workflow_draft.model_copy(
+                update={"steps": [wrong_step, *ready.workflow_draft.steps[1:]]}
+            )
+        }
+    )
+    with pytest.raises(DraftingError) as exc:
+        build_run_workflow(
+            wrong_draft, confirmation=_confirmation(), setup=setup, dependencies=ready_deps
+        )
+    assert exc.value.code == "UNSUPPORTED_TASK"
+
+
+def test_build_run_workflow_returns_inactive_configured_workflow_and_order():
+    deps, model, _ = _deps(DESCRIBED)
+    packet = _packet()
+    ready = _ready(deps, packet=packet, draft_id="draft_run_ok")
+    confirmed_send_to = next(
+        field.value
+        for step in ready.workflow_draft.steps
+        if step.capability == "gmail.send_message"
+        for field in step.config
+        if field.field_path == "sendTo"
+    )
+    setup = _fake_setup()
+
+    workflow = build_run_workflow(
+        ready, confirmation=_confirmation(), setup=setup, dependencies=deps
+    )
+    assert len(model.calls) == 1
+    assert workflow["active"] is False
+
+    nodes = workflow["nodes"]
+    triggers = [n for n in nodes if "trigger" in n["type"].lower()]
+    assert len(triggers) == 1
+    assert triggers[0]["type"] == "n8n-nodes-base.manualTrigger"
+    assert all(not n.get("disabled", False) for n in nodes)
+
+    credential_ids = {
+        cred["id"]
+        for node in nodes
+        for cred in node.get("credentials", {}).values()
+    }
+    assert credential_ids == {setup["gmailCredentialId"], setup["excelCredentialId"]}
+
+    excel_node = next(n for n in nodes if n["type"] == "n8n-nodes-base.microsoftExcel")
+    assert excel_node["parameters"]["workbook"] == {
+        "__rl": True,
+        "mode": "id",
+        "value": setup["workbookId"],
+    }
+    assert excel_node["parameters"]["worksheet"] == {
+        "__rl": True,
+        "mode": "id",
+        "value": setup["worksheetId"],
+    }
+
+    search_node = next(
+        n for n in nodes if n["parameters"].get("operation") == "getAll"
+    )
+    map_node = next(n for n in nodes if n["type"] == "n8n-nodes-base.set")
+    mark_node = next(
+        n for n in nodes if n["parameters"].get("operation") == "addLabels"
+    )
+    send_node = next(
+        n for n in nodes if n["parameters"].get("operation") == "send"
+    )
+
+    assert mark_node["parameters"]["labelIds"] == [setup["labelId"]]
+    assert send_node["parameters"]["sendTo"] == confirmed_send_to
+    # Summary email runs once per workflow execution, not once per email row.
+    assert send_node.get("executeOnce") is True
+    # Live run email search limit is fixed to 50 with no returnAll parameter set.
+    assert search_node["parameters"]["limit"] == 50
+    assert "returnAll" not in search_node["parameters"]
+
+    # Check connection ordering:
+    # Under executionOrder "v1", Search fans out to sibling branch 0 (Map -> Append, y=0)
+    # before sibling branch 1 (Mark -> Send, y=240), and the edge list is sorted by (y, x).
+    assert workflow["settings"]["executionOrder"] == "v1"
+    connections = workflow["connections"]
+
+    def targets(node: dict) -> list[str]:
+        return [
+            edge["node"]
+            for group in connections.get(node["name"], {}).get("main", [])
+            for edge in group
+        ]
+
+    assert targets(triggers[0]) == [search_node["name"]]
+    assert targets(search_node) == [map_node["name"], mark_node["name"]]
+    assert targets(map_node) == [excel_node["name"]]
+    assert targets(excel_node) == []
+    assert targets(mark_node) == [send_node["name"]]
+    assert targets(send_node) == []
+
+    # Branch 0 (map -> append) runs at a strictly smaller y coordinate than branch 1 (mark -> send).
+    assert map_node["position"][1] < mark_node["position"][1]
+    assert excel_node["position"][1] < mark_node["position"][1]
