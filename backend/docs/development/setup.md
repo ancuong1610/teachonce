@@ -47,10 +47,9 @@ The environment file must not be committed. Local development values should poin
 
 ```dotenv
 MONGODB_URI=mongodb://admin:password@localhost:27017/?authSource=admin
-MINIO_ENDPOINT=localhost:9000
 ```
 
-When the backend runs inside Docker Compose, the Compose file overrides these endpoints with the service names `mongodb` and `minio`.
+When the backend runs inside Docker Compose, the Compose file overrides this endpoint with the service name `mongodb`.
 
 Never use local development credentials in staging or production.
 
@@ -62,11 +61,11 @@ Install application and development dependencies from the lock file:
 poetry install --with dev --no-root
 ```
 
-Start MongoDB and MinIO first:
+Start MongoDB first:
 
 ```bash
 cd ..
-docker compose up -d mongodb minio
+docker compose up -d mongodb
 cd backend
 ```
 
@@ -116,19 +115,11 @@ The local endpoints are:
 | --- | --- |
 | Backend | `http://localhost:8000` |
 | MongoDB | `mongodb://localhost:27017` |
-| MinIO API | `http://localhost:9000` |
-| MinIO Console | `http://localhost:9001` |
 
 Stop the stack while preserving local data:
 
 ```bash
 docker compose down
-```
-
-Stop the stack and delete local MongoDB and MinIO data:
-
-```bash
-docker compose down -v
 ```
 
 ## Verify the Setup
@@ -149,13 +140,6 @@ Check MongoDB:
 
 ```bash
 docker compose exec mongodb mongosh --username admin --password password --authenticationDatabase admin --eval "db.runCommand({ ping: 1 })"
-```
-
-Open the MinIO Console at `http://localhost:9001`:
-
-```text
-Username: minioadmin
-Password: minioadmin
 ```
 
 ## Dependency Changes
@@ -181,16 +165,16 @@ poetry env info
 
 ### Port already in use
 
-Check whether ports `8000`, `9000`, `9001`, or `27017` are already occupied. Stop the conflicting service or update the host-side port mapping in `docker-compose.yaml`.
+Check whether ports `8000` or `27017` are already occupied. Stop the conflicting service or update the host-side port mapping in `docker-compose.yaml`.
 
 ### Backend cannot connect to storage
 
-Use `localhost` when the backend runs directly on the host. Use `mongodb` and `minio` when the backend runs inside Docker Compose.
+Use `localhost` when the backend runs directly on the host. Use `mongodb` when the backend runs inside Docker Compose.
 
 Confirm that the storage services are running:
 
 ```bash
-docker compose ps mongodb minio
+docker compose ps mongodb
 ```
 
 ### Changes are not visible in Docker

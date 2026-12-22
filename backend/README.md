@@ -39,5 +39,5 @@ From backend/ with Python 3.12:
     poetry install --no-root --with dev
     poetry run pytest -q
 
-See [local storage](docs/development/storage.md) for the development services.
+See [MongoDB development setup](docs/development/storage.md) for the development services.
 Use the same Compose project name for subsequent commands.
