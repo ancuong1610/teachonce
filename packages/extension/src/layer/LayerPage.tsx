@@ -41,6 +41,8 @@ export function LayerPage() {
   const [activeCaptureId, setActiveCaptureId] = useState<string | null>(null);
   const [mode, setMode] = useState<InspectorMode>("editing");
   const sessionIdRef = useRef<string | null>(null);
+  /* The description as it was before typing, so Cancel can put it back. */
+  const captionBeforeRef = useRef<Record<string, string>>({});
   const initializedRef = useRef(false);
   const closingRef = useRef(false);
 
@@ -233,6 +235,14 @@ export function LayerPage() {
     [session, activeCapture, closeLayer],
   );
 
+  const discardAndClose = async () => {
+    const before = captionBeforeRef.current[activeCapture?.id ?? ""];
+    if (session && activeCapture && before !== undefined) {
+      await saveCaptureCaption(session.id, activeCapture.id, before).catch(() => undefined);
+    }
+    await closeLayer();
+  };
+
   if (!authorized || !session || !activeCapture || !phaseMeta) {
     return null;
   }
@@ -249,6 +259,7 @@ export function LayerPage() {
       mode={mode}
       caption={captions[activeCapture.id] ?? ""}
       onCaptionChange={(text) => {
+        captionBeforeRef.current[activeCapture.id] ??= captions[activeCapture.id] ?? "";
         setCaptions((prev) => ({ ...prev, [activeCapture.id]: text }));
         void saveCaptureCaption(session.id, activeCapture.id, text).catch(() =>
           window.alert("Could not save the description. Please type it again."),
@@ -275,8 +286,8 @@ export function LayerPage() {
             }
           : undefined
       }
-      onCancel={() => void closeLayer()}
-      onClose={() => void closeLayer()}
+      onCancel={() => void discardAndClose()}
+      onClose={() => void discardAndClose()}
       onSave={(regions) => void handleSave(regions)}
     />
   );

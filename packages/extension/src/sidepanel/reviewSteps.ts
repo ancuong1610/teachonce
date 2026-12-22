@@ -47,7 +47,7 @@ export function addStep(
   id: string,
   endedAt: number,
 ): PhaseMarker[] {
-  const at = steps[index + 1]?.at ?? endedAt;
+  const at = steps[index + 1]?.at ?? Math.max(endedAt, steps[steps.length - 1]?.at ?? 0);
   const next = [...steps];
   next.splice(index + 1, 0, { id, at, title: "New step" });
   return next;

@@ -77,6 +77,8 @@ export async function prepareCleanedSessionForSend(params: {
   fallbackRemovedLabels: Iterable<string>;
   fallbackRemovedCaptureIds: ReadonlySet<string>;
   reviewedAt?: number;
+  /** The steps on screen, in case the last step edit is not stored yet. */
+  fallbackSteps?: PhaseMarker[];
 }): Promise<{ cleaned: RecordedSession; jsonBytes: number }> {
   const { session, streams, captureMetaById, customEvents } = params;
   const [persistedDraft, persistedRemoved] = await Promise.all([
@@ -88,7 +90,7 @@ export async function prepareCleanedSessionForSend(params: {
     ...persistedRemoved,
     ...params.fallbackRemovedCaptureIds,
   ]);
-  const steps = persistedDraft.steps;
+  const steps = params.fallbackSteps ?? persistedDraft.steps;
   const captions = persistedDraft.captions ?? {};
   let keptCaptures = session.captures.filter((c) => !removedIds.has(c.id));
   let keptCustomEvents = filterRemovedCaptureEvents(customEvents, removedIds);
@@ -117,6 +119,8 @@ export async function prepareCleanedSessionForSend(params: {
     ...session,
     workflowName,
     phases: steps ?? session.phases,
+    /* A screenshot taken at Stop can push a moved step 1 ms past the end. */
+    endedAt: Math.max(session.endedAt, ...(steps ?? []).map((s) => s.at)),
     captures: keptCaptures,
   };
 
@@ -271,9 +275,20 @@ export function useReview(sessionId: string | null, enabled: boolean) {
       }
       if (changes[draftKey]) {
         const nextDraft = changes[draftKey].newValue as ReviewDraft | undefined;
-        setRedactions(nextDraft?.redactions ?? {});
-        setSteps(nextDraft?.steps);
-        setRemovedLabels(new Set(nextDraft?.removedLabels ?? []));
+        /* Keep the old value when unchanged: typing a caption must not
+           re-inspect every screenshot. */
+        const keep =
+          <T,>(next: T) =>
+          (prev: T) =>
+            JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
+        setRedactions(keep(nextDraft?.redactions ?? {}));
+        setSteps(keep(nextDraft?.steps));
+        const labels = nextDraft?.removedLabels ?? [];
+        setRemovedLabels((prev) =>
+          labels.length === prev.size && labels.every((l) => prev.has(l))
+            ? prev
+            : new Set(labels),
+        );
         if (typeof nextDraft?.workflowName === "string") {
           setWorkflowNameState(nextDraft.workflowName);
         }
@@ -475,11 +490,12 @@ export function useReview(sessionId: string | null, enabled: boolean) {
       const next = edit(session.phases);
       if (next === session.phases) return;
       setSteps(next);
-      void patchReviewDraft(sessionId, { steps: next }).catch(() =>
-        setCleanError("Could not save the step change. Please try again."),
-      );
+      void patchReviewDraft(sessionId, { steps: next }).catch(() => {
+        setSteps(steps);
+        setCleanError("Could not save the step change. Please try again.");
+      });
     },
-    [session, sessionId],
+    [session, sessionId, steps],
   );
 
   const handleMoveCapture = useCallback(
@@ -515,7 +531,8 @@ export function useReview(sessionId: string | null, enabled: boolean) {
     let cleaned: RecordedSession;
     try {
       const prepared = await prepareCleanedSessionForSend({
-        session,
+        session: recorded ?? session,
+        fallbackSteps: steps,
         streams,
         captureMetaById,
         customEvents,
@@ -592,6 +609,8 @@ export function useReview(sessionId: string | null, enabled: boolean) {
     }
   }, [
     session,
+    recorded,
+    steps,
     isBusy,
     streams,
     captureMetaById,
