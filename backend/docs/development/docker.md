@@ -75,7 +75,11 @@ Do not use `localhost` for these values from inside the backend container. In a 
 
 ### MongoDB
 
-MongoDB uses the `mongo:8.0.29` image and stores data in the `mongodb_data` Docker volume.
+MongoDB uses the `mongo:7.0.50` image and stores data in the `mongodb7_data` Docker volume.
+
+MongoDB 8.0.29 and 8.0.40 refuse to start on Linux kernels up to 7.0.13, which Docker Desktop ships at the moment ([SERVER-121912](https://jira.mongodb.org/browse/SERVER-121912)). Version 7.0 cannot read data written by 8.0, so it has its own new volume.
+
+An older `mongodb_data` volume from version 8.0 is left untouched. To keep its content, run `mongodump` against it with a MongoDB 8.0 container on a machine where that version still starts. Whether such a dump can be restored into 7.0 has not been tested.
 
 Development credentials:
 

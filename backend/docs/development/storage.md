@@ -55,7 +55,7 @@ From the backend container, use the Compose service name instead of `localhost`:
 mongodb://admin:password@mongodb:27017/?authSource=admin
 ```
 
-The MongoDB data is stored in the `mongodb_data` Docker volume.
+The MongoDB data is stored in the `mongodb7_data` Docker volume.
 
 Check the database connection:
 
