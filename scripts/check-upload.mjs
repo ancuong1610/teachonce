@@ -611,6 +611,11 @@ try {
   const iframeBoxAfterResize = await targetPage.locator("#child-frame").boundingBox();
   const vpAfterResize = targetPage.viewportSize();
 
+  /* Screenshots are skipped while a password field is visible, so hide it. */
+  await targetPage.locator("#pw").evaluate((el) => { el.style.display = "none"; });
+  await targetPage.bringToFront();
+  await targetPage.waitForTimeout(600);
+
   // Trigger capture via background command.
   await panelPage.evaluate(() =>
     chrome.runtime.sendMessage({ type: "TEACHONCE_CAPTURE" }),
