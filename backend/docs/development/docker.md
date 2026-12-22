@@ -4,7 +4,6 @@ The backend can run either directly with Python or as part of the Docker Compose
 
 - FastAPI backend.
 - MongoDB.
-- MinIO.
 
 The Compose file is located at `docker-compose.yaml` in the repository root.
 
@@ -41,8 +40,6 @@ Expected local endpoints:
 | --- | --- |
 | Backend | `http://localhost:8000` |
 | MongoDB | `mongodb://localhost:27017` |
-| MinIO API | `http://localhost:9000` |
-| MinIO Console | `http://localhost:9001` |
 
 ## Backend Image
 
@@ -62,7 +59,7 @@ Build the image without starting the stack:
 docker build --tag teachonce-backend:local --file backend/Dockerfile backend
 ```
 
-Run the image manually only when MongoDB and MinIO are reachable from the container network. For normal local development, use Docker Compose.
+Run the image manually only when MongoDB is reachable from the container network. For normal local development, use Docker Compose.
 
 ## Docker Compose Services
 
@@ -72,14 +69,17 @@ The backend is built with the `backend` directory as its build context. Inside t
 
 ```text
 MONGODB_URI=mongodb://admin:password@mongodb:27017/?authSource=admin
-MINIO_ENDPOINT=minio:9000
 ```
 
 Do not use `localhost` for these values from inside the backend container. In a container, `localhost` refers to the backend container itself.
 
 ### MongoDB
 
-MongoDB uses the `mongo:8.0.29` image and stores data in the `mongodb_data` Docker volume.
+MongoDB uses the `mongo:7.0.50` image and stores data in the `mongodb7_data` Docker volume.
+
+MongoDB 8.0.29 and 8.0.40 refuse to start on Linux kernels up to 7.0.13, which Docker Desktop ships at the moment ([SERVER-121912](https://jira.mongodb.org/browse/SERVER-121912)). Version 7.0 cannot read data written by 8.0, so it has its own new volume.
+
+An older `mongodb_data` volume from version 8.0 is left untouched. To keep its content, run `mongodump` against it with a MongoDB 8.0 container on a machine where that version still starts. Whether such a dump can be restored into 7.0 has not been tested.
 
 Development credentials:
 
@@ -87,19 +87,6 @@ Development credentials:
 Username: admin
 Password: password
 ```
-
-### MinIO
-
-MinIO uses the `minio/minio:latest` image and stores data in the `minio_data` Docker volume.
-
-Development console credentials:
-
-```text
-Username: minioadmin
-Password: minioadmin
-```
-
-The MinIO API is available on port `9000`; the web console is available on port `9001`.
 
 ## Logs and Shell Access
 
@@ -114,7 +101,6 @@ View logs for one service:
 ```bash
 docker compose logs -f backend
 docker compose logs -f mongodb
-docker compose logs -f minio
 ```
 
 Open a shell in the backend container:
@@ -137,21 +123,13 @@ Stop containers while keeping volumes:
 docker compose down
 ```
 
-Stop containers and delete all local storage data:
-
-```bash
-docker compose down -v
-```
-
-The `-v` option permanently deletes the `mongodb_data` and `minio_data` volumes.
-
 ## Troubleshooting
 
 ### Port already in use
 
 Check which process is using the port, or change the host-side port mapping in `docker-compose.yaml`. Keep the container-side port unchanged unless the application configuration is changed as well.
 
-### Backend cannot connect to MongoDB or MinIO
+### Backend cannot connect to MongoDB
 
 Confirm that all services are running:
 
@@ -159,7 +137,7 @@ Confirm that all services are running:
 docker compose ps
 ```
 
-Use `mongodb` and `minio` as hostnames from the backend container. Use `localhost` only for applications running directly on the host.
+Use `mongodb` as the hostname from the backend container. Use `localhost` only for applications running directly on the host.
 
 ### Backend changes are not visible
 
@@ -168,17 +146,6 @@ Rebuild the image and recreate the backend container:
 ```bash
 docker compose up -d --build --force-recreate backend
 ```
-
-### Storage data needs to be reset
-
-Remove the Compose volumes and start again:
-
-```bash
-docker compose down -v
-docker compose up -d --build
-```
-
-Do not use this command if the local data is still needed.
 
 ## Security Notes
 

@@ -11,7 +11,6 @@ from app.trial_runner import (
 
 class Settings(BaseSettings):
     mongodb_uri: str = "mongodb://localhost:27017"
-    minio_endpoint: str = "localhost:9000"
     draft_provider: str = Field(
         default="unavailable",
         validation_alias=AliasChoices("TEACHONCE_DRAFT_PROVIDER", "draft_provider"),

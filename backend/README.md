@@ -50,7 +50,7 @@ commands above:
 The back end's pydantic (locked at 2.13.x) satisfies the AI package's
 `>=2.9,<2.14` range; keep it below 2.14 until `ai/pyproject.toml` is raised.
 
-See [local storage](docs/development/storage.md) for the development services.
+See [MongoDB development setup](docs/development/storage.md) for the development services.
 Use the same Compose project name for subsequent commands.
 
 ## Preview an interaction packet
