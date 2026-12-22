@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import copy
+import errno
+import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import tempfile
 import threading
+import time
 import uuid
 from collections.abc import Callable, Mapping
 from contextlib import contextmanager
@@ -16,6 +20,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+try:
+    import fcntl
+except ImportError:
+    # Windows does not provide fcntl; msvcrt.locking is byte-range based and
+    # unreliable for indefinite blocking waits, so fall back to the thread lock.
+    fcntl = None  # type: ignore[assignment]
 
 TRIAL_GMAIL_SEARCH_LIMIT = 5
 # The n8n server in the container holds 5679, so `n8n execute` needs its own broker port.
@@ -101,6 +112,21 @@ def max_trial_duration_seconds(trial_timeout_seconds: int) -> int:
     return (2 * SETUP_TIMEOUT_SECONDS) + (2 * trial_timeout_seconds) + CLEANUP_TIMEOUT_SECONDS
 
 
+def max_live_duration_seconds(
+    live_timeout_seconds: int,
+    *,
+    lock_wait_seconds: int = 0,
+) -> int:
+    """Return the upper bound (seconds) for one complete live run."""
+    return (
+        lock_wait_seconds
+        + (2 * SETUP_TIMEOUT_SECONDS)
+        + (2 * live_timeout_seconds)
+        + CONTAINER_KILL_GRACE_SECONDS
+        + CLEANUP_TIMEOUT_SECONDS
+    )
+
+
 def container_timeout_seconds(host_timeout_seconds: int) -> int:
     """Return a container-side `timeout` such that inner + kill grace < host timeout."""
     if isinstance(host_timeout_seconds, bool) or host_timeout_seconds < MIN_TRIAL_TIMEOUT_SECONDS:
@@ -136,6 +162,18 @@ class TrialExecutionResult:
     unconfirmed: bool = False
 
 
+@dataclass(frozen=True)
+class DockerExecutionResult:
+    """Raw outcome of importing and executing one workflow inside an n8n container."""
+
+    stage: Literal["lock", "setup", "import", "execute"]
+    status: Literal["ok", "lock_busy", "failed", "timeout"]
+    returncode: int | None = None
+    stdout: str = ""
+    stderr: str = ""
+
+
+LOCK_POLL_INTERVAL_SECONDS = 0.05
 _locks_guard = threading.Lock()
 _container_locks: dict[str, threading.Lock] = {}
 _active_drafts: set[str] = set()
@@ -148,6 +186,116 @@ def _get_container_lock(container: str) -> threading.Lock:
             lock = threading.Lock()
             _container_locks[container] = lock
         return lock
+
+
+def _container_lock_dir() -> str:
+    uid = os.getuid() if hasattr(os, "getuid") else None
+    name = f"teachonce-locks-{uid}" if uid is not None else "teachonce-locks"
+    return os.path.join(tempfile.gettempdir(), name)
+
+
+def _container_lock_path(container: str) -> str:
+    digest = hashlib.sha256(container.encode("utf-8")).hexdigest()
+    return os.path.join(_container_lock_dir(), f"container-{digest}.lock")
+
+
+def _ensure_secure_lock_dir(lock_dir: str) -> None:
+    try:
+        os.mkdir(lock_dir, 0o700)
+    except FileExistsError:
+        pass
+    try:
+        st = os.lstat(lock_dir)
+    except OSError:
+        raise TrialSafetyError("unsafe_lock_directory") from None
+    if not stat.S_ISDIR(st.st_mode):
+        raise TrialSafetyError("unsafe_lock_directory")
+    if hasattr(os, "getuid") and st.st_uid != os.getuid():
+        raise TrialSafetyError("unsafe_lock_directory")
+    if (st.st_mode & 0o077) != 0:
+        raise TrialSafetyError("unsafe_lock_directory")
+
+
+def _open_container_lock_file(lock_path: str) -> int:
+    _ensure_secure_lock_dir(os.path.dirname(lock_path))
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(lock_path, flags, 0o600)
+    except OSError:
+        raise TrialSafetyError("unsafe_lock_file") from None
+    try:
+        fst = os.fstat(fd)
+        if not stat.S_ISREG(fst.st_mode):
+            raise TrialSafetyError("unsafe_lock_file")
+        if hasattr(os, "getuid") and fst.st_uid != os.getuid():
+            raise TrialSafetyError("unsafe_lock_file")
+        if (fst.st_mode & 0o022) != 0:
+            raise TrialSafetyError("unsafe_lock_file")
+        return fd
+    except Exception:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        raise
+
+
+def _try_flock(fd: int, deadline: float | None) -> bool:
+    assert fcntl is not None
+    if deadline is None:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        return True
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except OSError as exc:
+            if exc.errno not in (errno.EAGAIN, errno.EACCES):
+                raise
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            time.sleep(min(LOCK_POLL_INTERVAL_SECONDS, remaining))
+
+
+@contextmanager
+def _acquire_container_lock(container: str, lock_timeout_seconds: float | None = None):
+    deadline = (
+        None
+        if lock_timeout_seconds is None
+        else time.monotonic() + max(0.0, lock_timeout_seconds)
+    )
+    container_lock = _get_container_lock(container)
+    if deadline is None:
+        acquired = container_lock.acquire()
+    else:
+        acquired = container_lock.acquire(timeout=max(0.0, deadline - time.monotonic()))
+    if not acquired:
+        yield False
+        return
+
+    fd: int | None = None
+    try:
+        if fcntl is not None:
+            fd = _open_container_lock_file(_container_lock_path(container))
+            if not _try_flock(fd, deadline):
+                os.close(fd)
+                fd = None
+                yield False
+                return
+        yield True
+    finally:
+        if fd is not None:
+            try:
+                if fcntl is not None:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        container_lock.release()
 
 
 @contextmanager
@@ -728,6 +876,153 @@ def _parse_execution_result(
     )
 
 
+def execute_workflow_in_container(
+    workflow: Mapping[str, Any],
+    *,
+    container: str,
+    workflow_id: str,
+    timeout_seconds: int,
+    runner: CommandRunner | None = None,
+    lock_timeout_seconds: float | None = None,
+    temp_prefix: str = "teachonce-trial",
+) -> DockerExecutionResult:
+    """Lock, copy, chown, import, execute, and clean up one workflow in an n8n container."""
+    validate_container_name(container)
+    if isinstance(timeout_seconds, bool) or timeout_seconds < MIN_TRIAL_TIMEOUT_SECONDS:
+        raise TrialSafetyError("invalid_timeout")
+
+    cmd_runner = runner or _default_run_command
+    inner_timeout = container_timeout_seconds(timeout_seconds)
+
+    with _acquire_container_lock(container, lock_timeout_seconds) as acquired:
+        if not acquired:
+            return DockerExecutionResult(stage="lock", status="lock_busy")
+
+        stage: Literal["setup", "import", "execute"] = "setup"
+        host_path: str | None = None
+        container_path = f"/tmp/{temp_prefix}-{uuid.uuid4().hex}.json"
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", suffix=".json", delete=False
+            ) as tmp:
+                json.dump(workflow, tmp, sort_keys=True, separators=(",", ":"))
+                host_path = tmp.name
+
+            cp_rc, _, _ = _invoke_command(
+                cmd_runner,
+                ["docker", "cp", host_path, f"{container}:{container_path}"],
+                timeout=SETUP_TIMEOUT_SECONDS,
+            )
+            if cp_rc != 0:
+                return DockerExecutionResult(stage="setup", status="failed", returncode=cp_rc)
+
+            chown_rc, _, _ = _invoke_command(
+                cmd_runner,
+                [
+                    "docker",
+                    "exec",
+                    "--user",
+                    "root",
+                    container,
+                    "chown",
+                    "node:node",
+                    container_path,
+                ],
+                timeout=SETUP_TIMEOUT_SECONDS,
+            )
+            if chown_rc != 0:
+                return DockerExecutionResult(stage="setup", status="failed", returncode=chown_rc)
+
+            stage = "import"
+            imp_rc, imp_out, imp_err = _invoke_command(
+                cmd_runner,
+                [
+                    "docker",
+                    "exec",
+                    container,
+                    "timeout",
+                    "-k",
+                    str(CONTAINER_KILL_GRACE_SECONDS),
+                    str(inner_timeout),
+                    "n8n",
+                    "import:workflow",
+                    f"--input={container_path}",
+                ],
+                timeout=timeout_seconds,
+            )
+            if imp_rc in _TIMEOUT_EXIT_CODES:
+                return DockerExecutionResult(
+                    stage="import",
+                    status="timeout",
+                    returncode=imp_rc,
+                    stdout=imp_out,
+                    stderr=imp_err,
+                )
+            if not _import_succeeded(imp_rc, imp_out, imp_err):
+                return DockerExecutionResult(
+                    stage="import",
+                    status="failed",
+                    returncode=imp_rc,
+                    stdout=imp_out,
+                    stderr=imp_err,
+                )
+
+            stage = "execute"
+            exec_rc, exec_out, exec_err = _invoke_command(
+                cmd_runner,
+                [
+                    "docker",
+                    "exec",
+                    "-e",
+                    f"N8N_RUNNERS_BROKER_PORT={TRIAL_RUNNERS_BROKER_PORT}",
+                    container,
+                    "timeout",
+                    "-k",
+                    str(CONTAINER_KILL_GRACE_SECONDS),
+                    str(inner_timeout),
+                    "n8n",
+                    "execute",
+                    f"--id={workflow_id}",
+                    "--rawOutput",
+                ],
+                timeout=timeout_seconds,
+            )
+            return DockerExecutionResult(
+                stage="execute",
+                status="ok",
+                returncode=exec_rc,
+                stdout=exec_out,
+                stderr=exec_err,
+            )
+        except subprocess.TimeoutExpired:
+            return DockerExecutionResult(stage=stage, status="timeout")
+        except OSError:
+            return DockerExecutionResult(stage=stage, status="failed")
+        finally:
+            if host_path is not None:
+                try:
+                    os.unlink(host_path)
+                except OSError:
+                    pass
+            try:
+                _invoke_command(
+                    cmd_runner,
+                    [
+                        "docker",
+                        "exec",
+                        "--user",
+                        "root",
+                        container,
+                        "rm",
+                        "-f",
+                        container_path,
+                    ],
+                    timeout=CLEANUP_TIMEOUT_SECONDS,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+
+
 def run_trial_workflow(
     workflow: Mapping[str, Any],
     *,
@@ -753,131 +1048,27 @@ def run_trial_workflow(
         expected_excel_credential_id=expected_excel_credential_id,
     )
     workflow_id = str(workflow["id"])
-    cmd_runner = runner or _default_run_command
-    inner_timeout = container_timeout_seconds(timeout_seconds)
 
-    container_lock = _get_container_lock(container)
     with _draft_guard(draft_id):
-        with container_lock:
-            host_path: str | None = None
-            container_path = f"/tmp/teachonce-trial-{uuid.uuid4().hex}.json"
-            try:
-                with tempfile.NamedTemporaryFile(
-                    mode="w", encoding="utf-8", suffix=".json", delete=False
-                ) as tmp:
-                    json.dump(workflow, tmp, sort_keys=True, separators=(",", ":"))
-                    host_path = tmp.name
+        result = execute_workflow_in_container(
+            workflow,
+            container=container,
+            workflow_id=workflow_id,
+            timeout_seconds=timeout_seconds,
+            runner=runner,
+            lock_timeout_seconds=None,
+            temp_prefix="teachonce-trial",
+        )
 
-                cp_rc, _, _ = _invoke_command(
-                    cmd_runner,
-                    ["docker", "cp", host_path, f"{container}:{container_path}"],
-                    timeout=SETUP_TIMEOUT_SECONDS,
-                )
-                if cp_rc != 0:
-                    return TrialExecutionResult(
-                        status="failed",
-                        error_category="other",
-                    )
-
-                chown_rc, _, _ = _invoke_command(
-                    cmd_runner,
-                    [
-                        "docker",
-                        "exec",
-                        "--user",
-                        "root",
-                        container,
-                        "chown",
-                        "node:node",
-                        container_path,
-                    ],
-                    timeout=SETUP_TIMEOUT_SECONDS,
-                )
-                if chown_rc != 0:
-                    return TrialExecutionResult(
-                        status="failed",
-                        error_category="other",
-                    )
-
-                imp_rc, imp_out, imp_err = _invoke_command(
-                    cmd_runner,
-                    [
-                        "docker",
-                        "exec",
-                        container,
-                        "timeout",
-                        "-k",
-                        str(CONTAINER_KILL_GRACE_SECONDS),
-                        str(inner_timeout),
-                        "n8n",
-                        "import:workflow",
-                        f"--input={container_path}",
-                    ],
-                    timeout=timeout_seconds,
-                )
-                if imp_rc in _TIMEOUT_EXIT_CODES:
-                    return TrialExecutionResult(
-                        status="timeout",
-                        error_category="timeout",
-                        unconfirmed=True,
-                    )
-                if not _import_succeeded(imp_rc, imp_out, imp_err):
-                    return TrialExecutionResult(
-                        status="failed",
-                        error_category="other",
-                    )
-
-                exec_rc, exec_out, exec_err = _invoke_command(
-                    cmd_runner,
-                    [
-                        "docker",
-                        "exec",
-                        "-e",
-                        f"N8N_RUNNERS_BROKER_PORT={TRIAL_RUNNERS_BROKER_PORT}",
-                        container,
-                        "timeout",
-                        "-k",
-                        str(CONTAINER_KILL_GRACE_SECONDS),
-                        str(inner_timeout),
-                        "n8n",
-                        "execute",
-                        f"--id={workflow_id}",
-                        "--rawOutput",
-                    ],
-                    timeout=timeout_seconds,
-                )
-                return _parse_execution_result(workflow, exec_rc, exec_out, exec_err)
-            except subprocess.TimeoutExpired:
-                return TrialExecutionResult(
-                    status="timeout",
-                    error_category="timeout",
-                    unconfirmed=True,
-                )
-            except OSError:
-                return TrialExecutionResult(
-                    status="failed",
-                    error_category="other",
-                )
-            finally:
-                if host_path is not None:
-                    try:
-                        os.unlink(host_path)
-                    except OSError:
-                        pass
-                try:
-                    _invoke_command(
-                        cmd_runner,
-                        [
-                            "docker",
-                            "exec",
-                            "--user",
-                            "root",
-                            container,
-                            "rm",
-                            "-f",
-                            container_path,
-                        ],
-                        timeout=CLEANUP_TIMEOUT_SECONDS,
-                    )
-                except (OSError, subprocess.TimeoutExpired):
-                    pass
+    if result.status == "timeout":
+        return TrialExecutionResult(
+            status="timeout",
+            error_category="timeout",
+            unconfirmed=True,
+        )
+    if result.status != "ok" or result.returncode is None:
+        return TrialExecutionResult(
+            status="failed",
+            error_category="other",
+        )
+    return _parse_execution_result(workflow, result.returncode, result.stdout, result.stderr)

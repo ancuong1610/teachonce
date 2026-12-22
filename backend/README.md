@@ -136,5 +136,6 @@ status so it can be tried again later.
 
 ## Manual workflow runs
 
-See [manual runs](docs/runs.md) for the approved-revision API, connection
-evidence, live settings and recovery of an uncertain execution.
+See [manual runs](docs/runs.md) for the approved-revision API, live workflow
+validation and executor, failure email, `needsReview` / acknowledge recovery,
+skipped scheduled firings, connection evidence, and live settings.

@@ -321,6 +321,43 @@ def _map_execution_to_trial_result(
     )
 
 
+def restore_ai_draft(drafting: Any, state: dict[str, Any]) -> Any:
+    """Restore a persisted AI DraftResult from opaque provider state."""
+    if not isinstance(state, dict) or state.get("provider") != "ai":
+        raise DraftProviderError(
+            "draft_outdated",
+            "This draft is no longer valid. Start a new draft to try again.",
+        )
+    raw_draft = state.get("draft")
+    if not isinstance(raw_draft, str):
+        raise DraftProviderError(
+            "draft_outdated",
+            "This draft is no longer valid. Start a new draft to try again.",
+        )
+    try:
+        return drafting.DraftResult.model_validate_json(raw_draft)
+    except Exception:
+        raise DraftProviderError(
+            "draft_outdated",
+            "This draft is no longer valid. Start a new draft to try again.",
+        ) from None
+
+
+def extract_confirmed_send_to(ai_result: Any) -> str | None:
+    """Return the confirmed Gmail summary recipient from an AI DraftResult, if present."""
+    workflow_draft = getattr(ai_result, "workflow_draft", None)
+    steps = getattr(workflow_draft, "steps", None) or []
+    for step in steps:
+        if getattr(step, "capability", None) != "gmail.send_message":
+            continue
+        for field in getattr(step, "config", None) or []:
+            if getattr(field, "field_path", None) == "sendTo":
+                value = getattr(field, "value", None)
+                if isinstance(value, str) and value.strip() and not value.startswith("="):
+                    return value.strip()
+    return None
+
+
 class AiDraftProvider:
     """DraftProvider backed by teachonce_ai.drafting (enabled via TEACHONCE_DRAFT_PROVIDER=ai)."""
 
@@ -350,24 +387,7 @@ class AiDraftProvider:
         return _to_backend_draft_result(ai_result)
 
     def _restore_ai_draft(self, drafting: Any, state: dict[str, Any]) -> Any:
-        if not isinstance(state, dict) or state.get("provider") != "ai":
-            raise DraftProviderError(
-                "draft_outdated",
-                "This draft is no longer valid. Start a new draft to try again.",
-            )
-        raw_draft = state.get("draft")
-        if not isinstance(raw_draft, str):
-            raise DraftProviderError(
-                "draft_outdated",
-                "This draft is no longer valid. Start a new draft to try again.",
-            )
-        try:
-            return drafting.DraftResult.model_validate_json(raw_draft)
-        except Exception:
-            raise DraftProviderError(
-                "draft_outdated",
-                "This draft is no longer valid. Start a new draft to try again.",
-            ) from None
+        return restore_ai_draft(drafting, state)
 
     def answer_questions(
         self,

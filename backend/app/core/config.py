@@ -66,10 +66,9 @@ class Settings(BaseSettings):
     live_run_workbook_id: str = Field(default="", validation_alias="TEACHONCE_LIVE_RUN_WORKBOOK_ID")
     live_run_worksheet_id: str = Field(default="", validation_alias="TEACHONCE_LIVE_RUN_WORKSHEET_ID")
     live_run_label_id: str = Field(default="", validation_alias="TEACHONCE_LIVE_RUN_LABEL_ID")
-    live_run_notification_email: str = Field(default="", validation_alias="TEACHONCE_LIVE_RUN_NOTIFICATION_EMAIL")
     live_run_timeout_seconds: int = Field(
         default=300,
-        ge=1,
+        ge=MIN_TRIAL_TIMEOUT_SECONDS,
         le=3600,
         validation_alias="TEACHONCE_LIVE_RUN_TIMEOUT_SECONDS",
     )
