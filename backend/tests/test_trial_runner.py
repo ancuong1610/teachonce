@@ -1312,11 +1312,11 @@ def test_validate_rejects_empty_or_expression_expected_excel_ids(bad_id):
 
 
 def test_real_pipeline_workflow_passes_hardened_validation(monkeypatch):
-    PLAN_RESPONSE, DeterministicExcelModel, ExcelReviewMcp = _load_ai_test_helpers()
+    DESCRIBED, FakeIntentModel, ExcelReviewMcp = _load_ai_test_helpers()
     from teachonce_ai import drafting
 
     _configure_trial_settings(monkeypatch)
-    model = DeterministicExcelModel(_ready_plan(PLAN_RESPONSE))
+    model = FakeIntentModel(_ready_intent(DESCRIBED))
     deps = replace(drafting.load_drafting_dependencies("gmail-to-excel", model=model), mcp=ExcelReviewMcp())
     runner = FakeDockerRunner({"returncode": 0, "stdout": "", "stderr": ""})
     provider = ai_provider.AiDraftProvider(dependencies=deps, trial_runner=runner)
@@ -1325,7 +1325,7 @@ def test_real_pipeline_workflow_passes_hardened_validation(monkeypatch):
     from app.recordings import RecordedSession
 
     packet = build_packet(RecordedSession.model_validate(_make_approved_session()), RECORDING_ID)
-    draft_res = provider.create_draft(packet, draft_id="draft_real_validate")
+    draft_res = _ready_state_via_provider(provider, packet, "draft_real_validate")
     provider.run_trial(draft_res.state, confirmation={"confirmed": True})
 
     assert runner.captured_workflows, "workflow must reach import, i.e. pass validation"
