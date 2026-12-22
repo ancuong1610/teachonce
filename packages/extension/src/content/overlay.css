@@ -932,3 +932,8 @@
     filter: none;
   }
 }
+
+/* Narrow windows: wrap instead of clipping Record/Stop and Hide. */
+@media (max-width: 660px) {
+  .to-bar { flex-wrap: wrap; justify-content: center; height: auto; }
+}

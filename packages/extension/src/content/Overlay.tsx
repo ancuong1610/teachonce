@@ -439,6 +439,7 @@ export function Overlay() {
     !live &&
     !counting &&
     Boolean(savedSessionId) &&
+    sendState.phase !== "sending" &&
     !(sendState.phase === "sent" && sendState.sessionId === savedSessionId);
   const barWidth = live
     ? BAR_WIDTH_LIVE
