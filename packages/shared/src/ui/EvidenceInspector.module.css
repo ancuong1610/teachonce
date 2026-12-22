@@ -174,6 +174,19 @@
   object-fit: contain;
   -webkit-user-select: none;
   user-select: none;
+  pointer-events: none;
+}
+
+/* Fitted image rectangle inside .canvas so masks and pointer math match the
+   actual image pixels when object-fit: contain adds empty margins. */
+.stage {
+  position: absolute;
+  overflow: visible;
+  touch-action: none;
+}
+
+.stage[data-editing] {
+  cursor: crosshair;
 }
 
 /* Censor Selection / Active 133:392. Translucent while editing so you can see
@@ -186,9 +199,9 @@
   box-shadow: 0 3px 10px rgba(20, 26, 36, 0.3);
 }
 
-.canvas:not([data-editing]) .region {
+.stage:not([data-editing]) .region {
   border-color: transparent;
-  background: #14171c;
+  background: #000000;
   box-shadow: none;
 }
 

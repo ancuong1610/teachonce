@@ -1,20 +1,29 @@
 /** Where the dashboard is served. Change for a deployed build. */
 export const DASHBOARD_URL = "http://localhost:5173";
 
+/** Where the back-end API is served. Change for a deployed build. */
+export const BACKEND_URL = "http://localhost:8000";
+
 /** Origin form of DASHBOARD_URL, for content-script origin checks. */
 export const DASHBOARD_ORIGIN = new URL(DASHBOARD_URL).origin;
 
-/** Storage key holding the most recent recorded session (handoff payload). */
-export const SESSION_STORAGE_KEY = "teachonce:last-session";
+/** Storage key holding the id of the most recent saved recording in IndexedDB. */
+export const SAVED_SESSION_ID_KEY = "teachonce:saved-session-id";
 
-/** Storage key holding the live recorder state for the popup to read. */
+/** Storage key holding the cleaned recording ready to upload/download. */
+export const CLEANED_SESSION_STORAGE_KEY = "teachonce:cleaned-session";
+
+/** Storage key holding the live recorder state for the side panel to read. */
 export const STATE_STORAGE_KEY = "teachonce:recorder-state";
+
+/** Storage key holding the current/last send status and outcome. */
+export const SEND_STATE_STORAGE_KEY = "teachonce:send-state";
+
+/** Storage key holding a one-line notice for the side panel (e.g. limit reached). */
+export const NOTICE_STORAGE_KEY = "teachonce:recorder-notice";
 
 /** Storage key holding the on/off switch for the in-page recorder overlay. */
 export const ENABLED_STORAGE_KEY = "teachonce:enabled";
-
-/** postMessage tag the dashboard listens for. */
-export const HANDOFF_MESSAGE = "teachonce:handoff";
 
 /** Storage key for the workflow the dashboard set up but has not recorded yet. */
 export const PENDING_WORKFLOW_KEY = "teachonce:pending-workflow";

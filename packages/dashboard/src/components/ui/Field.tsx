@@ -2,12 +2,13 @@ import type {
   InputHTMLAttributes,
   ReactNode,
   SelectHTMLAttributes,
-  TextareaHTMLAttributes,
 } from "react";
 import { useId } from "react";
 
 import { Icon } from "@teachonce/shared";
 import styles from "./Field.module.css";
+
+export { TextAreaField, type TextAreaFieldProps } from "@teachonce/shared";
 
 /*
  * Figma page 02 — Text Input 16:62 (6 states), Textarea 17:57 (5 states, no
@@ -107,55 +108,6 @@ export function SelectField({
           {error ?? hint}
         </p>
       )}
-    </div>
-  );
-}
-
-export function TextAreaField({
-  label,
-  hint,
-  error,
-  className,
-  maxLength,
-  value,
-  disabled,
-  ...rest
-}: BaseProps & TextareaHTMLAttributes<HTMLTextAreaElement>) {
-  const id = useId();
-  const count = typeof value === "string" ? value.length : 0;
-  return (
-    <div className={styles.field} data-disabled={disabled ? "true" : undefined}>
-      {label ? (
-        <label className={styles.label} htmlFor={id}>
-          {label}
-        </label>
-      ) : null}
-      <textarea
-        id={id}
-        className={`${styles.control} ${styles.textarea} ${className ?? ""}`}
-        data-error={error ? "true" : undefined}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={hint || error ? `${id}-help` : undefined}
-        maxLength={maxLength}
-        value={value}
-        disabled={disabled}
-        {...rest}
-      />
-      <div className={styles.textareaFoot}>
-        {(error || hint) && (
-          <p
-            id={`${id}-help`}
-            className={`${styles.helper} ${error ? styles.helperError : ""}`}
-          >
-            {error ?? hint}
-          </p>
-        )}
-        {maxLength ? (
-          <span className={styles.counter}>
-            {count} / {maxLength}
-          </span>
-        ) : null}
-      </div>
     </div>
   );
 }

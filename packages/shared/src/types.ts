@@ -123,7 +123,7 @@ export interface LivePhase {
   title: string;
   captureCount: number;
   durationMs: number;
-  /** data-URI thumbnails, newest last. */
+  /** data-URI thumbnails, newest last. Empty when persisted in extension storage state (read from session instead). */
   thumbs: string[];
   /** Evidence for this phase has had a redaction burned into it. */
   redacted?: boolean;
@@ -147,6 +147,32 @@ export interface RecorderState {
   /** id of the phase currently being recorded into. */
   activePhaseId: string | null;
   workflowName: string;
+  /** Unique host names of documents included in this recording. */
+  hosts?: string[];
+}
+
+export interface RecordingStreamMeta {
+  streamId: string;
+  tabId: number;
+  frameId: number;
+  /** Top-page origin (`scheme://host[:port]`). */
+  topOrigin: string;
+  /** Host name of topOrigin, shown in the side panel. */
+  host: string;
+  /** True if the user made a trusted click or input in this document. */
+  interacted: boolean;
+  startedAt: number;
+}
+
+export interface RecordingStream {
+  meta: RecordingStreamMeta;
+  events: unknown[];
+}
+
+export interface CaptureFrameMetadata {
+  tabId: number;
+  /** Top-frame viewport dimensions at capture time, if known. */
+  viewport?: { width: number; height: number } | null;
 }
 
 /** A phase boundary the user marked with "Phase Cut" during recording. */
@@ -166,9 +192,32 @@ export interface CaptureMarker {
   thumb: string;
 }
 
+/** A rectangular redaction region stored as fractions (0..1) of the image. */
+export interface CensorRegion {
+  id: string;
+  /** All four are fractions of the displayed image, 0..1. */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** Maximum allowed length for `SessionReview.taskDescription`. */
+export const MAX_TASK_DESCRIPTION_LENGTH = 1000;
+
+/** User review confirmation agreed with the back end. */
+export interface SessionReview {
+  approved: true;
+  allowedForAI: true;
+  taskDescription?: string;
+  /** Unix epoch timestamp (ms) set when the user clicks Send on the review page. */
+  reviewedAt: number;
+}
+
 /**
- * The handoff payload written by the extension and read by the dashboard's
- * Phase review screen. `events` is the raw rrweb stream (see rrweb `eventWithTime`).
+ * The handoff payload written by the extension and sent to the back end after
+ * explicit user review. `events` is the rrweb stream (cleaned to an allowlist
+ * before leaving the browser).
  */
 export interface RecordedSession {
   id: string;
@@ -181,7 +230,34 @@ export interface RecordedSession {
   phases: PhaseMarker[];
   captures: CaptureMarker[];
   privacy: RecorderPrivacyOptions;
+  /** Present only after the user explicitly reviews and approves sending. */
+  review?: SessionReview;
 }
+
+export type UploadFailureReason =
+  | "http"
+  | "network"
+  | "timeout"
+  | "invalid_response"
+  | "not_reviewed"
+  | "session_mismatch";
+
+export type SendState =
+  | { phase: "idle" }
+  | { phase: "sending"; sessionId: string; startedAt: number }
+  | {
+      phase: "sent";
+      sessionId: string;
+      handoffUrl: string;
+      outcome: { kind: "uploaded"; recordingId: string };
+    }
+  | {
+      phase: "failed";
+      sessionId?: string;
+      reason?: UploadFailureReason;
+      status?: number;
+      error: string;
+    };
 
 export interface RecorderPrivacyOptions {
   maskAllInputs: boolean;
@@ -199,11 +275,27 @@ export type ExtensionMessage =
   | { type: "TEACHONCE_PHASE_CUT" }
   | { type: "TEACHONCE_CAPTURE" }
   | { type: "TEACHONCE_RENAME_PHASE"; id: string; title: string }
-  | { type: "TEACHONCE_RERECORD"; phaseId: string }
-  | { type: "TEACHONCE_CANCEL_RERECORD" }
-  | { type: "TEACHONCE_STATE"; state: RecorderState }
-  | { type: "TEACHONCE_SESSION"; session: RecordedSession }
+  | { type: "TEACHONCE_UPLOAD_SESSION"; sessionId: string }
   | { type: "TEACHONCE_QUERY_STATE" }
+  | { type: "TEACHONCE_QUERY_RECORDING" }
+  | {
+      type: "TEACHONCE_RECORDING_STARTED";
+      recordingId: string;
+      workflowName: string;
+      startedAt: number;
+    }
+  | { type: "TEACHONCE_RECORDING_STOPPED"; recordingId: string }
+  | {
+      type: "TEACHONCE_STREAM_BATCH";
+      recordingId: string;
+      streamId: string;
+      seq: number;
+      events: unknown[];
+      interacted: boolean;
+      topOrigin: string;
+      startedAt: number;
+    }
+  | { type: "TEACHONCE_DISCARD_RECORDING"; sessionId: string }
   /** Success toast 136:723 — a sentence the overlay shows and then drops. */
   | { type: "TEACHONCE_TOAST"; text: string };
 

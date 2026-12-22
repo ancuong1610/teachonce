@@ -4,17 +4,20 @@ import {
   Icon,
   type ExtensionMessage,
   type LivePhase,
-  type RecordedSession,
   type RecorderState,
   type SidebarState,
 } from "@teachonce/shared";
 
 import {
-  DASHBOARD_URL,
   ENABLED_STORAGE_KEY,
-  SESSION_STORAGE_KEY,
+  NOTICE_STORAGE_KEY,
+  SAVED_SESSION_ID_KEY,
+  SEND_STATE_STORAGE_KEY,
   STATE_STORAGE_KEY,
 } from "../config";
+import { listCaptures } from "../recordingDb";
+import { IDLE_SEND_STATE, type SendState } from "../sendFlow";
+import { normalizeStaleSendingState } from "../sessionStorage";
 
 const IDLE: RecorderState = {
   status: "idle",
@@ -56,18 +59,18 @@ interface StateSpec {
 const SPECS: Record<PanelState, StateSpec> = {
   reviewing: {
     title: "Review your phases",
-    description: "Choose a phase to edit or re-record before sending.",
+    description: "Choose a phase to edit or re-record before reviewing captures.",
     status: "Review needed",
     tone: "neutral",
-    cta: "Done — Send %n phases",
+    cta: "Done — Review %n phases",
     cta_state: "disabled",
   },
   ready: {
     title: "Review your phases",
-    description: "Everything is ready to send.",
-    status: "Ready to send",
+    description: "Ready to inspect and redact captures before anything is sent.",
+    status: "Ready to review",
     tone: "good",
-    cta: "Done — Send %n phases",
+    cta: "Done — Review %n phases",
     cta_state: "enabled",
   },
   sending: {
@@ -152,6 +155,10 @@ function plural(n: number, one: string, many = `${one}s`): string {
 export function SidePanel() {
   const [state, setState] = useState<RecorderState>(IDLE);
   const [hasSession, setHasSession] = useState(false);
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [sessionThumbsByPhase, setSessionThumbsByPhase] = useState<
+    Record<string, string[]>
+  >({});
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -161,19 +168,53 @@ export function SidePanel() {
      until every phase was renamed, and nothing said so. */
   const [checked, setChecked] = useState<Set<string>>(() => new Set());
   const [enabled, setEnabled] = useState(true);
-  const [sendPhase, setSendPhase] = useState<
-    "idle" | "sending" | "failed" | "sent"
-  >("idle");
-  const [handoffUrl, setHandoffUrl] = useState<string | null>(null);
+  const [sendState, setSendState] = useState<SendState>(IDLE_SEND_STATE);
+  const [notice, setNotice] = useState<string | null>(null);
   const [, setTick] = useState(0);
 
   useEffect(() => {
+    const loadThumbs = async (id: string | null) => {
+      if (!id) {
+        setHasSession(false);
+        setSessionId(null);
+        setSessionThumbsByPhase({});
+        return;
+      }
+      setHasSession(true);
+      setSessionId(id);
+      try {
+        const captures = await listCaptures(id);
+        const map: Record<string, string[]> = {};
+        for (const c of captures) {
+          (map[c.phaseId] ??= []).push(c.thumb);
+        }
+        setSessionThumbsByPhase(map);
+      } catch {
+        setSessionThumbsByPhase({});
+      }
+    };
+
     void chrome.storage.local
-      .get([STATE_STORAGE_KEY, SESSION_STORAGE_KEY, ENABLED_STORAGE_KEY])
+      .get([
+        STATE_STORAGE_KEY,
+        SAVED_SESSION_ID_KEY,
+        ENABLED_STORAGE_KEY,
+        SEND_STATE_STORAGE_KEY,
+        NOTICE_STORAGE_KEY,
+      ])
       .then((v) => {
         setState((v[STATE_STORAGE_KEY] as RecorderState) ?? IDLE);
-        setHasSession(Boolean(v[SESSION_STORAGE_KEY]));
+        void loadThumbs((v[SAVED_SESSION_ID_KEY] as string | undefined) ?? null);
         setEnabled(v[ENABLED_STORAGE_KEY] !== false);
+        setNotice((v[NOTICE_STORAGE_KEY] as string) ?? null);
+        const storedSend = (v[SEND_STATE_STORAGE_KEY] as SendState) ?? IDLE_SEND_STATE;
+        const stale = normalizeStaleSendingState(storedSend);
+        if (stale) {
+          setSendState(stale);
+          void chrome.storage.local.set({ [SEND_STATE_STORAGE_KEY]: stale });
+        } else {
+          setSendState(storedSend);
+        }
       });
     const onChange = (
       changes: Record<string, chrome.storage.StorageChange>,
@@ -184,14 +225,34 @@ export function SidePanel() {
         setState(
           (changes[STATE_STORAGE_KEY].newValue as RecorderState) ?? IDLE,
         );
-      if (changes[SESSION_STORAGE_KEY])
-        setHasSession(Boolean(changes[SESSION_STORAGE_KEY].newValue));
+      if (changes[SAVED_SESSION_ID_KEY])
+        void loadThumbs((changes[SAVED_SESSION_ID_KEY].newValue as string | undefined) ?? null);
       if (changes[ENABLED_STORAGE_KEY])
         setEnabled(changes[ENABLED_STORAGE_KEY].newValue !== false);
+      if (changes[NOTICE_STORAGE_KEY])
+        setNotice((changes[NOTICE_STORAGE_KEY].newValue as string) ?? null);
+      if (changes[SEND_STATE_STORAGE_KEY])
+        setSendState(
+          (changes[SEND_STATE_STORAGE_KEY].newValue as SendState) ??
+            IDLE_SEND_STATE,
+        );
     };
     chrome.storage.onChanged.addListener(onChange);
     return () => chrome.storage.onChanged.removeListener(onChange);
   }, []);
+
+  // Recover if a "sending" state becomes stale while the panel stays open.
+  useEffect(() => {
+    if (sendState.phase !== "sending") return;
+    const id = window.setInterval(() => {
+      const stale = normalizeStaleSendingState(sendState);
+      if (stale) {
+        setSendState(stale);
+        void chrome.storage.local.set({ [SEND_STATE_STORAGE_KEY]: stale });
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [sendState]);
 
   const recording = state.status !== "idle";
   const counting = state.status === "countdown";
@@ -224,11 +285,33 @@ export function SidePanel() {
 
   /* A new recording starts the review over. */
   useEffect(() => {
-    if (recording) setChecked(new Set());
+    if (recording) {
+      setChecked(new Set());
+    }
   }, [recording]);
 
+  const relevantSendState =
+    sessionId &&
+    (sendState.phase === "sending" || sendState.phase === "sent") &&
+    sendState.sessionId !== sessionId
+      ? IDLE_SEND_STATE
+      : sessionId &&
+          sendState.phase === "failed" &&
+          sendState.sessionId &&
+          sendState.sessionId !== sessionId
+        ? IDLE_SEND_STATE
+        : sendState;
+
+  const sendPhase = relevantSendState.phase;
+  const uploadOutcome =
+    relevantSendState.phase === "sent" ? relevantSendState.outcome : null;
+  const handoffUrl =
+    relevantSendState.phase === "sent" ? relevantSendState.handoffUrl : null;
+  const sendError =
+    relevantSendState.phase === "failed" ? relevantSendState.error : null;
+
   const mode: "start" | "review" =
-    recording || state.phases.length ? "review" : "start";
+    recording || (hasSession && state.phases.length > 0) ? "review" : "start";
 
   const totalMs = useMemo(() => {
     if (recording && state.startedAt) return Date.now() - state.startedAt;
@@ -291,33 +374,21 @@ export function SidePanel() {
     if (!res.ok) setError(res.error ?? "Could not start recording.");
   }
 
-  const sendToDashboard = useCallback(async () => {
+  const openReview = useCallback(async () => {
     setError(null);
-    setSendPhase("sending");
     try {
-      const v = await chrome.storage.local.get(SESSION_STORAGE_KEY);
-      const session = v[SESSION_STORAGE_KEY] as RecordedSession | undefined;
-      if (!session) throw new Error("No recorded session to send.");
-      try {
-        const json = JSON.stringify(session, null, 2);
-        const bytes = new TextEncoder().encode(json);
-        let bin = "";
-        bytes.forEach((b) => (bin += String.fromCharCode(b)));
-        await chrome.downloads.download({
-          url: "data:application/json;base64," + btoa(bin),
-          filename: `teachonce-session-${session.id}.json`,
-          saveAs: false,
-        });
-      } catch {
-        /* downloads can be blocked; the dashboard tab below is the real handoff */
+      const store = await chrome.storage.local.get(SAVED_SESSION_ID_KEY);
+      const id = store[SAVED_SESSION_ID_KEY] as string | undefined;
+      if (!id) {
+        setError("No recorded session found in the browser. Record a task first.");
+        return;
       }
-      const url = `${DASHBOARD_URL}/library?handoff=${session.id}`;
-      await chrome.tabs.create({ url });
-      setHandoffUrl(url);
-      setSendPhase("sent");
+      const reviewUrl = chrome.runtime.getURL(
+        `src/review/index.html?session=${encodeURIComponent(id)}`,
+      );
+      await chrome.tabs.create({ url: reviewUrl });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Sending failed.");
-      setSendPhase("failed");
+      setError(e instanceof Error ? e.message : String(e));
     }
   }, []);
 
@@ -329,7 +400,7 @@ export function SidePanel() {
         break;
       case "ready":
       case "failed":
-        void sendToDashboard();
+        void openReview();
         break;
       case "sent":
         if (handoffUrl) void chrome.tabs.create({ url: handoffUrl });
@@ -362,9 +433,9 @@ export function SidePanel() {
             onChange={(e) => setName(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && void start()}
           />
-          {error && (
+          {(error || notice) && (
             <p className="sp__error">
-              <Icon name="info" size={13} /> {error}
+              <Icon name="info" size={13} /> {error ?? notice}
             </p>
           )}
           <p className="sp__note">
@@ -393,30 +464,60 @@ export function SidePanel() {
     );
   }
 
+  const headerTitle = fill(spec.title);
+  const headerDescription =
+    panel === "sent" && uploadOutcome?.kind === "uploaded"
+      ? `All ${state.phases.length} reviewed phases were sent.`
+      : fill(spec.description);
+  const bannerTone = spec.banner?.tone;
+  const bannerText =
+    panel === "sent" && uploadOutcome?.kind === "uploaded"
+      ? `Sent · ${state.phases.length} phases saved`
+      : spec.banner
+        ? fill(spec.banner.text)
+        : "";
+  const bannerError = error ?? sendError;
+  const statusText = spec.status;
+  const statusTone = spec.tone;
+
   return (
     <div className="sp">
       <Header
         phaseCount={state.phases.length}
         enabled={enabled}
         onToggle={() => void toggleEnabled()}
-        title={fill(spec.title)}
-        description={fill(spec.description)}
+        title={headerTitle}
+        description={headerDescription}
       />
 
       <div className="sp__body">
+        {notice && (
+          <p className="sp__error" role="status">
+            <Icon name="info" size={13} /> {notice}
+          </p>
+        )}
         {error && !spec.banner && (
           <p className="sp__error">
             <Icon name="info" size={13} /> {error}
+          </p>
+        )}
+        {state.hosts && state.hosts.length > 0 && (
+          <p className="sp__note" data-testid="included-sites">
+            Sites included: {state.hosts.join(", ")}
           </p>
         )}
 
         <ul className="sp__list">
           {state.phases.map((p) => {
             const isReRecording = counting && p.id === state.activePhaseId;
+            const phaseWithThumbs: LivePhase =
+              p.thumbs.length > 0
+                ? p
+                : { ...p, thumbs: sessionThumbsByPhase[p.id] ?? [] };
             return (
               <PhaseCard
                 key={p.id}
-                phase={p}
+                phase={phaseWithThumbs}
                 selected={selectable && p.id === selectedId && !isReRecording}
                 /* Completed 33:76 means reviewed, not merely finished: every
                    chip is grey in 36:53 and green in 36:107, and the only thing
@@ -429,9 +530,6 @@ export function SidePanel() {
                 onRename={(title) =>
                   void send({ type: "TEACHONCE_RENAME_PHASE", id: p.id, title })
                 }
-                onReRecord={() =>
-                  void send({ type: "TEACHONCE_RERECORD", phaseId: p.id })
-                }
               />
             );
           })}
@@ -441,16 +539,16 @@ export function SidePanel() {
           {spec.banner && (
             <li
               className="sp__banner"
-              data-tone={spec.banner.tone}
+              data-tone={bannerTone}
               role="status"
             >
               <Icon
-                name={spec.banner.tone === "error" ? "info" : "check"}
+                name={bannerTone === "error" ? "info" : "check"}
                 size={13}
               />
               <span>
-                {spec.banner.tone === "error" && error ? `${error} · ` : ""}
-                {fill(spec.banner.text)}
+                {bannerTone === "error" && bannerError ? `${bannerError} · ` : ""}
+                {bannerText}
               </span>
             </li>
           )}
@@ -463,11 +561,11 @@ export function SidePanel() {
             {plural(state.phases.length, "phase")} ·{" "}
             {plural(totalCaptures, "image")} · {fmt(totalMs)}
           </span>
-          <span className="sp__status" data-tone={spec.tone}>
-            {spec.tone === "bad" && <Icon name="info" size={12} />}
+          <span className="sp__status" data-tone={statusTone}>
+            {statusTone === "bad" && <Icon name="info" size={12} />}
             {panel === "reviewing" && state.phases.length > 0
-              ? `${spec.status} · ${checkedCount} of ${state.phases.length}`
-              : spec.status}
+              ? `${statusText} · ${checkedCount} of ${state.phases.length}`
+              : statusText}
           </span>
         </div>
 
@@ -493,7 +591,7 @@ export function SidePanel() {
 
         {panel === "reviewing" && state.phases.length > 0 && (
           <p className="sp__footHint">
-            Open each phase to check it — Send unlocks when all are checked.
+            Open each phase to check it — Review unlocks when all are checked.
           </p>
         )}
       </footer>
@@ -568,7 +666,6 @@ function PhaseCard({
   dimmed,
   onSelect,
   onRename,
-  onReRecord,
 }: {
   phase: LivePhase;
   selected: boolean;
@@ -577,7 +674,6 @@ function PhaseCard({
   dimmed: boolean;
   onSelect: () => void;
   onRename: (title: string) => void;
-  onReRecord: () => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(phase.title);
@@ -665,13 +761,6 @@ function PhaseCard({
             onClick={() => setEditing(true)}
           >
             Edit
-          </button>
-          <button
-            type="button"
-            className="sp__act sp__act--alt"
-            onClick={onReRecord}
-          >
-            Re-record
           </button>
         </div>
       )}

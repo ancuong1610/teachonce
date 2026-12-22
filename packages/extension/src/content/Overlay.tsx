@@ -9,12 +9,15 @@ import {
 
 import {
   Icon,
-  SessionRecorder,
   type ExtensionMessage,
   type RecorderState,
 } from "@teachonce/shared";
 
-import { PENDING_WORKFLOW_KEY, TOOLBAR_POSITION_KEY } from "../config";
+import {
+  PENDING_WORKFLOW_KEY,
+  STATE_STORAGE_KEY,
+  TOOLBAR_POSITION_KEY,
+} from "../config";
 
 type ToolbarPos = { left: number; top: number };
 
@@ -126,31 +129,53 @@ async function grabShot(): Promise<string | null> {
 }
 
 export function Overlay() {
-  const recorderRef = useRef<SessionRecorder | null>(null);
   const [state, setState] = useState<RecorderState>(IDLE);
+  const [confirmKind, setConfirmKind] = useState<
+    "capture-confirmed" | "phasecut-confirmed" | null
+  >(null);
+  const confirmToken = useRef(0);
   const [shotFailed, setShotFailed] = useState(false);
-  /* Pre-record countdown. It cannot live on the recorder: 27:146 routes Start
-     through the countdown *before* a recorder exists, so the recorder's own
-     countdown (used by re-record) is not available yet. */
+  /* Pre-record countdown. */
   const [preCount, setPreCount] = useState<number | null>(null);
   const preToken = useRef(0);
   const [, setNow] = useState(0);
-  /* Success toast 136:723. One line, then it goes; the panel and the timeline
-     are where a durable record of what happened lives. */
+  /* Success toast 136:723. */
   const [toast, setToast] = useState<string | null>(null);
   const toastToken = useRef(0);
-  /* Shutter flash after a successful capture. Keyed so two captures in a row
-     each flash; it starts only once the shot is taken, so it is never in it. */
+  /* Shutter flash after a successful capture. */
   const [flash, setFlash] = useState(0);
 
-  const pushState = useCallback((s: RecorderState) => {
-    setState(s);
-    void chrome.runtime
-      ?.sendMessage({
-        type: "TEACHONCE_STATE",
-        state: s,
-      } satisfies ExtensionMessage)
+  const flashConfirm = useCallback(
+    (kind: "capture-confirmed" | "phasecut-confirmed") => {
+      const token = ++confirmToken.current;
+      setConfirmKind(kind);
+      window.setTimeout(() => {
+        if (token === confirmToken.current) setConfirmKind(null);
+      }, 1200);
+    },
+    [],
+  );
+
+  // Sync live state from background storage so every tab's toolbar stays in sync.
+  useEffect(() => {
+    void chrome.storage?.local
+      ?.get(STATE_STORAGE_KEY)
+      .then((v) => {
+        const next = v?.[STATE_STORAGE_KEY] as RecorderState | undefined;
+        if (next) setState(next);
+      })
       .catch(() => undefined);
+
+    const onChange = (
+      changes: Record<string, chrome.storage.StorageChange>,
+      area: string,
+    ) => {
+      if (area !== "local" || !changes[STATE_STORAGE_KEY]) return;
+      const next = changes[STATE_STORAGE_KEY].newValue as RecorderState | undefined;
+      setState(next ?? IDLE);
+    };
+    chrome.storage?.onChanged?.addListener(onChange);
+    return () => chrome.storage?.onChanged?.removeListener(onChange);
   }, []);
 
   const showToast = useCallback((text: string) => {
@@ -161,36 +186,29 @@ export function Overlay() {
     }, 3200);
   }, []);
 
-  const start = useCallback(
-    (workflowName?: string) => {
-      if (recorderRef.current) return;
-      const rec = new SessionRecorder();
-      recorderRef.current = rec;
-      rec.subscribe(pushState);
-      rec.start(workflowName);
-    },
-    [pushState],
-  );
-
-  const stop = useCallback(() => {
-    const rec = recorderRef.current;
-    if (!rec) return;
-    const session = rec.stop();
+  const start = useCallback((workflowName?: string) => {
     void chrome.runtime
       ?.sendMessage({
-        type: "TEACHONCE_SESSION",
-        session,
+        type: "TEACHONCE_START",
+        workflowName,
       } satisfies ExtensionMessage)
       .catch(() => undefined);
-    rec.dispose();
-    recorderRef.current = null;
-    setState(IDLE);
+  }, []);
+
+  const stop = useCallback(async () => {
+    try {
+      await chrome.runtime?.sendMessage({
+        type: "TEACHONCE_STOP",
+      } satisfies ExtensionMessage);
+    } catch {
+      /* ignore */
+    }
   }, []);
 
   /** 3b: ~700 ms per numeral, Esc cancels, then recording begins. */
   const startWithCountdown = useCallback(
     async (workflowName?: string) => {
-      if (recorderRef.current) return;
+      if (state.status !== "idle") return;
       const token = ++preToken.current;
       for (let n = 3; n >= 1; n -= 1) {
         if (token !== preToken.current) return;
@@ -199,13 +217,10 @@ export function Overlay() {
       }
       if (token !== preToken.current) return;
       setPreCount(null);
-      /* Name the session after the workflow set up in the dashboard, then
-         clear it so the next recording does not inherit it. */
       let name = workflowName;
       try {
         const v = await chrome.storage?.local?.get(PENDING_WORKFLOW_KEY);
-        const pending = v?.[PENDING_WORKFLOW_KEY] as
-          { name?: string } | undefined;
+        const pending = v?.[PENDING_WORKFLOW_KEY] as { name?: string } | undefined;
         if (!name && pending?.name) name = pending.name;
         if (pending) await chrome.storage.local.remove(PENDING_WORKFLOW_KEY);
       } catch {
@@ -213,7 +228,7 @@ export function Overlay() {
       }
       start(name);
     },
-    [start],
+    [start, state.status],
   );
 
   const cancelPreCount = useCallback(() => {
@@ -221,21 +236,26 @@ export function Overlay() {
     setPreCount(null);
   }, []);
 
-  const phaseCut = useCallback(() => recorderRef.current?.markPhaseCut(), []);
+  const phaseCut = useCallback(() => {
+    void chrome.runtime
+      ?.sendMessage({ type: "TEACHONCE_PHASE_CUT" } satisfies ExtensionMessage)
+      .then((res: unknown) => {
+        if ((res as { ok?: boolean } | undefined)?.ok) {
+          flashConfirm("phasecut-confirmed");
+        }
+      })
+      .catch(() => undefined);
+  }, [flashConfirm]);
 
   const capture = useCallback(async () => {
-    // Hide the toolbar (and the countdown scrim) for the duration of the shot,
-    // otherwise every capture carries TeachOnce's own chrome.
     const host = document.getElementById(OVERLAY_HOST_ID);
-    /* The host carries visibility:visible !important, so hiding must be
-       important too or it would be ignored and TeachOnce would be in the shot. */
     if (host) host.style.setProperty("visibility", "hidden", "important");
     try {
       await nextFrames();
       const thumb = await grabShot();
       if (thumb) {
         setShotFailed(false);
-        recorderRef.current?.markCapture(thumb);
+        flashConfirm("capture-confirmed");
         setFlash((k) => k + 1);
       } else {
         setShotFailed(true);
@@ -244,38 +264,19 @@ export function Overlay() {
     } finally {
       if (host) host.style.setProperty("visibility", "visible", "important");
     }
-  }, []);
+  }, [flashConfirm]);
 
   const rename = useCallback((id: string, title: string) => {
-    recorderRef.current?.renamePhase(id, title);
+    void chrome.runtime
+      ?.sendMessage({
+        type: "TEACHONCE_RENAME_PHASE",
+        id,
+        title,
+      } satisfies ExtensionMessage)
+      .catch(() => undefined);
   }, []);
 
-  const reRecord = useCallback(
-    async (phaseId?: string) => {
-      const rec = recorderRef.current;
-      if (!rec) return;
-      const phase = rec.getState().phases.find((p) => p.id === phaseId);
-      const label = phase ? `Phase ${phase.index} · ${phase.title}` : "";
-      const finished = await rec.runCountdown(3, label);
-      if (!finished) return;
-      rec.markPhaseCut();
-      /* 150:1080 — the only re-record outcome the overlay can report on its own. */
-      if (phase) {
-        const shots = phase.captureCount;
-        showToast(
-          `Phase ${phase.index} re-recorded · ${shots} ${shots === 1 ? "image" : "images"} updated`,
-        );
-      }
-    },
-    [showToast],
-  );
-
-  const cancelReRecord = useCallback(
-    () => recorderRef.current?.cancelCountdown(),
-    [],
-  );
-
-  // Control messages from the background / side panel (and a window event for the harness).
+  // Control messages from the harness / runtime.
   useEffect(() => {
     const handle = (msg: ExtensionMessage) => {
       switch (msg.type) {
@@ -283,7 +284,7 @@ export function Overlay() {
           start(msg.workflowName);
           break;
         case "TEACHONCE_STOP":
-          stop();
+          void stop();
           break;
         case "TEACHONCE_PHASE_CUT":
           phaseCut();
@@ -294,51 +295,33 @@ export function Overlay() {
         case "TEACHONCE_RENAME_PHASE":
           rename(msg.id, msg.title);
           break;
-        case "TEACHONCE_RERECORD":
-          void reRecord(msg.phaseId);
-          break;
-        case "TEACHONCE_CANCEL_RERECORD":
-          cancelReRecord();
-          break;
         case "TEACHONCE_TOAST":
           showToast(msg.text);
           break;
       }
     };
-    const runtimeListener = (raw: unknown) => handle(raw as ExtensionMessage);
-    const eventListener = (e: Event) =>
-      handle((e as CustomEvent<ExtensionMessage>).detail);
+    const runtimeListener = (raw: unknown) => {
+      handle(raw as ExtensionMessage);
+      return false;
+    };
 
     chrome.runtime?.onMessage?.addListener(runtimeListener);
-    window.addEventListener("teachonce:control", eventListener);
     return () => {
       chrome.runtime?.onMessage?.removeListener(runtimeListener);
-      window.removeEventListener("teachonce:control", eventListener);
     };
-  }, [
-    start,
-    stop,
-    phaseCut,
-    capture,
-    rename,
-    reRecord,
-    cancelReRecord,
-    showToast,
-  ]);
+  }, [start, stop, phaseCut, capture, rename, showToast]);
 
-  // Esc cancels a re-record countdown.
+  // Esc cancels a pre-record countdown.
   useEffect(() => {
-    const counting = state.status === "countdown" || preCount !== null;
-    if (!counting) return;
+    if (preCount === null) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
-      if (preCount !== null) cancelPreCount();
-      else cancelReRecord();
+      cancelPreCount();
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [state.status, preCount, cancelReRecord, cancelPreCount]);
+  }, [preCount, cancelPreCount]);
 
   // 1s tick for the elapsed timer.
   useEffect(() => {
@@ -347,8 +330,6 @@ export function Overlay() {
     return () => window.clearInterval(id);
   }, [state.status]);
 
-  useEffect(() => () => recorderRef.current?.dispose(), []);
-
   const preRecording = preCount !== null;
   const counting = state.status === "countdown" || preRecording;
   const countValue = preCount ?? state.countdownValue ?? 3;
@@ -356,15 +337,12 @@ export function Overlay() {
     state.status === "recording" ||
     state.status === "capture-confirmed" ||
     state.status === "phasecut-confirmed";
-  /* A re-record countdown happens inside a live session, so the bar keeps REC
-     and the running timer. Only the pre-record countdown is truly compact.
-     30:98 draws one Inert variant for both; showing "Start / 00:00" mid-session
-     would state something untrue, so Inert here means the dimming, not the
-     compact layout. Flagged for the team. */
   const sessionLive = state.startedAt !== null && !preRecording;
   const live = recordingNow || (counting && sessionLive);
-  const captureConfirmed = state.status === "capture-confirmed";
-  const phaseCutConfirmed = state.status === "phasecut-confirmed";
+  const captureConfirmed =
+    confirmKind === "capture-confirmed" || state.status === "capture-confirmed";
+  const phaseCutConfirmed =
+    confirmKind === "phasecut-confirmed" || state.status === "phasecut-confirmed";
 
   /* ---------- moving the toolbar ----------
      195:5 says the toolbar "remains top-centered". It moves anyway, by the
@@ -635,7 +613,7 @@ export function Overlay() {
           is and is not being captured, so it stays up for the whole session. */}
       {!counting && (
         <div className="to-context-hint">
-          Recording only this Chrome tab · Sensitive fields are redacted
+          Recording across tabs · Sensitive fields are redacted
         </div>
       )}
 
@@ -763,7 +741,7 @@ export function Overlay() {
             type="button"
             className="to-toggle"
             data-live={live || undefined}
-            onClick={live ? stop : () => void startWithCountdown()}
+            onClick={live ? () => void stop() : () => void startWithCountdown()}
             disabled={counting}
           >
             <Icon name={live ? "stop" : "play"} size={14} />

@@ -1,17 +1,19 @@
 import { createRoot, type Root } from "react-dom/client";
 
 import { DASHBOARD_ORIGIN, ENABLED_STORAGE_KEY } from "../config";
+import { FrameRecorder } from "./frameRecorder";
 import overlayCss from "./overlay.css?inline";
 import { Overlay } from "./Overlay";
 import { runHandoffBridge } from "./handoff-bridge";
 
 /*
- * Injected on every page.
- * - On the dashboard origin: act as the handoff bridge (no overlay).
- * - Everywhere else: mount a Shadow-DOM-isolated React root for the recorder
- *   overlay. It renders nothing until the background sends TEACHONCE_START.
+ * Injected in every frame of every page.
+ * - On the dashboard origin (top frame): act as the handoff bridge (no overlay).
+ * - Everywhere else: start a FrameRecorder (per-document rrweb stream).
+ * - Mount the Shadow-DOM recorder toolbar in the TOP frame only.
  */
 let overlayRoot: Root | null = null;
+let frameRecorder: FrameRecorder | null = null;
 
 function mountOverlay(): void {
   if (overlayRoot) return;
@@ -80,10 +82,25 @@ async function isEnabled(): Promise<boolean> {
 }
 
 function boot(): void {
-  if (window.location.origin === DASHBOARD_ORIGIN) {
+  const g = globalThis as { __teachonceFrameBooted?: boolean };
+  if (g.__teachonceFrameBooted) return;
+  g.__teachonceFrameBooted = true;
+
+  const isTopFrame = window === window.top;
+  if (isTopFrame && window.location.origin === DASHBOARD_ORIGIN) {
     runHandoffBridge();
     return;
   }
+
+  // Every document (top frame and every iframe, including cross-origin) runs
+  // its own independent rrweb recorder managed by the background worker.
+  if (!frameRecorder) {
+    frameRecorder = new FrameRecorder();
+    frameRecorder.start();
+  }
+
+  // The toolbar is shown in the top frame only.
+  if (!isTopFrame) return;
 
   // The side panel switch flips this key; every tab follows it live.
   chrome.storage?.onChanged?.addListener((changes, area) => {
@@ -97,17 +114,6 @@ function boot(): void {
   void isEnabled().then((enabled) => {
     if (!enabled) return;
     mountOverlay();
-
-    // Dev/demo affordance: `<url>#teachonce-autostart` begins recording immediately.
-    if (window.location.hash.includes("teachonce-autostart")) {
-      window.setTimeout(() => {
-        window.dispatchEvent(
-          new CustomEvent("teachonce:control", {
-            detail: { type: "TEACHONCE_START", workflowName: "Demo task" },
-          }),
-        );
-      }, 400);
-    }
   });
 }
 

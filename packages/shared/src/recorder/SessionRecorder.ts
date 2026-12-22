@@ -21,6 +21,31 @@ export const PRIVACY_DEFAULTS: RecorderPrivacyOptions = {
   collectFonts: false,
 };
 
+/**
+ * Returns true if the given element is a password input (including inputs
+ * whose type was previously "password" and flagged by rrweb with
+ * `data-rr-is-password`).
+ */
+export function isPasswordInput(element: HTMLElement | null | undefined): boolean {
+  if (!element || element.tagName?.toLowerCase() !== "input") return false;
+  const input = element as HTMLInputElement;
+  return (
+    input.type?.toLowerCase() === "password" ||
+    input.getAttribute?.("type")?.toLowerCase() === "password" ||
+    Boolean(input.hasAttribute?.("data-rr-is-password"))
+  );
+}
+
+/**
+ * Custom rrweb `maskInputFn`. Password inputs are blanked completely so even
+ * their length is never leaked as asterisks. All other inputs remain masked
+ * with asterisks, preserving `maskAllInputs: true`.
+ */
+export function maskInputFn(text: string, element: HTMLElement): string {
+  if (isPasswordInput(element)) return "";
+  return "*".repeat(text.length);
+}
+
 type Listener = (state: RecorderState) => void;
 
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -78,6 +103,7 @@ export class SessionRecorder {
         this.emit();
       },
       maskAllInputs: this.privacy.maskAllInputs,
+      maskInputFn,
       maskTextClass: this.privacy.maskTextClass,
       blockClass: this.privacy.blockClass,
       ignoreClass: this.privacy.ignoreClass,
