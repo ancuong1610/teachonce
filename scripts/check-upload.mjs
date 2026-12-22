@@ -402,13 +402,14 @@ try {
   const bigDbRec = await readDbHelper(panelPage, "big-6mb");
   assert.equal(bigDbRec?.captureThumbLen, realNoisePng.length, "raw ~6 MB PNG must live in IndexedDB");
 
-  // Clean the real ~6 MB PNG via the real ReviewPage and verify the cleaned JSON size.
+  // Clean the real ~6 MB PNG via the real SidePanel and verify the cleaned JSON size.
   const bigReviewPage = await ctx.newPage();
   await bigReviewPage.goto(
-    `chrome-extension://${extId}/src/review/index.html?session=big-6mb`,
+    `chrome-extension://${extId}/src/sidepanel/index.html`,
   );
   await bigReviewPage.waitForSelector("text=Nothing has been sent yet.");
   nextStatus = 201;
+  await bigReviewPage.getByRole("button", { name: "Review & send" }).click();
   await bigReviewPage.getByRole("button", { name: "Send to TeachOnce" }).click();
   await bigReviewPage.waitForSelector(
     "text=Your recording was sent to TeachOnce. The copy in this browser was deleted.",
@@ -630,33 +631,22 @@ try {
   const rawInLocal = await panelPage.evaluate(async (k) => (await chrome.storage.local.get(k))[k], RAW_KEY);
   assert.equal(rawInLocal, undefined, "raw session must NOT be in chrome.storage.local");
 
-  // Open extension review page (NOT dashboard!).
+  // Open extension side panel (NOT dashboard!).
   const reviewPage = await ctx.newPage();
   let downloads = 0;
   reviewPage.on("download", () => {
     downloads += 1;
   });
   await reviewPage.goto(
-    `chrome-extension://${extId}/src/review/index.html?session=${encodeURIComponent(rawInfo.id)}`,
+    `chrome-extension://${extId}/src/sidepanel/index.html`,
   );
   await reviewPage.waitForSelector("text=Nothing has been sent yet.");
 
-  // Check required copy on review screen.
+  // Check required copy on side panel review screen.
   const bodyText = await reviewPage.textContent("body");
   assert(bodyText.includes("Nothing has been sent yet."));
-  assert(
-    bodyText.includes(
-      "Check your screenshots and cover anything private before sending.",
-    ),
-  );
-  assert(
-    bodyText.includes("TeachOnce and its AI will receive the cleaned recording."),
-  );
 
-  // Open the button-names <details> before inspecting or removing labels.
-  await reviewPage.locator("details summary").click();
-
-  // Assert shadow, iframe, and covered button names are PRESENT before masking.
+  // Assert shadow, iframe, and covered button names are PRESENT before masking (shown inside their step).
   for (const label of [COVERED_BTN_LABEL, SHADOW_BTN_LABEL, IFRAME_BTN_LABEL]) {
     await reviewPage.waitForSelector(`text=${label}`, { timeout: 5000 });
   }
@@ -671,24 +661,28 @@ try {
   // Screenshot 1: empty mask
   await reviewPage.screenshot({ path: join(SHOTS_DIR, "empty-mask.png"), fullPage: true });
 
-  // Open EvidenceInspector on first thumbnail.
-  await reviewPage.locator("button").filter({ hasText: "Open evidence" }).first().click();
-  const stage = reviewPage.getByTestId("evidence-stage");
+  // Open layer editor on first thumbnail.
+  await reviewPage.locator('[data-testid^="step-grid-"] button').first().click();
+  await reviewPage.waitForTimeout(300);
+  const layerPage = ctx.pages().find((p) => p.url().includes("src/layer/index.html"));
+  const layerTarget = layerPage ?? reviewPage.frameLocator("#teachonce-review-layer");
+  const stage = layerTarget.getByTestId("evidence-stage");
   await stage.waitFor({ state: "visible" });
   await reviewPage.waitForTimeout(250);
 
   const stageBox = await stage.boundingBox();
   assert(stageBox && stageBox.width > 0 && stageBox.height > 0, "evidence stage box must be visible");
 
+  const layerMouse = layerPage ? layerPage.mouse : reviewPage.mouse;
   const drawMask = async (box) => {
     const fx1 = box.x / vpAfterResize.width;
     const fy1 = box.y / vpAfterResize.height;
     const fx2 = (box.x + box.width) / vpAfterResize.width;
     const fy2 = (box.y + box.height) / vpAfterResize.height;
-    await reviewPage.mouse.move(stageBox.x + fx1 * stageBox.width, stageBox.y + fy1 * stageBox.height);
-    await reviewPage.mouse.down();
-    await reviewPage.mouse.move(stageBox.x + fx2 * stageBox.width, stageBox.y + fy2 * stageBox.height, { steps: 6 });
-    await reviewPage.mouse.up();
+    await layerMouse.move(stageBox.x + fx1 * stageBox.width, stageBox.y + fy1 * stageBox.height);
+    await layerMouse.down();
+    await layerMouse.move(stageBox.x + fx2 * stageBox.width, stageBox.y + fy2 * stageBox.height, { steps: 6 });
+    await layerMouse.up();
     await reviewPage.waitForTimeout(100);
     return { fx1, fy1, fx2, fy2 };
   };
@@ -699,10 +693,10 @@ try {
   if (iframeBoxAfterResize) await drawMask(iframeBoxAfterResize);
 
   // Click Preview -> screenshot 2: with mask -> click Save.
-  await reviewPage.getByRole("button", { name: "Preview" }).click();
+  await layerTarget.getByRole("button", { name: "Preview" }).click();
   await reviewPage.waitForTimeout(200);
   await reviewPage.screenshot({ path: join(SHOTS_DIR, "with-mask.png"), fullPage: true });
-  await reviewPage.getByRole("button", { name: "Save" }).click();
+  await layerTarget.getByRole("button", { name: "Save" }).click();
   await reviewPage.waitForTimeout(300);
 
   // Assert shadow, iframe, and covered button names are ABSENT after masking.
@@ -728,8 +722,14 @@ try {
   await removeBtn.click();
   await reviewPage.waitForTimeout(150);
 
-  // Enter initial description and click Send while backend returns 503.
+  // Enter initial description, open confirm block, check consent text, click Send while backend returns 503.
   await reviewPage.locator("textarea").fill("First description attempt");
+  await reviewPage.getByRole("button", { name: "Review & send" }).click();
+  assert(
+    (await reviewPage.textContent("body")).includes(
+      "TeachOnce and its AI will receive the cleaned recording.",
+    ),
+  );
   await reviewPage.getByRole("button", { name: "Send to TeachOnce" }).click();
   await reviewPage.waitForSelector("text=We could not send your recording. Nothing was sent. Please try again.");
   assert.equal(downloads, 0, "failed upload must NOT download automatically");
@@ -750,7 +750,7 @@ try {
   );
   const sentBody = await reviewPage.textContent("body");
   assert(!sentBody.includes("rec-e2e-1"), "sent screen must not show recording ID");
-  await reviewPage.getByRole("button", { name: "Open TeachOnce" }).waitFor({ state: "visible" });
+  await reviewPage.getByRole("button", { name: "Open workflow library" }).waitFor({ state: "visible" });
 
   // Screenshot 4: sent
   await reviewPage.screenshot({ path: join(SHOTS_DIR, "sent.png"), fullPage: true });

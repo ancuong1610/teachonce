@@ -14,11 +14,14 @@ import {
   CLEANED_SESSION_STORAGE_KEY,
   DASHBOARD_URL,
   NOTICE_STORAGE_KEY,
+  REVIEW_LAYER_IFRAME_ID,
   SAVED_SESSION_ID_KEY,
   SEND_STATE_STORAGE_KEY,
   STATE_STORAGE_KEY,
   removedCapturesStorageKey,
+  reviewDraftStorageKey,
 } from "./config";
+import { removeAllReviewLayers } from "./layer/controller";
 import {
   MAX_RECORDING_DURATION_MS,
   addCapture,
@@ -42,6 +45,7 @@ const OFFSCREEN_PATH = "src/offscreen/index.html";
 const RECORDABLE = /^https?:/i;
 const STOP_FLUSH_TIMEOUT_MS = 3_000;
 export const STOP_CAPTURE_TIMEOUT_MS = 1_500;
+export const STOP_PANEL_SETTLE_MS = 300;
 const DURATION_ALARM_NAME = "teachonce-duration-limit";
 export const AUTO_CAPTURE_DELAY_MS = 800;
 export const AUTO_CAPTURE_MIN_INTERVAL_MS = 1_200;
@@ -384,6 +388,23 @@ async function startRecording(
       return { ok: true, recordingId: existing.id };
     }
 
+    // Remove any open review layer before starting/taking the first screenshot.
+    await removeAllReviewLayers().catch(() => undefined);
+
+    // Clear any leftover review draft from an older session when starting fresh.
+    try {
+      const store = await chrome.storage.local.get(SAVED_SESSION_ID_KEY);
+      const prevSavedId = store[SAVED_SESSION_ID_KEY] as string | undefined;
+      if (prevSavedId) {
+        await chrome.storage.local.remove([
+          reviewDraftStorageKey(prevSavedId),
+          removedCapturesStorageKey(prevSavedId),
+        ]);
+      }
+    } catch {
+      /* ignore */
+    }
+
     const startedAt = Date.now();
     const recordingId = uid();
     const rec: StoredRecording = {
@@ -428,6 +449,7 @@ async function startRecording(
 
 async function stopRecording(
   stopReason?: "duration_limit" | "size_limit",
+  opts?: { waitForPanelSettle?: boolean },
 ): Promise<{ ok: boolean; error?: string; recordingId?: string }> {
   stopPendingCount += 1;
   try {
@@ -440,6 +462,14 @@ async function stopRecording(
 
       clearAutoCaptureTimer(active.id);
       stopDurationWatch();
+
+      // When Stop opened the side panel, wait briefly so the page layout
+      // settles before taking the final pre-stop screenshot.
+      if (opts?.waitForPanelSettle) {
+        await new Promise<void>((resolve) =>
+          setTimeout(resolve, STOP_PANEL_SETTLE_MS),
+        );
+      }
 
       // Best-effort auto screenshot just before stop finalises, capped at STOP_CAPTURE_TIMEOUT_MS.
       let preStopExpired = false;
@@ -670,10 +700,14 @@ async function setOverlayVisibility(tabId: number, visible: boolean): Promise<vo
   try {
     await chrome.scripting.executeScript({
       target: { tabId, allFrames: false },
-      func: async (vis: boolean) => {
+      func: async (vis: boolean, layerId: string) => {
         const host = document.getElementById("teachonce-overlay-host");
         if (host) {
           host.style.setProperty("visibility", vis ? "visible" : "hidden", "important");
+        }
+        const layer = document.getElementById(layerId);
+        if (layer) {
+          layer.style.setProperty("visibility", vis ? "visible" : "hidden", "important");
         }
         if (!vis) {
           await new Promise<void>((resolve) => {
@@ -693,7 +727,7 @@ async function setOverlayVisibility(tabId: number, visible: boolean): Promise<vo
           });
         }
       },
-      args: [visible],
+      args: [visible, REVIEW_LAYER_IFRAME_ID],
     });
   } catch {
     /* ignore */
@@ -897,10 +931,15 @@ async function discardRecording(sessionId: string): Promise<{ ok: boolean; error
     await deleteRecording(sessionId);
 
     const cleaned = store[CLEANED_SESSION_STORAGE_KEY] as RecordedSession | undefined;
-    const toRemove = [SAVED_SESSION_ID_KEY, removedCapturesStorageKey(sessionId)];
+    const toRemove = [
+      SAVED_SESSION_ID_KEY,
+      removedCapturesStorageKey(sessionId),
+      reviewDraftStorageKey(sessionId),
+    ];
     if (!cleaned || cleaned.id === sessionId) {
       toRemove.push(CLEANED_SESSION_STORAGE_KEY);
     }
+    await removeAllReviewLayers().catch(() => undefined);
     await chrome.storage.local.remove(toRemove);
     await chrome.storage.local.remove(NOTICE_STORAGE_KEY);
     await chrome.storage.local.set({
@@ -927,13 +966,17 @@ function startSendFlow(expectedSessionId: string): Promise<SendState> {
       ]);
       const savedId = store[SAVED_SESSION_ID_KEY] as string | undefined;
       const cleaned = store[CLEANED_SESSION_STORAGE_KEY] as RecordedSession | undefined;
-      const toRemove: string[] = [removedCapturesStorageKey(uploadedSessionId)];
+      const toRemove: string[] = [
+        removedCapturesStorageKey(uploadedSessionId),
+        reviewDraftStorageKey(uploadedSessionId),
+      ];
       if (!cleaned || cleaned.id === uploadedSessionId) {
         toRemove.push(CLEANED_SESSION_STORAGE_KEY);
       }
       if (!savedId || savedId === uploadedSessionId) {
         toRemove.push(SAVED_SESSION_ID_KEY);
       }
+      await removeAllReviewLayers().catch(() => undefined);
       if (toRemove.length > 0) {
         await chrome.storage.local.remove(toRemove);
       }
@@ -974,9 +1017,29 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
     }
 
     case "TEACHONCE_STOP": {
+      // Must call chrome.sidePanel.open SYNCHRONOUSLY before any await/then so
+      // the user gesture from clicking Stop in the page toolbar is preserved.
+      let openedPanel = false;
+      if (sender.tab && typeof sender.tab.windowId === "number") {
+        const openFn = chrome.sidePanel?.open;
+        if (typeof openFn === "function") {
+          openedPanel = true;
+          try {
+            void Promise.resolve(openFn({ windowId: sender.tab.windowId })).catch(
+              () => undefined,
+            );
+          } catch {
+            openedPanel = false;
+          }
+        }
+      }
       startupReady
-        .then(() => stopRecording())
-        .then(sendResponse, (e: unknown) => sendResponse({ ok: false, error: errorMessage(e) }));
+        .then(() =>
+          stopRecording(undefined, { waitForPanelSettle: openedPanel }),
+        )
+        .then(sendResponse, (e: unknown) =>
+          sendResponse({ ok: false, error: errorMessage(e) }),
+        );
       return true;
     }
 
@@ -1150,28 +1213,6 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
       const m = msg as Extract<ExtensionMessage, { type: "TEACHONCE_DISCARD_RECORDING" }>;
       startupReady
         .then(() => discardRecording(m.sessionId))
-        .then(sendResponse, (e: unknown) => sendResponse({ ok: false, error: errorMessage(e) }));
-      return true;
-    }
-
-    case "TEACHONCE_OPEN_REVIEW": {
-      const m = msg as Extract<ExtensionMessage, { type: "TEACHONCE_OPEN_REVIEW" }>;
-      startupReady
-        .then(async () => {
-          const id =
-            m.sessionId ||
-            ((await chrome.storage.local.get(SAVED_SESSION_ID_KEY))[SAVED_SESSION_ID_KEY] as
-              | string
-              | undefined);
-          if (!id) {
-            return { ok: false, error: "No recorded session found." };
-          }
-          const url = chrome.runtime.getURL(
-            `src/review/index.html?session=${encodeURIComponent(id)}`,
-          );
-          await chrome.tabs.create({ url });
-          return { ok: true };
-        })
         .then(sendResponse, (e: unknown) => sendResponse({ ok: false, error: errorMessage(e) }));
       return true;
     }

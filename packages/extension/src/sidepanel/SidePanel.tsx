@@ -1,22 +1,25 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import {
+  Button,
+  EvidenceThumbnail,
   Icon,
+  MAX_TASK_DESCRIPTION_LENGTH,
+  StatusPill,
+  TextAreaField,
+  type CaptureMarker,
   type ExtensionMessage,
   type LivePhase,
   type RecorderState,
-  type SidebarState,
 } from "@teachonce/shared";
 
 import {
   NOTICE_STORAGE_KEY,
   SAVED_SESSION_ID_KEY,
-  SEND_STATE_STORAGE_KEY,
   STATE_STORAGE_KEY,
 } from "../config";
-import { listCaptures } from "../recordingDb";
-import { IDLE_SEND_STATE, type SendState } from "../sendFlow";
-import { normalizeStaleSendingState } from "../sessionStorage";
+import { openReviewLayer } from "../layer/controller";
+import { useReview } from "./useReview";
 
 const IDLE: RecorderState = {
   status: "idle",
@@ -29,95 +32,6 @@ const IDLE: RecorderState = {
   phases: [],
   activePhaseId: null,
   workflowName: "Untitled task",
-};
-
-/**
- * Phase Review Sidebar — Figma 36:237.
- *
- * `recording` is the one key beyond the six Figma variants. The set has no
- * live-recording frame, but a session can be running while the panel is open
- * and the panel must be able to end it, so Stop lives here rather than only on
- * the injected toolbar. Raised as an open decision in docs/handover.md.
- */
-type PanelState = SidebarState | "recording";
-
-interface StateSpec {
-  /** Fixed Header title. `%n` is the phase count, `%p` the phase being re-recorded. */
-  title: string;
-  description: string;
-  /** Left-hand status text on the footer summary row. */
-  status: string;
-  tone: "neutral" | "good" | "bad";
-  cta: string;
-  cta_state: "enabled" | "disabled" | "busy";
-  /** A notice pinned under the last card, inside the scrolling list. */
-  banner?: { tone: "error" | "success"; text: string };
-}
-
-/* 36:237 — copy and footer read off all six frames, not paraphrased. */
-const SPECS: Record<PanelState, StateSpec> = {
-  reviewing: {
-    title: "Review your steps",
-    description: "Rename steps if needed, then review screenshots before sending.",
-    status: "Ready to review",
-    tone: "good",
-    cta: "Review & send",
-    cta_state: "enabled",
-  },
-  ready: {
-    title: "Review your steps",
-    description: "Ready to inspect and redact screenshots before anything is sent.",
-    status: "Ready to review",
-    tone: "good",
-    cta: "Review & send",
-    cta_state: "enabled",
-  },
-  sending: {
-    title: "Sending workflow…",
-    description: "Keep this tab open while TeachOnce prepares the workflow.",
-    status: "Processing",
-    tone: "neutral",
-    cta: "Sending…",
-    cta_state: "busy",
-  },
-  failed: {
-    title: "Couldn't send workflow",
-    description:
-      "Your recorded steps are safe. Check the connection and try again.",
-    status: "Send failed",
-    tone: "bad",
-    cta: "Retry sending",
-    cta_state: "enabled",
-    banner: { tone: "error", text: "No steps were lost" },
-  },
-  sent: {
-    title: "Workflow ready",
-    description: "All %n reviewed steps were saved successfully.",
-    status: "Saved",
-    tone: "good",
-    cta: "View workflow",
-    cta_state: "enabled",
-    banner: { tone: "success", text: "%n steps saved · Ready to test" },
-  },
-  "re-recording": {
-    title: "Re-recording Step %p",
-    description:
-      "Repeat only this step. Earlier and later steps stay unchanged.",
-    status: "Recording",
-    tone: "neutral",
-    cta: "Finish re-recording",
-    cta_state: "enabled",
-  },
-  /* Not drawn by 36:237. Copy written to match the register of the six. */
-  recording: {
-    title: "Recording your task",
-    description:
-      "Steps appear here as you work. Stop when the task is finished.",
-    status: "Recording",
-    tone: "neutral",
-    cta: "Stop recording",
-    cta_state: "enabled",
-  },
 };
 
 interface Ack {
@@ -145,111 +59,60 @@ function plural(n: number, one: string, many = `${one}s`): string {
 
 export function SidePanel() {
   const [state, setState] = useState<RecorderState>(IDLE);
-  const [hasSession, setHasSession] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
-  const [sessionThumbsByPhase, setSessionThumbsByPhase] = useState<
-    Record<string, string[]>
-  >({});
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [sendState, setSendState] = useState<SendState>(IDLE_SEND_STATE);
   const [notice, setNotice] = useState<string | null>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [, setTick] = useState(0);
 
   useEffect(() => {
-    const loadThumbs = async (id: string | null) => {
-      if (!id) {
-        setHasSession(false);
-        setSessionId(null);
-        setSessionThumbsByPhase({});
-        return;
-      }
-      setHasSession(true);
-      setSessionId(id);
-      try {
-        const captures = await listCaptures(id);
-        const map: Record<string, string[]> = {};
-        for (const c of captures) {
-          (map[c.phaseId] ??= []).push(c.thumb);
-        }
-        setSessionThumbsByPhase(map);
-      } catch {
-        setSessionThumbsByPhase({});
-      }
-    };
-
     void chrome.storage.local
-      .get([
-        STATE_STORAGE_KEY,
-        SAVED_SESSION_ID_KEY,
-        SEND_STATE_STORAGE_KEY,
-        NOTICE_STORAGE_KEY,
-      ])
+      .get([STATE_STORAGE_KEY, SAVED_SESSION_ID_KEY, NOTICE_STORAGE_KEY])
       .then((v) => {
         setState((v[STATE_STORAGE_KEY] as RecorderState) ?? IDLE);
-        void loadThumbs((v[SAVED_SESSION_ID_KEY] as string | undefined) ?? null);
+        setSessionId((v[SAVED_SESSION_ID_KEY] as string | undefined) ?? null);
         setNotice((v[NOTICE_STORAGE_KEY] as string) ?? null);
-        const storedSend = (v[SEND_STATE_STORAGE_KEY] as SendState) ?? IDLE_SEND_STATE;
-        const stale = normalizeStaleSendingState(storedSend);
-        if (stale) {
-          setSendState(stale);
-          void chrome.storage.local.set({ [SEND_STATE_STORAGE_KEY]: stale });
-        } else {
-          setSendState(storedSend);
-        }
       });
+
     const onChange = (
       changes: Record<string, chrome.storage.StorageChange>,
       area: string,
     ) => {
       if (area !== "local") return;
-      if (changes[STATE_STORAGE_KEY])
-        setState(
-          (changes[STATE_STORAGE_KEY].newValue as RecorderState) ?? IDLE,
-        );
-      if (changes[SAVED_SESSION_ID_KEY])
-        void loadThumbs((changes[SAVED_SESSION_ID_KEY].newValue as string | undefined) ?? null);
-      if (changes[NOTICE_STORAGE_KEY])
+      if (changes[STATE_STORAGE_KEY]) {
+        setState((changes[STATE_STORAGE_KEY].newValue as RecorderState) ?? IDLE);
+      }
+      if (changes[SAVED_SESSION_ID_KEY]) {
+        const nextId =
+          (changes[SAVED_SESSION_ID_KEY].newValue as string | undefined) ?? null;
+        setSessionId(nextId);
+        setConfirmOpen(false);
+      }
+      if (changes[NOTICE_STORAGE_KEY]) {
         setNotice((changes[NOTICE_STORAGE_KEY].newValue as string) ?? null);
-      if (changes[SEND_STATE_STORAGE_KEY])
-        setSendState(
-          (changes[SEND_STATE_STORAGE_KEY].newValue as SendState) ??
-            IDLE_SEND_STATE,
-        );
+      }
     };
+
     chrome.storage.onChanged.addListener(onChange);
     return () => chrome.storage.onChanged.removeListener(onChange);
   }, []);
 
-  // Recover if a "sending" state becomes stale while the panel stays open.
-  useEffect(() => {
-    if (sendState.phase !== "sending") return;
-    const id = window.setInterval(() => {
-      const stale = normalizeStaleSendingState(sendState);
-      if (stale) {
-        setSendState(stale);
-        void chrome.storage.local.set({ [SEND_STATE_STORAGE_KEY]: stale });
-      }
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [sendState]);
-
   const recording = state.status !== "idle";
   const counting = state.status === "countdown";
 
-  // Keep the live duration moving.
+  // Review hook is enabled only when NOT recording/counting so nothing from older sessions is shown while recording.
+  const reviewEnabled = !recording && !counting && Boolean(sessionId);
+  const review = useReview(reviewEnabled ? sessionId : null, reviewEnabled);
+
   useEffect(() => {
     if (!recording) return;
     const id = window.setInterval(() => setTick((t) => t + 1), 1000);
     return () => window.clearInterval(id);
   }, [recording]);
 
-  /* While recording, follow the phase being recorded into. Once the session is
-     over, 36:53 opens on the first phase — the one the user reviews first —
-     rather than the last one the recorder touched. Either way an explicit pick
-     wins. */
   useEffect(() => {
     setSelectedId((cur) => {
       if (cur && state.phases.some((p) => p.id === cur)) return cur;
@@ -258,59 +121,24 @@ export function SidePanel() {
     });
   }, [state.phases, state.activePhaseId, state.status]);
 
-  const relevantSendState =
-    sessionId &&
-    (sendState.phase === "sending" || sendState.phase === "sent") &&
-    sendState.sessionId !== sessionId
-      ? IDLE_SEND_STATE
-      : sessionId &&
-          sendState.phase === "failed" &&
-          sendState.sessionId &&
-          sendState.sessionId !== sessionId
-        ? IDLE_SEND_STATE
-        : sendState;
+  // Collapse confirmation block when transitioning into recording, sent, or discarded.
+  useEffect(() => {
+    if (recording || review.isSent || review.discarded) {
+      setConfirmOpen(false);
+    }
+  }, [recording, review.isSent, review.discarded]);
 
-  const sendPhase = relevantSendState.phase;
-  const uploadOutcome =
-    relevantSendState.phase === "sent" ? relevantSendState.outcome : null;
-  const handoffUrl =
-    relevantSendState.phase === "sent" ? relevantSendState.handoffUrl : null;
-  const sendError =
-    relevantSendState.phase === "failed" ? relevantSendState.error : null;
-
-  const mode: "start" | "review" =
-    recording || (hasSession && state.phases.length > 0) ? "review" : "start";
-
-  const totalMs = useMemo(() => {
+  const totalLiveMs = useMemo(() => {
     if (recording && state.startedAt) return Date.now() - state.startedAt;
     return state.phases.reduce((a, p) => a + p.durationMs, 0);
   }, [recording, state.startedAt, state.phases]);
 
-  const totalCaptures = state.phases.reduce((a, p) => a + p.captureCount, 0);
-
-  /* Order matters: a re-record countdown outranks the send lifecycle, and a
-     live recording outranks ready — you cannot review what is still being
-     recorded. */
-  const panel: PanelState = counting
-    ? "re-recording"
-    : recording
-      ? "recording"
-      : sendPhase !== "idle"
-        ? sendPhase
-        : "ready";
-
-  const rePhase = state.phases.find((p) => p.id === state.activePhaseId);
-  const spec = SPECS[panel];
-  const fill = (t: string) =>
-    t
-      .replace("%n", String(state.phases.length))
-      .replace("%p", String(rePhase?.index ?? 1));
-  const ctaLabel = fill(spec.cta);
-  const selectable = panel === "ready" || panel === "recording";
+  const totalLiveCaptures = state.phases.reduce((a, p) => a + p.captureCount, 0);
 
   async function start() {
     setError(null);
     setBusy(true);
+    setConfirmOpen(false);
     const res = await send({
       type: "TEACHONCE_START",
       workflowName: name || undefined,
@@ -319,52 +147,84 @@ export function SidePanel() {
     if (!res.ok) setError(res.error ?? "Could not start recording.");
   }
 
-  const openReview = useCallback(async () => {
-    setError(null);
-    try {
-      const store = await chrome.storage.local.get(SAVED_SESSION_ID_KEY);
-      const id = store[SAVED_SESSION_ID_KEY] as string | undefined;
-      if (!id) {
-        setError("No recorded session found in the browser. Record a task first.");
-        return;
-      }
-      const reviewUrl = chrome.runtime.getURL(
-        `src/review/index.html?session=${encodeURIComponent(id)}`,
-      );
-      await chrome.tabs.create({ url: reviewUrl });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-  }, []);
+  /* ---------- Live recording & countdown states (kept clean, nothing from older sessions) ---------- */
+  if (recording) {
+    const rePhase = state.phases.find((p) => p.id === state.activePhaseId);
+    const title = counting
+      ? `Re-recording Step ${rePhase?.index ?? 1}`
+      : "Recording your task";
+    const description = counting
+      ? "Repeat only this step. Earlier and later steps stay unchanged."
+      : "Steps appear here as you work. Stop when the task is finished.";
 
-  function onPrimary() {
-    switch (panel) {
-      case "recording":
-      case "re-recording":
-        void send({ type: "TEACHONCE_STOP" });
-        break;
-      case "ready":
-      case "failed":
-        void openReview();
-        break;
-      case "sent":
-        if (handoffUrl) void chrome.tabs.create({ url: handoffUrl });
-        break;
-      default:
-        break;
-    }
+    return (
+      <div className="sp">
+        <Header phaseCount={state.phases.length} title={title} description={description} />
+
+        <div className="sp__body">
+          {error && (
+            <p className="sp__error">
+              <Icon name="info" size={13} /> {error}
+            </p>
+          )}
+          <ul className="sp__list">
+            {state.phases.map((p) => {
+              const isReRecording = counting && p.id === state.activePhaseId;
+              return (
+                <LivePhaseCard
+                  key={p.id}
+                  phase={p}
+                  selected={!counting && p.id === selectedId}
+                  reRecording={isReRecording}
+                  dimmed={counting && !isReRecording}
+                  onSelect={() => setSelectedId(p.id)}
+                  onRename={(t) =>
+                    void send({ type: "TEACHONCE_RENAME_PHASE", id: p.id, title: t })
+                  }
+                />
+              );
+            })}
+          </ul>
+        </div>
+
+        <footer className="sp__foot">
+          <div className="sp__summary">
+            <span className="sp__summaryLeft">
+              {plural(state.phases.length, "step")} ·{" "}
+              {plural(totalLiveCaptures, "screenshot")} · {fmt(totalLiveMs)}
+            </span>
+            <span className="sp__status" data-tone="neutral">
+              Recording
+            </span>
+          </div>
+          <button
+            className="sp__send"
+            onClick={() => void send({ type: "TEACHONCE_STOP" })}
+          >
+            {counting ? "Finish re-recording" : "Stop recording"}
+          </button>
+        </footer>
+      </div>
+    );
   }
 
-  if (mode === "start") {
+  /* ---------- Start screen (no saved recording or discarded) ---------- */
+  if (!sessionId || review.discarded || (review.loadStatus === "empty" && !review.cleanError)) {
     return (
       <div className="sp">
         <Header
           phaseCount={0}
           title="Record a task"
-          description="Name the task, then start. A toolbar appears at the top of the active tab and every marker lands here as a step."
+          description="Name the task, then start. A toolbar appears at the top of the page and every marker lands here as a step."
         />
 
         <div className="sp__body sp__body--form">
+          {review.discarded && (
+            <div className="sp__banner" data-tone="success" role="status">
+              <Icon name="check" size={13} />
+              <span>Recording deleted. Nothing was sent.</span>
+            </div>
+          )}
           <label className="sp__label" htmlFor="wf">
             Task name
           </label>
@@ -382,8 +242,7 @@ export function SidePanel() {
             </p>
           )}
           <p className="sp__note">
-            Inputs are masked and blocked regions are skipped before anything is
-            stored.
+            Passwords are never captured. Sensitive fields are masked before anything is stored.
           </p>
         </div>
 
@@ -407,129 +266,334 @@ export function SidePanel() {
     );
   }
 
-  const headerTitle = fill(spec.title);
-  const headerDescription =
-    panel === "sent" && uploadOutcome?.kind === "uploaded"
-      ? `All ${state.phases.length} reviewed steps were sent.`
-      : fill(spec.description);
-  const bannerTone = spec.banner?.tone;
-  const bannerText =
-    panel === "sent" && uploadOutcome?.kind === "uploaded"
-      ? `Sent · ${state.phases.length} steps saved`
-      : spec.banner
-        ? fill(spec.banner.text)
-        : "";
-  const bannerError = error ?? sendError;
-  const statusText = spec.status;
-  const statusTone = spec.tone;
+  /* ---------- Loading saved recording ---------- */
+  if (review.loadStatus === "loading" || (!review.session && !review.cleanError)) {
+    return (
+      <div className="sp">
+        <Header
+          phaseCount={state.phases.length}
+          title="Loading recording…"
+          description="Nothing has been sent yet."
+        />
+        <div className="sp__body">
+          <p className="sp__note" role="status">
+            Loading your steps and screenshots…
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  /* ---------- Error loading recording ---------- */
+  if (!review.session) {
+    return (
+      <div className="sp">
+        <Header
+          phaseCount={0}
+          title="Nothing to review"
+          description={review.cleanError ?? "No matching recording was found in this browser."}
+        />
+        <div className="sp__body">
+          <Button variant="primary" onClick={review.openLibrary}>
+            Open workflow library
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  const session = review.session;
+  const displayName = review.workflowName.trim() || session.workflowName;
+
+  /* ---------- Sent state ---------- */
+  if (review.isSent) {
+    return (
+      <div className="sp">
+        <Header
+          phaseCount={session.phases.length}
+          title="Workflow ready"
+          description="Your recording was sent to TeachOnce. The copy in this browser was deleted."
+        />
+        <div className="sp__body">
+          <div className="sp__sentCard">
+            <StatusPill tone="success">Sent</StatusPill>
+            <p className="sp__sentTitle">{displayName}</p>
+            <p className="sp__note">
+              {plural(session.phases.length, "step")} sent · Ready to test in TeachOnce.
+            </p>
+          </div>
+        </div>
+        <footer className="sp__foot">
+          <Button variant="primary" onClick={review.openLibrary}>
+            Open workflow library
+          </Button>
+        </footer>
+      </div>
+    );
+  }
+
+  /* ---------- Control centre: review, redact, confirm & send ---------- */
+  const hasOtherLabels = review.labelsByPhase.otherLabels.length > 0;
+  const statusTone = review.isFailed
+    ? "bad"
+    : review.isBusy
+      ? "neutral"
+      : "good";
+  const statusText = review.cleaning
+    ? "Preparing…"
+    : review.sendState.phase === "sending"
+      ? "Sending…"
+      : review.isFailed
+        ? "Send failed"
+        : "Not sent";
 
   return (
     <div className="sp">
       <Header
-        phaseCount={state.phases.length}
-        title={headerTitle}
-        description={headerDescription}
+        phaseCount={session.phases.length}
+        title="Check before sending"
+        description="Nothing has been sent yet. Click any screenshot to hide private details over the page."
       />
 
-      <div className="sp__body">
+      <div className="sp__body sp__body--review">
         {notice && (
           <p className="sp__error" role="status">
             <Icon name="info" size={13} /> {notice}
           </p>
         )}
-        {error && !spec.banner && (
-          <p className="sp__error">
+
+        {error && (
+          <p className="sp__error" role="alert">
             <Icon name="info" size={13} /> {error}
           </p>
         )}
-        {state.hosts && state.hosts.length > 0 && (
-          <p className="sp__note" data-testid="included-sites">
-            Sites included: {state.hosts.join(", ")}
-          </p>
-        )}
 
-        <ul className="sp__list">
-          {state.phases.map((p) => {
-            const isReRecording = counting && p.id === state.activePhaseId;
-            const phaseWithThumbs: LivePhase =
-              p.thumbs.length > 0
-                ? p
-                : { ...p, thumbs: sessionThumbsByPhase[p.id] ?? [] };
+        <section className="sp__reviewSection" aria-label="Task details">
+          <label htmlFor="review-workflow-name" className="sp__label">
+            Task name
+          </label>
+          <input
+            id="review-workflow-name"
+            className="sp__input"
+            type="text"
+            placeholder="Name this task"
+            value={review.workflowName}
+            onChange={(e) => review.setWorkflowName(e.target.value)}
+            disabled={review.isBusy}
+          />
+          <TextAreaField
+            label="What should TeachOnce automate?"
+            hint="Optional note sent with your recording."
+            placeholder="e.g. Copy new invoice emails into the monthly tracking sheet."
+            value={review.taskDescription}
+            maxLength={MAX_TASK_DESCRIPTION_LENGTH}
+            onChange={(e) => review.setTaskDescription(e.target.value)}
+            disabled={review.isBusy}
+          />
+        </section>
+
+        <div className="sp__countsRow">
+          <span>
+            {plural(session.phases.length, "step")} ·{" "}
+            {plural(review.keptCaptures.length, "screenshot")}
+            {review.totalMasks > 0
+              ? ` · ${plural(review.totalMasks, "redaction")}`
+              : ""}
+          </span>
+          {state.hosts && state.hosts.length > 0 && (
+            <span className="sp__sites" data-testid="included-sites">
+              Sites: {state.hosts.join(", ")}
+            </span>
+          )}
+        </div>
+
+        <ol className="sp__list">
+          {review.phaseGroups.map(({ phase, index, captures }) => {
+            const stepLabels = review.labelsByPhase.byPhaseId[phase.id] ?? [];
             return (
-              <PhaseCard
-                key={p.id}
-                phase={phaseWithThumbs}
-                selected={selectable && p.id === selectedId && !isReRecording}
-                completed={!counting && !recording}
-                reRecording={isReRecording}
-                /* 149:1009 — untouched rows drop to 60 % during a re-record. */
-                dimmed={counting && !isReRecording}
-                onSelect={() => setSelectedId(p.id)}
-                onRename={(title) =>
-                  void send({ type: "TEACHONCE_RENAME_PHASE", id: p.id, title })
-                }
+              <ReviewStepCard
+                key={phase.id}
+                phaseId={phase.id}
+                index={index}
+                title={phase.title}
+                captures={captures}
+                redactions={review.redactions}
+                labels={stepLabels}
+                busy={review.isBusy}
+                onRename={(t) => void review.renamePhase(phase.id, t)}
+                onOpenCapture={(captureId) => {
+                  setError(null);
+                  void openReviewLayer(session.id, captureId).catch((e: unknown) => {
+                    setError(
+                      e instanceof Error
+                        ? e.message
+                        : "Could not open screenshot editor.",
+                    );
+                  });
+                }}
+                onRemoveCapture={review.handleRemoveCapture}
+                onRemoveLabel={review.handleRemoveLabel}
               />
             );
           })}
+        </ol>
 
-          {/* 147:383 / 148:407 pin the outcome notice under the last card, inside
-              the list, not under the button. 195:5: each carries its own icon. */}
-          {spec.banner && (
-            <li
-              className="sp__banner"
-              data-tone={bannerTone}
-              role="status"
-            >
-              <Icon
-                name={bannerTone === "error" ? "info" : "check"}
-                size={13}
-              />
-              <span>
-                {bannerTone === "error" && bannerError ? `${bannerError} · ` : ""}
-                {bannerText}
-              </span>
-            </li>
-          )}
-        </ul>
+        {hasOtherLabels && (
+          <section className="sp__otherLabels" aria-label="Other button names">
+            <h3 className="sp__labelsTitle">Other button names</h3>
+            <p className="sp__labelsNote">
+              Removing a name applies to the whole recording.
+            </p>
+            <ul className="sp__labelChips">
+              {review.labelsByPhase.otherLabels.map((label) => (
+                <li key={label} className="sp__chip">
+                  <span className="sp__chipText">{label}</span>
+                  <button
+                    type="button"
+                    className="sp__chipRemove"
+                    aria-label={`Remove ${label}`}
+                    disabled={review.isBusy}
+                    onClick={() => review.handleRemoveLabel(label)}
+                  >
+                    ×
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {review.cleanError && (
+          <div className="sp__banner" data-tone="error" role="alert">
+            <Icon name="info" size={13} />
+            <span>{review.cleanError}</span>
+          </div>
+        )}
+
+        {review.isFailed && review.sendState.phase === "failed" && (
+          <div className="sp__banner" data-tone="error" role="alert">
+            <Icon name="info" size={13} />
+            <span>
+              <strong>Could not send.</strong> {review.sendState.error}
+            </span>
+          </div>
+        )}
+
+        {review.downloadError && (
+          <div className="sp__banner" data-tone="error" role="alert">
+            <Icon name="info" size={13} />
+            <span>{review.downloadError}</span>
+          </div>
+        )}
+
+        {review.downloadMessage && (
+          <div className="sp__banner" data-tone="success" role="status">
+            <Icon name="check" size={13} />
+            <span>{review.downloadMessage}</span>
+          </div>
+        )}
+
+        {confirmOpen && (
+          <section className="sp__confirm" aria-label="Confirm before sending">
+            <h3 className="sp__confirmTitle">Ready to send?</h3>
+            <p className="sp__confirmText">
+              Sent: {plural(session.phases.length, "step")},{" "}
+              {plural(review.keptCaptures.length, "screenshot")} (with your
+              redactions burned in), what you clicked and typed into (not what
+              you typed), website addresses, your task name and note. Text on
+              pages is removed, but screenshots can still show what is not
+              covered by a box.
+            </p>
+            <p className="sp__consent">
+              TeachOnce and its AI will receive the cleaned recording.
+            </p>
+            <div className="sp__confirmActions">
+              <Button
+                variant="secondary"
+                disabled={review.isBusy}
+                onClick={() => setConfirmOpen(false)}
+              >
+                Back
+              </Button>
+              <Button
+                variant="primary"
+                disabled={review.isBusy}
+                onClick={() => void review.cleanAndSend()}
+              >
+                {review.cleaning
+                  ? "Preparing…"
+                  : review.sendState.phase === "sending"
+                    ? "Sending…"
+                    : review.isFailed
+                      ? "Try again"
+                      : "Send to TeachOnce"}
+              </Button>
+            </div>
+          </section>
+        )}
       </div>
 
       <footer className="sp__foot">
         <div className="sp__summary">
-          <span className="sp__summaryLeft">
-            {plural(state.phases.length, "step")} ·{" "}
-            {plural(totalCaptures, "image")} · {fmt(totalMs)}
-          </span>
+          <button
+            type="button"
+            className="sp__deleteLink"
+            disabled={review.isBusy}
+            onClick={() => void review.handleDiscard()}
+          >
+            Delete recording
+          </button>
           <span className="sp__status" data-tone={statusTone}>
             {statusTone === "bad" && <Icon name="info" size={12} />}
             {statusText}
           </span>
         </div>
 
-        {/* Send Progress 285:2599 — 380x4 above the action. There is no progress
-            signal to report, so the bar sweeps rather than claiming a
-            percentage; the design's 55 % is a static mock. */}
-        {panel === "sending" && (
+        {review.sendState.phase === "sending" && (
           <div className="sp__progress" role="progressbar" aria-label="Sending">
             <span className="sp__progressBar" />
           </div>
         )}
 
-        <button
-          className="sp__send"
-          data-busy={spec.cta_state === "busy" || undefined}
-          disabled={spec.cta_state !== "enabled"}
-          onClick={onPrimary}
-        >
-          {/* No frame in 36:237 puts an icon on this button — not the arrow on
-              Ready, not an external-link on Sent. The label carries it. */}
-          {ctaLabel}
-        </button>
+        {review.isFailed && (
+          <div className="sp__failedActions">
+            <Button
+              variant="secondary"
+              disabled={review.isBusy}
+              onClick={() => void review.handleDownloadCleaned()}
+            >
+              Download file
+            </Button>
+            <Button
+              variant="primary"
+              disabled={review.isBusy}
+              onClick={() => void review.cleanAndSend()}
+            >
+              Try again
+            </Button>
+          </div>
+        )}
+
+        {!review.isFailed && !confirmOpen && (
+          <button
+            type="button"
+            className="sp__send"
+            data-busy={review.isBusy || undefined}
+            disabled={review.isBusy}
+            onClick={() => setConfirmOpen(true)}
+          >
+            {review.cleaning
+              ? "Preparing…"
+              : review.sendState.phase === "sending"
+                ? "Sending…"
+                : "Review & send"}
+          </button>
+        )}
       </footer>
     </div>
   );
 }
 
-/** Fixed Header 36:108 — h128, brand row / title / description. */
 function Header({
   phaseCount,
   title,
@@ -553,18 +617,9 @@ function Header({
   );
 }
 
-/**
- * Phase Card 33:94 — Default 33:53 · Selected 33:62 · Completed 33:76 ·
- * Re-recording 33:85.
- *
- * The set has no Hover variant, so none is invented here; selection is the only
- * pointer affordance. Heights are minimums rather than the fixed 92/142, so a
- * long phase title wraps instead of being clipped.
- */
-function PhaseCard({
+function LivePhaseCard({
   phase,
   selected,
-  completed,
   reRecording,
   dimmed,
   onSelect,
@@ -572,7 +627,6 @@ function PhaseCard({
 }: {
   phase: LivePhase;
   selected: boolean;
-  completed: boolean;
   reRecording: boolean;
   dimmed: boolean;
   onSelect: () => void;
@@ -582,18 +636,11 @@ function PhaseCard({
   const [draft, setDraft] = useState(phase.title);
   useEffect(() => setDraft(phase.title), [phase.title]);
 
-  const thumb = phase.thumbs[phase.thumbs.length - 1];
-  const tone = reRecording
-    ? "re-recording"
-    : completed
-      ? "completed"
-      : "default";
-
   return (
     <li
       className="sp__card"
       data-selected={selected || undefined}
-      data-tone={tone}
+      data-tone={reRecording ? "re-recording" : "default"}
       data-dim={dimmed || undefined}
     >
       <button
@@ -603,22 +650,9 @@ function PhaseCard({
         aria-pressed={selected}
       >
         <span className="sp__index">{phase.index}</span>
-
-        {/* Evidence Thumbnail 33:57 — 64x44 with a 48x28 window at (7,7). The
-            window is the empty state; a real capture replaces it. */}
         <span className="sp__thumb">
-          {thumb ? (
-            <img src={thumb} alt="" />
-          ) : (
-            <span className="sp__thumbWindow" aria-hidden="true" />
-          )}
-          {/* Saved redaction mask 150:1411 — opaque, because it stands for what
-              was burned into the file rather than for a preview. */}
-          {phase.redacted && (
-            <span className="sp__thumbMask" aria-hidden="true" />
-          )}
+          <span className="sp__thumbWindow" aria-hidden="true" />
         </span>
-
         <span className="sp__copy">
           {editing ? (
             <input
@@ -629,8 +663,7 @@ function PhaseCard({
               onChange={(e) => setDraft(e.target.value)}
               onBlur={() => {
                 setEditing(false);
-                if (draft.trim() && draft !== phase.title)
-                  onRename(draft.trim());
+                if (draft.trim() && draft !== phase.title) onRename(draft.trim());
               }}
               onKeyDown={(e) => {
                 e.stopPropagation();
@@ -645,17 +678,11 @@ function PhaseCard({
             <span className="sp__cardTitle">{phase.title}</span>
           )}
           <span className="sp__cardMeta">
-            {fmt(phase.durationMs)} · {plural(phase.captureCount, "image")}
+            {fmt(phase.durationMs)} · {plural(phase.captureCount, "screenshot")}
           </span>
         </span>
-        {/* Redacted evidence label 150:1412 — the mask is a black rectangle and
-            nothing else; the word is what says it was deliberate. */}
-        {phase.redacted && <span className="sp__redacted">Redacted</span>}
       </button>
 
-      {/* Actions 33:71 — only the Selected variant exposes them, and 149:1009
-          shows the re-recording card with none: the countdown belongs to the
-          overlay scrim, and the footer is what ends the re-record. */}
       {selected && (
         <div className="sp__actions">
           <button
@@ -665,6 +692,147 @@ function PhaseCard({
           >
             Rename
           </button>
+        </div>
+      )}
+    </li>
+  );
+}
+
+function ReviewStepCard({
+  phaseId,
+  index,
+  title,
+  captures,
+  redactions,
+  labels,
+  busy,
+  onRename,
+  onOpenCapture,
+  onRemoveCapture,
+  onRemoveLabel,
+}: {
+  phaseId: string;
+  index: number;
+  title: string;
+  captures: CaptureMarker[];
+  redactions: Record<string, { id: string; x: number; y: number; w: number; h: number }[]>;
+  labels: string[];
+  busy: boolean;
+  onRename: (title: string) => void;
+  onOpenCapture: (captureId: string) => void;
+  onRemoveCapture: (captureId: string) => void;
+  onRemoveLabel: (label: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(title);
+  useEffect(() => setDraft(title), [title]);
+
+  return (
+    <li className="sp__card sp__reviewCard" data-phase-id={phaseId}>
+      <div className="sp__reviewStepHead">
+        <span className="sp__index">{index}</span>
+        <div className="sp__copy">
+          {editing ? (
+            <input
+              className="sp__rename"
+              aria-label={`Rename step ${index}`}
+              autoFocus
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onBlur={() => {
+                setEditing(false);
+                if (draft.trim() && draft.trim() !== title) {
+                  onRename(draft.trim());
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                if (e.key === "Escape") {
+                  setDraft(title);
+                  setEditing(false);
+                }
+              }}
+            />
+          ) : (
+            <span className="sp__cardTitle">{title}</span>
+          )}
+          <span className="sp__cardMeta">{plural(captures.length, "screenshot")}</span>
+        </div>
+        <button
+          type="button"
+          className="sp__act"
+          disabled={busy}
+          onClick={() => setEditing(true)}
+        >
+          Rename
+        </button>
+      </div>
+
+      {captures.length > 0 && (
+        <div className="sp__thumbGrid" data-testid={`step-grid-${index}`}>
+          {captures.map((cap, ci) => {
+            const capRegions = (redactions[cap.id] ?? []).filter(
+              (r) => r.w > 0 && r.h > 0,
+            );
+            const maskCount = capRegions.length;
+            return (
+              <div key={cap.id} className="sp__gridItem">
+                <div className="sp__gridFrame">
+                  <EvidenceThumbnail
+                    src={cap.thumb}
+                    redacted={maskCount > 0}
+                    regions={capRegions}
+                    label={`Step ${index} · ${title}, screenshot ${ci + 1}${
+                      maskCount > 0 ? ` (${plural(maskCount, "redaction")})` : ""
+                    }`}
+                    onClick={() => onOpenCapture(cap.id)}
+                  />
+                </div>
+                <div className="sp__gridMeta">
+                  <span className="sp__gridCaption">
+                    #{ci + 1}
+                    {maskCount > 0 ? ` · ${maskCount} box${maskCount === 1 ? "" : "es"}` : ""}
+                  </span>
+                  <button
+                    type="button"
+                    className="sp__gridRemove"
+                    aria-label={`Remove screenshot ${ci + 1} from step ${index}`}
+                    disabled={busy}
+                    onClick={() => onRemoveCapture(cap.id)}
+                  >
+                    Remove
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {labels.length > 0 && (
+        <div className="sp__stepLabels">
+          <p className="sp__labelsTitle">
+            Button names that will be sent from this step
+          </p>
+          <p className="sp__labelsNote">
+            Removing a name applies to the whole recording.
+          </p>
+          <ul className="sp__labelChips">
+            {labels.map((label) => (
+              <li key={label} className="sp__chip">
+                <span className="sp__chipText">{label}</span>
+                <button
+                  type="button"
+                  className="sp__chipRemove"
+                  aria-label={`Remove ${label}`}
+                  disabled={busy}
+                  onClick={() => onRemoveLabel(label)}
+                >
+                  ×
+                </button>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
     </li>

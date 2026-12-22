@@ -1,0 +1,613 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+import {
+  cleanMultiStreamSessionInBrowser,
+  computeVisibleLabelsByPhaseMultiStreamInBrowser,
+  type CaptureFrameMetadata,
+  type CensorRegion,
+  type ExtensionMessage,
+  type LabelsByPhase,
+  type RecordedSession,
+  type RecordingStream,
+  type SendState,
+} from "@teachonce/shared";
+
+import {
+  CLEANED_SESSION_STORAGE_KEY,
+  DASHBOARD_URL,
+  SEND_STATE_STORAGE_KEY,
+  removedCapturesStorageKey,
+  reviewDraftStorageKey,
+} from "../config";
+import { loadRawRecording } from "../recordingDb";
+import { IDLE_SEND_STATE } from "../sendFlow";
+import { normalizeStaleSendingState } from "../sessionStorage";
+import {
+  MAX_UPLOAD_JSON_BYTES,
+  SEND_UNCONFIRMED_MESSAGE,
+  UPLOAD_TIMEOUT_MS,
+  errorMessage,
+} from "../upload";
+import {
+  filterRemovedCaptureEvents,
+  loadRemovedCaptureIds,
+  saveRemovedCaptureIds,
+} from "./removedCaptures";
+import {
+  loadReviewDraft,
+  patchReviewDraft,
+  type ReviewDraft,
+} from "./reviewDraft";
+
+export type ReviewLoadStatus = "idle" | "loading" | "ready" | "empty";
+
+export const SEND_GUARD_TIMEOUT_MS = UPLOAD_TIMEOUT_MS + 5_000;
+
+export function matchesSession(state: SendState | undefined, sessionId: string): boolean {
+  if (!state) return false;
+  if (state.phase === "idle") return true;
+  if (state.phase === "sending" || state.phase === "sent") {
+    return state.sessionId === sessionId;
+  }
+  return !state.sessionId || state.sessionId === sessionId;
+}
+
+/**
+ * Shared helper for cleaning a session using the latest persisted review draft
+ * and removed captures from `chrome.storage.local`. Exported so tests can
+ * verify send always re-reads persisted redactions.
+ */
+export async function prepareCleanedSessionForSend(params: {
+  session: RecordedSession;
+  streams: RecordingStream[];
+  captureMetaById: Record<string, CaptureFrameMetadata>;
+  customEvents: unknown[];
+  fallbackWorkflowName: string;
+  fallbackTaskDescription: string;
+  fallbackRemovedLabels: Iterable<string>;
+  fallbackRemovedCaptureIds: ReadonlySet<string>;
+  reviewedAt?: number;
+}): Promise<{ cleaned: RecordedSession; jsonBytes: number }> {
+  const { session, streams, captureMetaById, customEvents } = params;
+  const [persistedDraft, persistedRemoved] = await Promise.all([
+    loadReviewDraft(session.id),
+    loadRemovedCaptureIds(session.id),
+  ]);
+
+  const removedIds =
+    persistedRemoved.size > 0 ? persistedRemoved : params.fallbackRemovedCaptureIds;
+  const keptCaptures = session.captures.filter((c) => !removedIds.has(c.id));
+  const keptCustomEvents = filterRemovedCaptureEvents(customEvents, removedIds);
+
+  const workflowName =
+    (persistedDraft.workflowName ?? params.fallbackWorkflowName).trim() ||
+    session.workflowName;
+  const taskDescription =
+    persistedDraft.taskDescription ?? params.fallbackTaskDescription;
+  const removedLabels =
+    persistedDraft.removedLabels.length > 0
+      ? persistedDraft.removedLabels
+      : [...params.fallbackRemovedLabels];
+
+  const sessionToClean: RecordedSession = {
+    ...session,
+    workflowName,
+    captures: keptCaptures,
+  };
+
+  const cleaned = await cleanMultiStreamSessionInBrowser(
+    sessionToClean,
+    streams,
+    captureMetaById,
+    persistedDraft.redactions,
+    {
+      taskDescription,
+      reviewedAt: params.reviewedAt ?? Date.now(),
+      removedLabels,
+      customEvents: keptCustomEvents,
+    },
+  );
+  const jsonBytes = new Blob([JSON.stringify(cleaned)]).size;
+  return { cleaned, jsonBytes };
+}
+
+export function useReview(sessionId: string | null, enabled: boolean) {
+  const [loadStatus, setLoadStatus] = useState<ReviewLoadStatus>("idle");
+  const [session, setSession] = useState<RecordedSession | null>(null);
+  const [streams, setStreams] = useState<RecordingStream[]>([]);
+  const [captureMetaById, setCaptureMetaById] = useState<
+    Record<string, CaptureFrameMetadata>
+  >({});
+  const [customEvents, setCustomEvents] = useState<unknown[]>([]);
+  const [workflowName, setWorkflowNameState] = useState("");
+  const [taskDescription, setTaskDescriptionState] = useState("");
+  const [redactions, setRedactions] = useState<Record<string, CensorRegion[]>>({});
+  const [removedCaptureIds, setRemovedCaptureIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [removedLabels, setRemovedLabels] = useState<Set<string>>(() => new Set());
+  const [availableLabelsByPhase, setAvailableLabelsByPhase] = useState<LabelsByPhase>({
+    byPhaseId: {},
+    otherLabels: [],
+  });
+  const [cleaning, setCleaning] = useState(false);
+  const [cleanError, setCleanError] = useState<string | null>(null);
+  const [downloadMessage, setDownloadMessage] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [discarded, setDiscarded] = useState(false);
+  const [sendState, setSendState] = useState<SendState>(IDLE_SEND_STATE);
+  const [sentSnapshot, setSentSnapshot] = useState<{ handoffUrl: string } | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!enabled || !sessionId) {
+      setSession(null);
+      setStreams([]);
+      setCaptureMetaById({});
+      setCustomEvents([]);
+      setLoadStatus(enabled ? "empty" : "idle");
+      return;
+    }
+
+    let cancelled = false;
+    setLoadStatus("loading");
+    setCleanError(null);
+    setDiscarded(false);
+    setSentSnapshot(null);
+
+    void Promise.all([
+      loadRawRecording(sessionId),
+      chrome.storage.local.get(SEND_STATE_STORAGE_KEY),
+      loadRemovedCaptureIds(sessionId),
+      loadReviewDraft(sessionId),
+    ])
+      .then(([loaded, store, persistedRemoved, draft]) => {
+        if (cancelled) return;
+        const storedSend = store[SEND_STATE_STORAGE_KEY] as SendState | undefined;
+
+        if (storedSend && matchesSession(storedSend, sessionId)) {
+          const stale = normalizeStaleSendingState(storedSend);
+          if (stale) {
+            setSendState(stale);
+            void chrome.storage.local.set({ [SEND_STATE_STORAGE_KEY]: stale });
+          } else {
+            setSendState(storedSend);
+          }
+        } else {
+          setSendState(IDLE_SEND_STATE);
+        }
+
+        if (!loaded || loaded.session.id !== sessionId) {
+          setSession(null);
+          setStreams([]);
+          setCaptureMetaById({});
+          setCustomEvents([]);
+          setLoadStatus("empty");
+          return;
+        }
+
+        setSession(loaded.session);
+        setStreams(loaded.streams);
+        setCaptureMetaById(loaded.captureMetaById);
+        setCustomEvents(loaded.recording.customEvents ?? []);
+        setRemovedCaptureIds(persistedRemoved);
+        setRedactions(draft.redactions);
+        setRemovedLabels(new Set(draft.removedLabels));
+        setWorkflowNameState(draft.workflowName ?? loaded.session.workflowName);
+        setTaskDescriptionState(
+          draft.taskDescription ?? loaded.session.review?.taskDescription ?? "",
+        );
+        setLoadStatus("ready");
+      })
+      .catch((e: unknown) => {
+        if (cancelled) return;
+        setCleanError(
+          `Could not read recording from extension storage: ${errorMessage(e)}`,
+        );
+        setLoadStatus("empty");
+      });
+
+    const draftKey = reviewDraftStorageKey(sessionId);
+    const removedKey = removedCapturesStorageKey(sessionId);
+
+    const onChange = (
+      changes: Record<string, chrome.storage.StorageChange>,
+      area: string,
+    ) => {
+      if (area !== "local") return;
+      if (changes[SEND_STATE_STORAGE_KEY]) {
+        const next =
+          (changes[SEND_STATE_STORAGE_KEY].newValue as SendState | undefined) ??
+          IDLE_SEND_STATE;
+        if (matchesSession(next, sessionId)) {
+          setSendState(next);
+        }
+      }
+      if (changes[draftKey]) {
+        const nextDraft = changes[draftKey].newValue as ReviewDraft | undefined;
+        setRedactions(nextDraft?.redactions ?? {});
+        setRemovedLabels(new Set(nextDraft?.removedLabels ?? []));
+        if (typeof nextDraft?.workflowName === "string") {
+          setWorkflowNameState(nextDraft.workflowName);
+        }
+        if (typeof nextDraft?.taskDescription === "string") {
+          setTaskDescriptionState(nextDraft.taskDescription);
+        }
+      }
+      if (changes[removedKey]) {
+        const raw = changes[removedKey].newValue;
+        setRemovedCaptureIds(
+          Array.isArray(raw)
+            ? new Set(raw.filter((x): x is string => typeof x === "string" && x.length > 0))
+            : new Set(),
+        );
+      }
+    };
+
+    chrome.storage.onChanged.addListener(onChange);
+    return () => {
+      cancelled = true;
+      chrome.storage.onChanged.removeListener(onChange);
+    };
+  }, [sessionId, enabled]);
+
+  // Recover if a "sending" state becomes stale while the panel stays open.
+  useEffect(() => {
+    if (sendState.phase !== "sending") return;
+    const id = window.setInterval(() => {
+      const stale = normalizeStaleSendingState(sendState);
+      if (stale) {
+        setSendState(stale);
+        void chrome.storage.local.set({ [SEND_STATE_STORAGE_KEY]: stale });
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [sendState]);
+
+  const setWorkflowName = useCallback(
+    (value: string) => {
+      setWorkflowNameState(value);
+      if (sessionId) {
+        void patchReviewDraft(sessionId, { workflowName: value }).catch(() => undefined);
+      }
+    },
+    [sessionId],
+  );
+
+  const setTaskDescription = useCallback(
+    (value: string) => {
+      setTaskDescriptionState(value);
+      if (sessionId) {
+        void patchReviewDraft(sessionId, { taskDescription: value }).catch(
+          () => undefined,
+        );
+      }
+    },
+    [sessionId],
+  );
+
+  const keptCaptures = useMemo(() => {
+    if (!session) return [];
+    return session.captures.filter((c) => !removedCaptureIds.has(c.id));
+  }, [session, removedCaptureIds]);
+
+  const keptCustomEvents = useMemo(
+    () => filterRemovedCaptureEvents(customEvents, removedCaptureIds),
+    [customEvents, removedCaptureIds],
+  );
+
+  const keptSession = useMemo(() => {
+    if (!session) return null;
+    return { ...session, captures: keptCaptures };
+  }, [session, keptCaptures]);
+
+  const phaseGroups = useMemo(() => {
+    if (!session) return [];
+    return session.phases.map((p, i) => ({
+      phase: p,
+      index: i + 1,
+      captures: keptCaptures.filter((c) => c.phaseId === p.id),
+    }));
+  }, [session, keptCaptures]);
+
+  // Recompute visible button names per step whenever the session, kept captures, or masks change.
+  useEffect(() => {
+    if (!keptSession) {
+      setAvailableLabelsByPhase({ byPhaseId: {}, otherLabels: [] });
+      return;
+    }
+    let cancelled = false;
+    void computeVisibleLabelsByPhaseMultiStreamInBrowser(
+      keptSession,
+      streams,
+      captureMetaById,
+      redactions,
+      keptCustomEvents,
+    )
+      .then((res) => {
+        if (!cancelled) setAvailableLabelsByPhase(res);
+      })
+      .catch(() => {
+        if (!cancelled) setAvailableLabelsByPhase({ byPhaseId: {}, otherLabels: [] });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [keptSession, streams, captureMetaById, redactions, keptCustomEvents]);
+
+  const labelsByPhase = useMemo(() => {
+    const byPhaseId: Record<string, string[]> = {};
+    for (const [phaseId, list] of Object.entries(availableLabelsByPhase.byPhaseId)) {
+      byPhaseId[phaseId] = list.filter((l) => !removedLabels.has(l));
+    }
+    const otherLabels = availableLabelsByPhase.otherLabels.filter(
+      (l) => !removedLabels.has(l),
+    );
+    return { byPhaseId, otherLabels };
+  }, [availableLabelsByPhase, removedLabels]);
+
+  const handleRemoveCapture = useCallback(
+    (captureId: string) => {
+      setRemovedCaptureIds((prev) => {
+        const next = new Set(prev);
+        next.add(captureId);
+        if (sessionId) {
+          void saveRemovedCaptureIds(sessionId, next).catch(() => undefined);
+        }
+        return next;
+      });
+    },
+    [sessionId],
+  );
+
+  const handleRemoveLabel = useCallback(
+    (label: string) => {
+      setRemovedLabels((prev) => {
+        const next = new Set(prev);
+        next.add(label);
+        if (sessionId) {
+          void patchReviewDraft(sessionId, { removedLabels: [...next] }).catch(
+            () => undefined,
+          );
+        }
+        return next;
+      });
+    },
+    [sessionId],
+  );
+
+  const totalMasks = useMemo(() => {
+    const keptIds = new Set(keptCaptures.map((c) => c.id));
+    return Object.entries(redactions).reduce(
+      (sum, [id, list]) =>
+        keptIds.has(id)
+          ? sum + list.filter((r) => r.w > 0 && r.h > 0).length
+          : sum,
+      0,
+    );
+  }, [keptCaptures, redactions]);
+
+  const isBusy = cleaning || sendState.phase === "sending";
+  const isSent = Boolean(sentSnapshot) || sendState.phase === "sent";
+  const isFailed = !isSent && sendState.phase === "failed";
+
+  const renamePhase = useCallback(
+    async (phaseId: string, title: string) => {
+      const trimmed = title.trim();
+      if (!trimmed) return;
+      setSession((prev) =>
+        prev
+          ? {
+              ...prev,
+              phases: prev.phases.map((p) =>
+                p.id === phaseId ? { ...p, title: trimmed } : p,
+              ),
+            }
+          : prev,
+      );
+      try {
+        await chrome.runtime.sendMessage({
+          type: "TEACHONCE_RENAME_PHASE",
+          id: phaseId,
+          title: trimmed,
+        } satisfies ExtensionMessage);
+      } catch {
+        /* ignore */
+      }
+    },
+    [],
+  );
+
+  const cleanAndSend = useCallback(async () => {
+    if (!session || isBusy) return;
+    setCleanError(null);
+    setDownloadMessage(null);
+    setDownloadError(null);
+    setCleaning(true);
+
+    let cleaned: RecordedSession;
+    try {
+      const prepared = await prepareCleanedSessionForSend({
+        session,
+        streams,
+        captureMetaById,
+        customEvents,
+        fallbackWorkflowName: workflowName,
+        fallbackTaskDescription: taskDescription,
+        fallbackRemovedLabels: removedLabels,
+        fallbackRemovedCaptureIds: removedCaptureIds,
+      });
+      if (prepared.jsonBytes > MAX_UPLOAD_JSON_BYTES) {
+        if (mountedRef.current) {
+          setCleaning(false);
+          setCleanError(
+            "This recording is too large to send (over 32 MB). Try removing some screenshots and send again.",
+          );
+        }
+        return;
+      }
+      cleaned = prepared.cleaned;
+      await chrome.storage.local.set({ [CLEANED_SESSION_STORAGE_KEY]: cleaned });
+    } catch (e) {
+      console.warn("[TeachOnce] Could not prepare recording:", errorMessage(e));
+      if (mountedRef.current) {
+        setCleaning(false);
+        setCleanError(
+          "We could not prepare your recording. Nothing was sent. Please try again.",
+        );
+      }
+      return;
+    }
+
+    if (!mountedRef.current) return;
+    setCleaning(false);
+    setSendState({ phase: "sending", sessionId: session.id, startedAt: Date.now() });
+
+    let timer: number | undefined;
+    try {
+      const response = await Promise.race([
+        chrome.runtime.sendMessage({
+          type: "TEACHONCE_UPLOAD_SESSION",
+          sessionId: session.id,
+        } satisfies ExtensionMessage) as Promise<SendState | undefined>,
+        new Promise<never>((_, reject) => {
+          timer = window.setTimeout(
+            () => reject(new Error("Upload timed out waiting for the background worker.")),
+            SEND_GUARD_TIMEOUT_MS,
+          );
+        }),
+      ]);
+
+      if (!mountedRef.current) return;
+      if (response && matchesSession(response, session.id)) {
+        setSendState(response);
+        if (response.phase === "sent") {
+          setSentSnapshot({ handoffUrl: response.handoffUrl });
+        }
+      } else {
+        setSendState({
+          phase: "failed",
+          sessionId: session.id,
+          error: SEND_UNCONFIRMED_MESSAGE,
+        });
+      }
+    } catch (e) {
+      console.warn("[TeachOnce] Send request failed:", errorMessage(e));
+      if (!mountedRef.current) return;
+      setSendState({
+        phase: "failed",
+        sessionId: session.id,
+        reason: "timeout",
+        error: SEND_UNCONFIRMED_MESSAGE,
+      });
+    } finally {
+      if (timer !== undefined) window.clearTimeout(timer);
+    }
+  }, [
+    session,
+    isBusy,
+    streams,
+    captureMetaById,
+    customEvents,
+    workflowName,
+    taskDescription,
+    removedLabels,
+    removedCaptureIds,
+  ]);
+
+  const handleDownloadCleaned = useCallback(async () => {
+    setDownloadError(null);
+    setDownloadMessage(null);
+    try {
+      const res = (await chrome.runtime.sendMessage({
+        type: "TEACHONCE_DOWNLOAD_CLEANED",
+        filename: session ? `teachonce-recording-${session.id}.json` : undefined,
+      })) as { ok?: boolean; filename?: string; error?: string } | undefined;
+      if (!res?.ok) {
+        setDownloadError(res?.error ?? "Could not download the file.");
+        return;
+      }
+      setDownloadMessage(
+        `Saved ${res.filename ?? "file"} to your computer. This recording has not been sent.`,
+      );
+    } catch (e) {
+      console.warn("[TeachOnce] Download failed:", errorMessage(e));
+      setDownloadError("Could not download the file. Please try again.");
+    }
+  }, [session]);
+
+  const handleDiscard = useCallback(async (): Promise<boolean> => {
+    if (isBusy || !session) return false;
+    const confirmed = window.confirm(
+      "Discard this recording? It will be permanently deleted from your browser.",
+    );
+    if (!confirmed) return false;
+    try {
+      const res = (await chrome.runtime.sendMessage({
+        type: "TEACHONCE_DISCARD_RECORDING",
+        sessionId: session.id,
+      } satisfies ExtensionMessage)) as { ok?: boolean; error?: string } | undefined;
+      if (!res?.ok) {
+        setCleanError(
+          res?.error ?? "Could not discard the recording. Please try again.",
+        );
+        return false;
+      }
+      setSession(null);
+      setDiscarded(true);
+      setLoadStatus("empty");
+      return true;
+    } catch (e) {
+      console.warn("[TeachOnce] Discard failed:", errorMessage(e));
+      setCleanError("Could not discard the recording. Please try again.");
+      return false;
+    }
+  }, [isBusy, session]);
+
+  const openLibrary = useCallback(() => {
+    const url =
+      sentSnapshot?.handoffUrl ??
+      (sendState.phase === "sent"
+        ? sendState.handoffUrl
+        : `${DASHBOARD_URL.replace(/\/+$/, "")}/library`);
+    void chrome.tabs.create({ url });
+  }, [sentSnapshot, sendState]);
+
+  return {
+    loadStatus,
+    session,
+    workflowName,
+    setWorkflowName,
+    taskDescription,
+    setTaskDescription,
+    redactions,
+    keptCaptures,
+    phaseGroups,
+    labelsByPhase,
+    totalMasks,
+    cleaning,
+    cleanError,
+    downloadMessage,
+    downloadError,
+    discarded,
+    sendState,
+    sentSnapshot,
+    isBusy,
+    isSent,
+    isFailed,
+    handleRemoveCapture,
+    handleRemoveLabel,
+    renamePhase,
+    cleanAndSend,
+    handleDownloadCleaned,
+    handleDiscard,
+    openLibrary,
+  };
+}

@@ -213,7 +213,6 @@
 }
 
 .to-bar[data-mode="idle"] { width: 500px; }
-.to-bar[data-mode="review"] { width: 628px; }
 .to-bar[data-mode="live"] { width: 524px; }
 
 /* Inert 27:128 — the toolbar during the countdown, above the scrim. */
@@ -385,45 +384,6 @@
   color: var(--rec);
 }
 
-/* ---------- Review & send (primary when idle & recording saved) ---------- */
-
-.to-review {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 124px;
-  height: 40px;
-  padding: 0 12px;
-  flex: none;
-  border: 1px solid var(--ink);
-  border-radius: 12px;
-  background: var(--ink);
-  color: var(--on-dark);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 17px;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    background var(--fast) var(--ease-out),
-    border-color var(--fast) var(--ease-out),
-    box-shadow var(--fast) var(--ease-out);
-}
-
-.to-review:hover {
-  background: var(--ink-hover);
-  border-color: var(--ink-hover);
-  box-shadow: 0 6px 14px rgba(20, 26, 41, 0.24);
-}
-
-.to-review:active {
-  background: var(--ink-pressed);
-  border-color: var(--ink-pressed);
-  transform: translateY(1px);
-  transition-timing-function: var(--ease-in);
-}
-
-.to-review:focus-visible,
 .to-hide:focus-visible,
 .to-show-notch:focus-visible {
   outline: none;
@@ -517,7 +477,7 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
-  width: 72px;
+  width: 144px;
   height: 12px;
   padding: 0;
   border: 0;

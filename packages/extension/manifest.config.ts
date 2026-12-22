@@ -48,4 +48,11 @@ export default defineManifest({
     "alarms",
   ],
   host_permissions: ["<all_urls>"],
+  web_accessible_resources: [
+    {
+      resources: ["src/layer/index.html"],
+      matches: ["<all_urls>"],
+      use_dynamic_url: true,
+    },
+  ],
 });

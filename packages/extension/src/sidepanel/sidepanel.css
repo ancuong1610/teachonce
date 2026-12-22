@@ -625,3 +625,254 @@ body {
   line-height: 16px;
   color: var(--color-text-meta);
 }
+
+/* ---------- Review control centre ---------- */
+
+.sp__body--review {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sp__reviewSection {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sp__countsRow {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+  color: var(--color-text-meta);
+}
+
+.sp__sites {
+  overflow-wrap: anywhere;
+}
+
+.sp__reviewCard {
+  gap: 10px;
+}
+
+.sp__reviewStepHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sp__thumbGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.sp__gridItem {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.sp__gridFrame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border-radius: 8px;
+}
+
+.sp__gridFrame > button {
+  width: 100%;
+  height: 100%;
+}
+
+.sp__gridMeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--color-text-meta);
+}
+
+.sp__gridCaption {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sp__gridRemove {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 11px;
+  color: var(--color-text-meta);
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.sp__gridRemove:hover:not(:disabled) {
+  color: var(--color-danger);
+}
+
+.sp__gridRemove:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.sp__stepLabels,
+.sp__otherLabels {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-border-divider);
+}
+
+.sp__otherLabels {
+  padding: 10px 12px;
+  border: 1px solid var(--color-border-card);
+  border-radius: 12px;
+  background: rgba(250, 250, 251, 0.94);
+}
+
+.sp__labelsTitle {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.sp__labelsNote {
+  margin: 0;
+  font-size: 11px;
+  color: var(--color-text-meta);
+}
+
+.sp__labelChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sp__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 3px 6px 3px 8px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 999px;
+  background: var(--color-surface-default);
+  font-size: 11px;
+  color: var(--color-text-primary);
+}
+
+.sp__chipText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sp__chipRemove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  font-size: 13px;
+  line-height: 1;
+  color: var(--color-text-meta);
+  cursor: pointer;
+}
+
+.sp__chipRemove:hover:not(:disabled) {
+  background: var(--color-action-pressed);
+  color: var(--color-danger);
+}
+
+.sp__confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1.5px solid var(--color-action-primary);
+  border-radius: 12px;
+  background: var(--color-surface-default);
+}
+
+.sp__confirmTitle {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.sp__confirmText,
+.sp__consent {
+  margin: 0;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--color-text-meta);
+}
+
+.sp__consent {
+  font-weight: 500;
+  color: var(--color-text-primary);
+}
+
+.sp__confirmActions,
+.sp__failedActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.sp__deleteLink {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 11px;
+  color: var(--color-text-meta);
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.sp__deleteLink:hover:not(:disabled) {
+  color: var(--color-danger);
+}
+
+.sp__deleteLink:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.sp__sentCard {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid #b8ebd1;
+  border-radius: 12px;
+  background: #eaf9f1;
+}
+
+.sp__sentTitle {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}

@@ -12,13 +12,10 @@ import {
   Icon,
   type ExtensionMessage,
   type RecorderState,
-  type SendState,
 } from "@teachonce/shared";
 
 import {
   PENDING_WORKFLOW_KEY,
-  SAVED_SESSION_ID_KEY,
-  SEND_STATE_STORAGE_KEY,
   STATE_STORAGE_KEY,
   TOOLBAR_HIDDEN_KEY,
   TOOLBAR_POSITION_KEY,
@@ -31,7 +28,6 @@ const EDGE_PX = 8;
 const BAR_HEIGHT = 72;
 /** Toolbar widths computed so no button label is clipped. */
 const BAR_WIDTH_IDLE = 500;
-const BAR_WIDTH_REVIEW = 628;
 const BAR_WIDTH_LIVE = 524;
 const HOME_TOP = 14;
 /** Dropped this close to home, it snaps back to the centre. */
@@ -201,9 +197,6 @@ export function Overlay() {
   );
   const [revealing, setRevealing] = useState(false);
   const prevHiddenRef = useRef(false);
-  /* Saved session & send state for showing "Review & send" when idle. */
-  const [savedSessionId, setSavedSessionId] = useState<string | null>(null);
-  const [sendState, setSendState] = useState<SendState>({ phase: "idle" });
 
   const flashConfirm = useCallback(
     (kind: "capture-confirmed" | "phasecut-confirmed") => {
@@ -216,26 +209,18 @@ export function Overlay() {
     [],
   );
 
-  // Sync live state, hidden flag, saved session id, and send state from storage
-  // so every tab's toolbar stays in sync.
+  // Sync live state and hidden flag from storage so every tab's toolbar stays in sync.
   useEffect(() => {
     const storage = chrome.storage?.local;
     if (!storage) {
       setHiddenLoaded(true);
     } else {
       void storage
-        .get([
-          STATE_STORAGE_KEY,
-          TOOLBAR_HIDDEN_KEY,
-          SAVED_SESSION_ID_KEY,
-          SEND_STATE_STORAGE_KEY,
-        ])
+        .get([STATE_STORAGE_KEY, TOOLBAR_HIDDEN_KEY])
         .then((v) => {
           const next = v?.[STATE_STORAGE_KEY] as RecorderState | undefined;
           if (next) setState(next);
           setHidden(v?.[TOOLBAR_HIDDEN_KEY] === true);
-          setSavedSessionId((v?.[SAVED_SESSION_ID_KEY] as string | undefined) ?? null);
-          setSendState((v?.[SEND_STATE_STORAGE_KEY] as SendState | undefined) ?? { phase: "idle" });
         })
         .catch(() => undefined)
         .finally(() => {
@@ -255,18 +240,6 @@ export function Overlay() {
       if (changes[TOOLBAR_HIDDEN_KEY]) {
         setHidden(changes[TOOLBAR_HIDDEN_KEY].newValue === true);
         setHiddenLoaded(true);
-      }
-      if (changes[SAVED_SESSION_ID_KEY]) {
-        setSavedSessionId(
-          (changes[SAVED_SESSION_ID_KEY].newValue as string | undefined) ?? null,
-        );
-      }
-      if (changes[SEND_STATE_STORAGE_KEY]) {
-        setSendState(
-          (changes[SEND_STATE_STORAGE_KEY].newValue as SendState | undefined) ?? {
-            phase: "idle",
-          },
-        );
       }
     };
     chrome.storage?.onChanged?.addListener(onChange);
@@ -291,16 +264,6 @@ export function Overlay() {
       ?.set({ [TOOLBAR_HIDDEN_KEY]: next })
       .catch(() => undefined);
   }, []);
-
-  const openReview = useCallback(() => {
-    if (!savedSessionId) return;
-    void chrome.runtime
-      ?.sendMessage({
-        type: "TEACHONCE_OPEN_REVIEW",
-        sessionId: savedSessionId,
-      } satisfies ExtensionMessage)
-      .catch(() => undefined);
-  }, [savedSessionId]);
 
   const showToast = useCallback((text: string) => {
     const token = ++toastToken.current;
@@ -474,18 +437,8 @@ export function Overlay() {
      search box of many pages — the very controls a person is trying to teach.
      It still starts there, snaps back when dropped near it, and remembers where
      it was put on each site. Logged as a deviation in docs/handover.md. */
-  const hasReviewable =
-    !live &&
-    !counting &&
-    Boolean(savedSessionId) &&
-    sendState.phase !== "sending" &&
-    !(sendState.phase === "sent" && sendState.sessionId === savedSessionId);
-  const barWidth = live
-    ? BAR_WIDTH_LIVE
-    : hasReviewable
-      ? BAR_WIDTH_REVIEW
-      : BAR_WIDTH_IDLE;
-  const barMode = live ? "live" : hasReviewable ? "review" : "idle";
+  const barWidth = live ? BAR_WIDTH_LIVE : BAR_WIDTH_IDLE;
+  const barMode = live ? "live" : "idle";
   const barRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<ToolbarPos | null>(null);
   const posRef = useRef<ToolbarPos | null>(null);
@@ -891,22 +844,10 @@ export function Overlay() {
               </span>
             </button>
 
-            {hasReviewable && (
-              <button
-                type="button"
-                className="to-review"
-                onClick={openReview}
-                title="Open the review page to check and send this recording"
-              >
-                Review &amp; send
-              </button>
-            )}
-
             <button
               type="button"
               className="to-toggle"
               data-live={live || undefined}
-              data-secondary={hasReviewable || undefined}
               onClick={live ? () => void stop() : () => void startWithCountdown()}
               disabled={counting}
               title={live ? "Stop recording and review" : "Start recording this task"}

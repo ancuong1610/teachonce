@@ -40,6 +40,8 @@ interface MockEnv {
   captureVisibleTab: ReturnType<typeof vi.fn>;
   windowsGet: ReturnType<typeof vi.fn>;
   executeScript: ReturnType<typeof vi.fn>;
+  sidePanelOpen: ReturnType<typeof vi.fn>;
+  tabsCreate: ReturnType<typeof vi.fn>;
 }
 
 async function setupBackground(opts?: {
@@ -95,6 +97,8 @@ async function setupBackground(opts?: {
   const captureVisibleTab = vi.fn(async () => "data:image/jpeg;base64,AAAA");
   const windowsGet = vi.fn(async (id: number) => ({ id, focused: true }));
   const executeScript = vi.fn(async () => [{ result: false }]);
+  const sidePanelOpen = vi.fn(async () => undefined);
+  const tabsCreate = vi.fn(async () => ({ id: 99 }));
 
   vi.stubGlobal("chrome", {
     storage: {
@@ -127,13 +131,16 @@ async function setupBackground(opts?: {
     tabs: {
       query: tabsQuery,
       sendMessage: sendMessageToTab,
-      create: vi.fn(),
+      create: tabsCreate,
       get: tabsGet,
       captureVisibleTab,
     },
     windows: { get: windowsGet },
     scripting: { executeScript },
-    sidePanel: { setPanelBehavior: vi.fn(async () => undefined) },
+    sidePanel: {
+      setPanelBehavior: vi.fn(async () => undefined),
+      open: sidePanelOpen,
+    },
   });
 
   const appendStreamBatch = vi.fn(async () => ({
@@ -213,6 +220,8 @@ async function setupBackground(opts?: {
     captureVisibleTab,
     windowsGet,
     executeScript,
+    sidePanelOpen,
+    tabsCreate,
   };
 }
 
@@ -509,11 +518,11 @@ describe("automatic screenshots and password guard", () => {
     expect(capRes.ok).toBe(false);
 
     const visCalls = env.executeScript.mock.calls.filter(
-      (c) => Array.isArray(c[0]?.args) && c[0].args.length === 1,
+      (c) => Array.isArray(c[0]?.args) && c[0].args.length === 2,
     );
     expect(visCalls).toHaveLength(2);
-    expect(visCalls[0][0].args).toEqual([false]);
-    expect(visCalls[1][0].args).toEqual([true]);
+    expect(visCalls[0][0].args).toEqual([false, "teachonce-review-layer"]);
+    expect(visCalls[1][0].args).toEqual([true, "teachonce-review-layer"]);
   });
 
   it("takes an auto screenshot right after recording starts", async () => {
@@ -890,7 +899,7 @@ describe("automatic screenshots and password guard", () => {
 
     const visOrder: boolean[] = [];
     env.executeScript.mockImplementation(async (opts: { args?: unknown[] }) => {
-      if (Array.isArray(opts.args) && opts.args.length === 1) {
+      if (Array.isArray(opts.args) && opts.args.length === 2) {
         visOrder.push(Boolean(opts.args[0]));
       }
       return [{ result: { hasPassword: false, opaqueVisibleIframes: 0 } }];
@@ -946,11 +955,16 @@ describe("automatic screenshots and password guard", () => {
     expect(env.addCapture).not.toHaveBeenCalled();
   });
 
-  it("finding 6: discardRecording cleans up persisted removed-captures key", async () => {
+  it("finding 6: discardRecording cleans up persisted removed-captures and review-draft keys", async () => {
     const env = await setupBackground({
       initialStorage: {
         "teachonce:saved-session-id": "rec-disc",
         "teachonce:removed-captures:rec-disc": ["c1", "c2"],
+        "teachonce:review-draft:rec-disc": {
+          workflowName: "Draft name",
+          redactions: { c1: [{ id: "r1", x: 0.1, y: 0.1, w: 0.2, h: 0.2 }] },
+          removedLabels: ["Secret"],
+        },
       },
     });
     await vi.waitFor(() => expect(env.storageSet).toHaveBeenCalled());
@@ -961,5 +975,44 @@ describe("automatic screenshots and password guard", () => {
     })) as { ok: boolean };
     expect(res.ok).toBe(true);
     expect(env.storage["teachonce:removed-captures:rec-disc"]).toBeUndefined();
+    expect(env.storage["teachonce:review-draft:rec-disc"]).toBeUndefined();
+  });
+
+  it("TEACHONCE_STOP calls chrome.sidePanel.open synchronously before awaits and never opens a tab", async () => {
+    const gate = deferred<void>();
+    const rec = makeActiveRec("rec-stop-panel");
+    const env = await setupBackground({ activeRec: rec, blockStartupGet: gate.promise });
+
+    const callPromise = sendRuntime(
+      env,
+      { type: "TEACHONCE_STOP" },
+      { tab: { id: 7, windowId: 42, url: "https://app.test/" } as chrome.tabs.Tab },
+    );
+
+    // Must be called synchronously even while startupReady is still blocked.
+    expect(env.sidePanelOpen).toHaveBeenCalledTimes(1);
+    expect(env.sidePanelOpen).toHaveBeenCalledWith({ windowId: 42 });
+
+    gate.resolve();
+    const res = (await callPromise) as { ok: boolean; recordingId?: string };
+    expect(res.ok).toBe(true);
+    expect(res.recordingId).toBe("rec-stop-panel");
+    expect(env.tabsCreate).not.toHaveBeenCalled();
+  });
+
+  it("TEACHONCE_STOP catches sidePanel.open errors and still finishes stopping", async () => {
+    const rec = makeActiveRec("rec-stop-open-err");
+    const env = await setupBackground({ activeRec: rec });
+    await vi.waitFor(() => expect(env.storageSet).toHaveBeenCalled());
+
+    env.sidePanelOpen.mockRejectedValueOnce(new Error("no user gesture"));
+
+    const res = (await sendRuntime(
+      env,
+      { type: "TEACHONCE_STOP" },
+      { tab: { id: 1, windowId: 5, url: "https://app.test/" } as chrome.tabs.Tab },
+    )) as { ok: boolean };
+    expect(res.ok).toBe(true);
+    expect(env.tabsCreate).not.toHaveBeenCalled();
   });
 });
