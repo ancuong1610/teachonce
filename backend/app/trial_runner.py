@@ -102,6 +102,7 @@ _NOT_FOUND_NEEDLES = (
     "workbook not found",
     "worksheet not found",
     "sheet not found",
+    "sheet with name",
     "spreadsheet not found",
     "table not found",
     "resource could not be found",
