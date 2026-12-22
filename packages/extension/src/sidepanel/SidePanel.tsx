@@ -11,14 +11,18 @@ import {
   type ExtensionMessage,
   type LivePhase,
   type RecorderState,
+  type SendState,
 } from "@teachonce/shared";
 
 import {
+  DASHBOARD_URL,
   NOTICE_STORAGE_KEY,
   SAVED_SESSION_ID_KEY,
+  SEND_STATE_STORAGE_KEY,
   STATE_STORAGE_KEY,
 } from "../config";
 import { openReviewLayer } from "../layer/controller";
+import { IDLE_SEND_STATE } from "../sendFlow";
 import { useReview } from "./useReview";
 
 const IDLE: RecorderState = {
@@ -66,15 +70,25 @@ export function SidePanel() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [persistedSendState, setPersistedSendState] =
+    useState<SendState>(IDLE_SEND_STATE);
   const [, setTick] = useState(0);
 
   useEffect(() => {
     void chrome.storage.local
-      .get([STATE_STORAGE_KEY, SAVED_SESSION_ID_KEY, NOTICE_STORAGE_KEY])
+      .get([
+        STATE_STORAGE_KEY,
+        SAVED_SESSION_ID_KEY,
+        NOTICE_STORAGE_KEY,
+        SEND_STATE_STORAGE_KEY,
+      ])
       .then((v) => {
         setState((v[STATE_STORAGE_KEY] as RecorderState) ?? IDLE);
         setSessionId((v[SAVED_SESSION_ID_KEY] as string | undefined) ?? null);
         setNotice((v[NOTICE_STORAGE_KEY] as string) ?? null);
+        setPersistedSendState(
+          (v[SEND_STATE_STORAGE_KEY] as SendState | undefined) ?? IDLE_SEND_STATE,
+        );
       });
 
     const onChange = (
@@ -93,6 +107,12 @@ export function SidePanel() {
       }
       if (changes[NOTICE_STORAGE_KEY]) {
         setNotice((changes[NOTICE_STORAGE_KEY].newValue as string) ?? null);
+      }
+      if (changes[SEND_STATE_STORAGE_KEY]) {
+        setPersistedSendState(
+          (changes[SEND_STATE_STORAGE_KEY].newValue as SendState | undefined) ??
+            IDLE_SEND_STATE,
+        );
       }
     };
 
@@ -121,12 +141,12 @@ export function SidePanel() {
     });
   }, [state.phases, state.activePhaseId, state.status]);
 
-  // Collapse confirmation block when transitioning into recording, sent, or discarded.
+  // Collapse confirmation block when transitioning into recording, sent, failed, or discarded.
   useEffect(() => {
-    if (recording || review.isSent || review.discarded) {
+    if (recording || review.isSent || review.isFailed || review.discarded) {
       setConfirmOpen(false);
     }
-  }, [recording, review.isSent, review.discarded]);
+  }, [recording, review.isSent, review.isFailed, review.discarded]);
 
   const totalLiveMs = useMemo(() => {
     if (recording && state.startedAt) return Date.now() - state.startedAt;
@@ -203,6 +223,62 @@ export function SidePanel() {
           >
             {counting ? "Finish re-recording" : "Stop recording"}
           </button>
+        </footer>
+      </div>
+    );
+  }
+
+  /* ---------- Sent state (also reachable after clearSessionsAfterUpload removes SAVED_SESSION_ID_KEY) ---------- */
+  const showSentScreen =
+    review.isSent || (!sessionId && persistedSendState.phase === "sent");
+  if (showSentScreen) {
+    const handoffUrl =
+      review.sentSnapshot?.handoffUrl ??
+      (review.sendState.phase === "sent"
+        ? review.sendState.handoffUrl
+        : persistedSendState.phase === "sent"
+          ? persistedSendState.handoffUrl
+          : `${DASHBOARD_URL.replace(/\/+$/, "")}/library`);
+    const sentDisplayName =
+      review.workflowName.trim() || review.session?.workflowName || "Your task";
+    const sentPhaseCount = review.session?.phases.length ?? 0;
+
+    const handleRecordNewTask = () => {
+      setPersistedSendState(IDLE_SEND_STATE);
+      setSessionId(null);
+      setName("");
+      setError(null);
+      void chrome.storage.local.set({ [SEND_STATE_STORAGE_KEY]: IDLE_SEND_STATE });
+    };
+
+    return (
+      <div className="sp">
+        <Header
+          phaseCount={sentPhaseCount}
+          title="Workflow ready"
+          description="Your recording was sent to TeachOnce. The copy in this browser was deleted."
+        />
+        <div className="sp__body">
+          <div className="sp__sentCard">
+            <StatusPill tone="success">Sent</StatusPill>
+            <p className="sp__sentTitle">{sentDisplayName}</p>
+            <p className="sp__note">
+              {sentPhaseCount > 0
+                ? `${plural(sentPhaseCount, "step")} sent · Ready to test in TeachOnce.`
+                : "Ready to test in TeachOnce."}
+            </p>
+          </div>
+        </div>
+        <footer className="sp__foot">
+          <Button
+            variant="primary"
+            onClick={() => void chrome.tabs.create({ url: handoffUrl })}
+          >
+            Open workflow library
+          </Button>
+          <Button variant="secondary" onClick={handleRecordNewTask}>
+            Record another task
+          </Button>
         </footer>
       </div>
     );
@@ -303,34 +379,6 @@ export function SidePanel() {
   }
 
   const session = review.session;
-  const displayName = review.workflowName.trim() || session.workflowName;
-
-  /* ---------- Sent state ---------- */
-  if (review.isSent) {
-    return (
-      <div className="sp">
-        <Header
-          phaseCount={session.phases.length}
-          title="Workflow ready"
-          description="Your recording was sent to TeachOnce. The copy in this browser was deleted."
-        />
-        <div className="sp__body">
-          <div className="sp__sentCard">
-            <StatusPill tone="success">Sent</StatusPill>
-            <p className="sp__sentTitle">{displayName}</p>
-            <p className="sp__note">
-              {plural(session.phases.length, "step")} sent · Ready to test in TeachOnce.
-            </p>
-          </div>
-        </div>
-        <footer className="sp__foot">
-          <Button variant="primary" onClick={review.openLibrary}>
-            Open workflow library
-          </Button>
-        </footer>
-      </div>
-    );
-  }
 
   /* ---------- Control centre: review, redact, confirm & send ---------- */
   const hasOtherLabels = review.labelsByPhase.otherLabels.length > 0;
@@ -406,6 +454,16 @@ export function SidePanel() {
             </span>
           )}
         </div>
+
+        {review.keptCaptures.length === 0 && (
+          <div className="sp__banner" data-tone="neutral" role="status">
+            <Icon name="info" size={13} />
+            <span>
+              No screenshots in this recording. You can still send your steps
+              and note, or delete the recording.
+            </span>
+          </div>
+        )}
 
         <ol className="sp__list">
           {review.phaseGroups.map(({ phase, index, captures }) => {

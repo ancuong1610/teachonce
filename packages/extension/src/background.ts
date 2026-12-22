@@ -1017,20 +1017,21 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
     }
 
     case "TEACHONCE_STOP": {
-      // Must call chrome.sidePanel.open SYNCHRONOUSLY before any await/then so
-      // the user gesture from clicking Stop in the page toolbar is preserved.
+      // Must call chrome.sidePanel.open SYNCHRONOUSLY as a direct method call
+      // before any await/then so the user gesture from clicking Stop in the
+      // page toolbar is preserved.
       let openedPanel = false;
-      if (sender.tab && typeof sender.tab.windowId === "number") {
-        const openFn = chrome.sidePanel?.open;
-        if (typeof openFn === "function") {
+      if (
+        sender.tab &&
+        typeof sender.tab.windowId === "number" &&
+        typeof chrome.sidePanel?.open === "function"
+      ) {
+        try {
+          const pending = chrome.sidePanel.open({ windowId: sender.tab.windowId });
           openedPanel = true;
-          try {
-            void Promise.resolve(openFn({ windowId: sender.tab.windowId })).catch(
-              () => undefined,
-            );
-          } catch {
-            openedPanel = false;
-          }
+          void Promise.resolve(pending).catch(() => undefined);
+        } catch {
+          openedPanel = false;
         }
       }
       startupReady

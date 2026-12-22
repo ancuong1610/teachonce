@@ -153,4 +153,90 @@ describe("reviewDraft persistence", () => {
     expect(callArgs[4].removedLabels).toEqual(["Private button"]);
     expect(result.jsonBytes).toBeGreaterThan(0);
   });
+
+  it("serializes concurrent draft writes without losing updates (fallback queue)", async () => {
+    installMemoryStorage();
+    const originalLocks = (navigator as { locks?: unknown }).locks;
+    Object.defineProperty(navigator, "locks", { value: undefined, configurable: true });
+    try {
+      await Promise.all([
+        saveCaptureRedactions("s-conc", "c1", [{ id: "r1", x: 0.1, y: 0.1, w: 0.2, h: 0.2 }]),
+        saveCaptureRedactions("s-conc", "c2", [{ id: "r2", x: 0.2, y: 0.2, w: 0.2, h: 0.2 }]),
+        patchReviewDraft("s-conc", { workflowName: "Concurrent" }),
+        patchReviewDraft("s-conc", { taskDescription: "Note" }),
+      ]);
+
+      const loaded = await loadReviewDraft("s-conc");
+      expect(loaded.workflowName).toBe("Concurrent");
+      expect(loaded.taskDescription).toBe("Note");
+      expect(loaded.redactions.c1).toHaveLength(1);
+      expect(loaded.redactions.c2).toHaveLength(1);
+    } finally {
+      Object.defineProperty(navigator, "locks", { value: originalLocks, configurable: true });
+    }
+  });
+
+  it("uses navigator.locks.request when available", async () => {
+    installMemoryStorage();
+    const request = vi.fn(async (_name: string, cb: () => Promise<unknown>) => cb());
+    const originalLocks = (navigator as { locks?: unknown }).locks;
+    Object.defineProperty(navigator, "locks", { value: { request }, configurable: true });
+    try {
+      await patchReviewDraft("s-lock", { workflowName: "Locked" });
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(request.mock.calls[0][0]).toBe("teachonce:review-draft:s-lock");
+    } finally {
+      Object.defineProperty(navigator, "locks", { value: originalLocks, configurable: true });
+    }
+  });
+
+  it("prepareCleanedSessionForSend uses the UNION of persisted and in-memory removed captures and labels", async () => {
+    installMemoryStorage();
+    const { saveRemovedCaptureIds } = await import("./removedCaptures");
+
+    const session: RecordedSession = {
+      id: "s-union",
+      version: "1.0",
+      workflowName: "Union test",
+      href: "https://app.test",
+      startedAt: 1000,
+      endedAt: 5000,
+      events: [],
+      phases: [{ id: "p1", at: 1000, title: "Step 1" }],
+      captures: [
+        { id: "c1", at: 2000, phaseId: "p1", thumb: "data:image/jpeg;base64,AA" },
+        { id: "c2", at: 2500, phaseId: "p1", thumb: "data:image/jpeg;base64,BB" },
+        { id: "c3", at: 3000, phaseId: "p1", thumb: "data:image/jpeg;base64,CC" },
+      ],
+      privacy: {
+        maskAllInputs: true,
+        maskTextClass: "rr-mask",
+        blockClass: "rr-block",
+        ignoreClass: "rr-ignore",
+        collectFonts: false,
+      },
+    };
+
+    await saveRemovedCaptureIds("s-union", new Set(["c1"]));
+    await patchReviewDraft("s-union", { removedLabels: ["Persisted label"] });
+
+    await prepareCleanedSessionForSend({
+      session,
+      streams: [],
+      captureMetaById: {},
+      customEvents: [],
+      fallbackWorkflowName: "Union test",
+      fallbackTaskDescription: "",
+      fallbackRemovedLabels: ["Memory label"],
+      fallbackRemovedCaptureIds: new Set(["c2"]),
+      reviewedAt: 99999,
+    });
+
+    const callArgs = mockCleanMultiStream.mock.calls[0];
+    expect(callArgs[0].captures.map((c: { id: string }) => c.id)).toEqual(["c3"]);
+    expect([...(callArgs[4].removedLabels ?? [])].sort()).toEqual([
+      "Memory label",
+      "Persisted label",
+    ]);
+  });
 });

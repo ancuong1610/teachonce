@@ -53,6 +53,47 @@ function sanitizeDraft(raw: unknown): ReviewDraft {
   return draft;
 }
 
+const draftLocks = new Map<string, Promise<unknown>>();
+
+function hasNavigatorLocks(): boolean {
+  return (
+    typeof navigator !== "undefined" &&
+    Boolean(navigator.locks) &&
+    typeof navigator.locks.request === "function"
+  );
+}
+
+/**
+ * Serialize reviewDraft read-modify-write operations per session across the
+ * side panel and layer pages using `navigator.locks`, falling back to an
+ * in-memory promise queue when unavailable (e.g. Node/vitest).
+ */
+async function withDraftLock<T>(
+  sessionId: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  if (!sessionId) return fn();
+  if (hasNavigatorLocks()) {
+    return navigator.locks.request(`teachonce:review-draft:${sessionId}`, fn);
+  }
+  const previous = draftLocks.get(sessionId) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const chained = previous.then(() => gate, () => gate);
+  draftLocks.set(sessionId, chained);
+  await previous.catch(() => undefined);
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (draftLocks.get(sessionId) === chained) {
+      draftLocks.delete(sessionId);
+    }
+  }
+}
+
 /**
  * Load persisted review draft (name, note, redactions, removed labels) for a session.
  */
@@ -63,10 +104,7 @@ export async function loadReviewDraft(sessionId: string): Promise<ReviewDraft> {
   return sanitizeDraft(store[key]);
 }
 
-/**
- * Merge and persist a partial update into a session's review draft.
- */
-export async function patchReviewDraft(
+async function patchReviewDraftUnlocked(
   sessionId: string,
   patch: Partial<ReviewDraft>,
 ): Promise<ReviewDraft> {
@@ -87,6 +125,16 @@ export async function patchReviewDraft(
 }
 
 /**
+ * Merge and persist a partial update into a session's review draft.
+ */
+export async function patchReviewDraft(
+  sessionId: string,
+  patch: Partial<ReviewDraft>,
+): Promise<ReviewDraft> {
+  return withDraftLock(sessionId, () => patchReviewDraftUnlocked(sessionId, patch));
+}
+
+/**
  * Save redaction regions for a single capture inside a session's persisted draft.
  */
 export async function saveCaptureRedactions(
@@ -94,15 +142,17 @@ export async function saveCaptureRedactions(
   captureId: string,
   regions: CensorRegion[],
 ): Promise<ReviewDraft> {
-  const current = await loadReviewDraft(sessionId);
-  const valid = regions.filter((r) => r.w > 0 && r.h > 0);
-  const nextRedactions: Record<string, CensorRegion[]> = { ...current.redactions };
-  if (valid.length > 0) {
-    nextRedactions[captureId] = valid;
-  } else {
-    delete nextRedactions[captureId];
-  }
-  return patchReviewDraft(sessionId, { redactions: nextRedactions });
+  return withDraftLock(sessionId, async () => {
+    const current = await loadReviewDraft(sessionId);
+    const valid = regions.filter((r) => r.w > 0 && r.h > 0);
+    const nextRedactions: Record<string, CensorRegion[]> = { ...current.redactions };
+    if (valid.length > 0) {
+      nextRedactions[captureId] = valid;
+    } else {
+      delete nextRedactions[captureId];
+    }
+    return patchReviewDraftUnlocked(sessionId, { redactions: nextRedactions });
+  });
 }
 
 /**
@@ -110,5 +160,7 @@ export async function saveCaptureRedactions(
  */
 export async function clearReviewDraft(sessionId: string): Promise<void> {
   if (!sessionId) return;
-  await chrome.storage.local.remove(reviewDraftStorageKey(sessionId));
+  await withDraftLock(sessionId, async () => {
+    await chrome.storage.local.remove(reviewDraftStorageKey(sessionId));
+  });
 }

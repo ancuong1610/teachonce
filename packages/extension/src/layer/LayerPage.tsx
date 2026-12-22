@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   EvidenceInspector,
@@ -36,8 +36,13 @@ export function LayerPage() {
   const [redactions, setRedactions] = useState<Record<string, CensorRegion[]>>({});
   const [activeCaptureId, setActiveCaptureId] = useState<string | null>(null);
   const [mode, setMode] = useState<InspectorMode>("editing");
+  const sessionIdRef = useRef<string | null>(null);
+  const initializedRef = useRef(false);
+  const closingRef = useRef(false);
 
   const closeLayer = useCallback(async () => {
+    if (closingRef.current) return;
+    closingRef.current = true;
     await removeAllReviewLayers().catch(() => undefined);
     if (isTabMode()) {
       try {
@@ -48,7 +53,12 @@ export function LayerPage() {
     }
   }, []);
 
+  // Initialize once per token: validate token, consume (delete) it from
+  // chrome.storage.session so it is single-use, and load the recording.
   useEffect(() => {
+    if (initializedRef.current) return;
+    initializedRef.current = true;
+
     if (!token) {
       setAuthorized(false);
       return;
@@ -62,10 +72,19 @@ export function LayerPage() {
         const record = store?.[ACTIVE_LAYER_SESSION_KEY] as
           | ActiveLayerRecord
           | undefined;
-        if (!record || record.token !== token) {
+        if (!record || !record.token || record.token !== token) {
           if (!cancelled) setAuthorized(false);
           return;
         }
+
+        // Single-use token: delete token from chrome.storage.session right after
+        // the first successful validation while keeping the active-layer record
+        // so sending remains blocked until the layer is saved or closed.
+        const { token: _consumedToken, ...recordWithoutToken } = record;
+        void _consumedToken;
+        await chrome.storage.session?.set({
+          [ACTIVE_LAYER_SESSION_KEY]: recordWithoutToken,
+        });
 
         const [loaded, persistedRemoved, draft] = await Promise.all([
           loadRawRecording(record.sessionId),
@@ -75,9 +94,20 @@ export function LayerPage() {
         if (cancelled) return;
         if (!loaded || loaded.session.id !== record.sessionId) {
           setAuthorized(false);
+          await closeLayer();
           return;
         }
 
+        const existsAndKept = loaded.session.captures.some(
+          (c) => c.id === record.captureId && !persistedRemoved.has(c.id),
+        );
+        if (!existsAndKept) {
+          setAuthorized(false);
+          await closeLayer();
+          return;
+        }
+
+        sessionIdRef.current = loaded.session.id;
         setSession(loaded.session);
         setRemovedIds(persistedRemoved);
         setRedactions(draft.redactions);
@@ -89,7 +119,14 @@ export function LayerPage() {
       }
     })();
 
-    const onSessionChange = (
+    return () => {
+      cancelled = true;
+    };
+  }, [token, closeLayer]);
+
+  // Listen for storage updates without reloading/resetting the loaded layer.
+  useEffect(() => {
+    const onChange = (
       changes: Record<string, chrome.storage.StorageChange>,
       area: string,
     ) => {
@@ -97,15 +134,16 @@ export function LayerPage() {
         const next = changes[ACTIVE_LAYER_SESSION_KEY].newValue as
           | ActiveLayerRecord
           | undefined;
-        if (!next || next.token !== token) {
+        const loadedSessionId = sessionIdRef.current;
+        if (!loadedSessionId) return;
+        if (!next || next.sessionId !== loadedSessionId) {
           setAuthorized(false);
-          return;
+          void closeLayer();
         }
-        setActiveCaptureId(next.captureId);
-        setMode("editing");
+        return;
       }
-      if (area === "local" && session?.id) {
-        const removedKey = removedCapturesStorageKey(session.id);
+      if (area === "local" && sessionIdRef.current) {
+        const removedKey = removedCapturesStorageKey(sessionIdRef.current);
         if (changes[removedKey]) {
           const raw = changes[removedKey].newValue;
           setRemovedIds(
@@ -121,12 +159,11 @@ export function LayerPage() {
       }
     };
 
-    chrome.storage.onChanged.addListener(onSessionChange);
+    chrome.storage.onChanged.addListener(onChange);
     return () => {
-      cancelled = true;
-      chrome.storage.onChanged.removeListener(onSessionChange);
+      chrome.storage.onChanged.removeListener(onChange);
     };
-  }, [token, session?.id]);
+  }, [closeLayer]);
 
   const keptCaptures: CaptureMarker[] = useMemo(() => {
     if (!session) return [];
@@ -137,6 +174,14 @@ export function LayerPage() {
     () => keptCaptures.find((c) => c.id === activeCaptureId) ?? null,
     [keptCaptures, activeCaptureId],
   );
+
+  // If the screenshot currently open is removed, close the layer immediately
+  // instead of rendering null while leaving an invisible iframe on top of the page.
+  useEffect(() => {
+    if (authorized && session && !activeCapture) {
+      void closeLayer();
+    }
+  }, [authorized, session, activeCapture, closeLayer]);
 
   const phaseMeta = useMemo(() => {
     if (!session || !activeCapture) return null;

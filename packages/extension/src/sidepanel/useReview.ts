@@ -19,6 +19,7 @@ import {
   removedCapturesStorageKey,
   reviewDraftStorageKey,
 } from "../config";
+import { isReviewLayerActiveForSession } from "../layer/controller";
 import { loadRawRecording } from "../recordingDb";
 import { IDLE_SEND_STATE } from "../sendFlow";
 import { normalizeStaleSendingState } from "../sessionStorage";
@@ -74,8 +75,10 @@ export async function prepareCleanedSessionForSend(params: {
     loadRemovedCaptureIds(session.id),
   ]);
 
-  const removedIds =
-    persistedRemoved.size > 0 ? persistedRemoved : params.fallbackRemovedCaptureIds;
+  const removedIds = new Set<string>([
+    ...persistedRemoved,
+    ...params.fallbackRemovedCaptureIds,
+  ]);
   const keptCaptures = session.captures.filter((c) => !removedIds.has(c.id));
   const keptCustomEvents = filterRemovedCaptureEvents(customEvents, removedIds);
 
@@ -84,10 +87,12 @@ export async function prepareCleanedSessionForSend(params: {
     session.workflowName;
   const taskDescription =
     persistedDraft.taskDescription ?? params.fallbackTaskDescription;
-  const removedLabels =
-    persistedDraft.removedLabels.length > 0
-      ? persistedDraft.removedLabels
-      : [...params.fallbackRemovedLabels];
+  const removedLabels = [
+    ...new Set([
+      ...persistedDraft.removedLabels,
+      ...params.fallbackRemovedLabels,
+    ]),
+  ];
 
   const sessionToClean: RecordedSession = {
     ...session,
@@ -152,6 +157,8 @@ export function useReview(sessionId: string | null, enabled: boolean) {
       setStreams([]);
       setCaptureMetaById({});
       setCustomEvents([]);
+      setDownloadMessage(null);
+      setDownloadError(null);
       setLoadStatus(enabled ? "empty" : "idle");
       return;
     }
@@ -159,6 +166,8 @@ export function useReview(sessionId: string | null, enabled: boolean) {
     let cancelled = false;
     setLoadStatus("loading");
     setCleanError(null);
+    setDownloadMessage(null);
+    setDownloadError(null);
     setDiscarded(false);
     setSentSnapshot(null);
 
@@ -430,6 +439,14 @@ export function useReview(sessionId: string | null, enabled: boolean) {
     setCleanError(null);
     setDownloadMessage(null);
     setDownloadError(null);
+
+    if (await isReviewLayerActiveForSession(session.id)) {
+      if (mountedRef.current) {
+        setCleanError("Save or close the open picture first");
+      }
+      return;
+    }
+
     setCleaning(true);
 
     let cleaned: RecordedSession;
