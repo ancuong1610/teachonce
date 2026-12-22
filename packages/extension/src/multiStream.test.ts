@@ -406,4 +406,81 @@ describe("multi-stream cleaner and masking", () => {
     expect(snapshots[0].data.node.childNodes[0]?.attributes?.["aria-label"]).toBe("FirstPageBtn");
     expect(snapshots[1].data.node.childNodes).toHaveLength(0);
   });
+
+  it("finding 5: with A -> B -> A in one tab, attributes capture of second A to the second A stream", async () => {
+    const streamA1: RecordingStream = {
+      meta: {
+        streamId: "s-a1",
+        tabId: 1,
+        frameId: 0,
+        topOrigin: "https://a.example.test",
+        host: "a.example.test",
+        interacted: true,
+        startedAt: 1000,
+      },
+      events: [
+        { type: RRWEB_EVENT_META, timestamp: 1000, data: { href: "https://a.example.test", width: 1000, height: 600 } },
+        makeDocSnapshot(1000, [makeButton(2, "BtnA1")]),
+        { type: RRWEB_EVENT_INCREMENTAL, timestamp: 1100, data: { source: RRWEB_INC_MOUSE_INTERACTION, type: RRWEB_MOUSE_CLICK, id: 2 } },
+      ],
+    };
+    const streamB: RecordingStream = {
+      meta: {
+        streamId: "s-b",
+        tabId: 1,
+        frameId: 0,
+        topOrigin: "https://b.example.test",
+        host: "b.example.test",
+        interacted: true,
+        startedAt: 2000,
+      },
+      events: [
+        { type: RRWEB_EVENT_META, timestamp: 2000, data: { href: "https://b.example.test", width: 1000, height: 600 } },
+        makeDocSnapshot(2000, [makeButton(3, "BtnB")]),
+        { type: RRWEB_EVENT_INCREMENTAL, timestamp: 2100, data: { source: RRWEB_INC_MOUSE_INTERACTION, type: RRWEB_MOUSE_CLICK, id: 3 } },
+      ],
+    };
+    const streamA2: RecordingStream = {
+      meta: {
+        streamId: "s-a2",
+        tabId: 1,
+        frameId: 0,
+        topOrigin: "https://a.example.test",
+        host: "a.example.test",
+        interacted: true,
+        startedAt: 3000,
+      },
+      events: [
+        { type: RRWEB_EVENT_META, timestamp: 3000, data: { href: "https://a.example.test", width: 1000, height: 600 } },
+        makeDocSnapshot(3000, [makeButton(4, "BtnA2")]),
+        { type: RRWEB_EVENT_INCREMENTAL, timestamp: 3100, data: { source: RRWEB_INC_MOUSE_INTERACTION, type: RRWEB_MOUSE_CLICK, id: 4 } },
+      ],
+    };
+
+    const streams = [streamA1, streamB, streamA2];
+    const initial = extractCleanedMultiStreamRecording(streams);
+    const inspectedStreams: unknown[] = [];
+    const inspectMaskedControls = vi.fn().mockImplementation(async (events: unknown[]) => {
+      inspectedStreams.push(events);
+      return { droppedOriginalIds: new Set([4]), dropAll: false };
+    });
+
+    const drops = await computeMultiStreamMaskDrops(
+      { captures: [{ id: "c-a2", at: 3500, phaseId: "p1", thumb: "data:image/jpeg;base64,AA" }] },
+      streams,
+      initial.streams,
+      { "c-a2": [{ id: "m1", x: 0.1, y: 0.1, w: 0.2, h: 0.2 }] },
+      { "c-a2": { tabId: 1, viewport: { width: 1000, height: 600 } } },
+      {
+        getImageSize: async () => ({ width: 1000, height: 600 }),
+        inspectMaskedControls,
+      },
+    );
+
+    expect(inspectMaskedControls).toHaveBeenCalledTimes(1);
+    expect(inspectedStreams[0]).toBe(streamA2.events);
+    expect([...(drops.droppedControlsByStream.get("s-a2") ?? [])]).toEqual(["0:4"]);
+    expect(drops.droppedControlsByStream.has("s-b")).toBe(false);
+    expect(drops.droppedControlsByStream.has("s-a1")).toBe(false);
+  });
 });

@@ -304,14 +304,10 @@ export function Overlay() {
       handle(raw as ExtensionMessage);
       return false;
     };
-    const eventListener = (e: Event) =>
-      handle((e as CustomEvent<ExtensionMessage>).detail);
 
     chrome.runtime?.onMessage?.addListener(runtimeListener);
-    window.addEventListener("teachonce:control", eventListener);
     return () => {
       chrome.runtime?.onMessage?.removeListener(runtimeListener);
-      window.removeEventListener("teachonce:control", eventListener);
     };
   }, [start, stop, phaseCut, capture, rename, showToast]);
 

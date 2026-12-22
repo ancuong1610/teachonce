@@ -794,20 +794,31 @@ export async function computeMultiStreamMaskDrops(
       }
     }
 
-    // Top-page rule: pick the latest top-frame stream started at or before capture.at
-    // and apply the existing mask inspection rule.
+    // Top-page rule: pick the top-frame stream whose active page at capture.at
+    // started most recently (breaking ties by stream startedAt), so A -> B -> A
+    // back/forward navigation always attributes the capture to the right visit.
     let topEntry: { meta: RecordingStreamMeta; pages: PageRecord[] } | undefined;
+    let topPageIndex: number | null = null;
+    let topPageStart = -Infinity;
     for (const entry of tabEntries) {
       if (entry.meta.frameId !== 0) continue;
       if (entry.meta.startedAt > capture.at) continue;
-      if (!topEntry || entry.meta.startedAt >= topEntry.meta.startedAt) {
+      const idx = findPageIndexAtTimestamp(entry.pages, capture.at);
+      if (idx === null) continue;
+      const pageStart = entry.pages[idx]?.startTimestamp ?? entry.meta.startedAt;
+      const isBetter =
+        !topEntry ||
+        pageStart > topPageStart ||
+        (pageStart === topPageStart && entry.meta.startedAt >= topEntry.meta.startedAt);
+      if (isBetter) {
         topEntry = entry;
+        topPageIndex = idx;
+        topPageStart = pageStart;
       }
     }
-    if (!topEntry) continue;
+    if (!topEntry || topPageIndex === null) continue;
 
-    const pageIndex = findPageIndexAtTimestamp(topEntry.pages, capture.at);
-    if (pageIndex === null) continue;
+    const pageIndex = topPageIndex;
     const page = topEntry.pages[pageIndex];
     if (!page || page.controls.length === 0) continue;
 

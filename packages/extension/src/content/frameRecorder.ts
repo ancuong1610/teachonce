@@ -14,7 +14,17 @@ const BATCH_INTERVAL_MS = 500;
 const RETRY_BASE_MS = 250;
 const RETRY_MAX_MS = 1500;
 const STOP_FLUSH_DEADLINE_MS = 2500;
+export const MAX_UNINTERACTED_EVENTS = 5000;
+export const MAX_UNINTERACTED_BYTES = 5 * 1024 * 1024;
 const OVERLAY_HOST_ID = "teachonce-overlay-host";
+
+function estimateEventBytes(event: unknown): number {
+  try {
+    return JSON.stringify(event)?.length ?? 0;
+  } catch {
+    return 0;
+  }
+}
 
 const uid = () =>
   typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
@@ -50,6 +60,8 @@ export class FrameRecorder {
   private seq = 0;
   private interacted = false;
   private buffer: unknown[] = [];
+  private bufferBytes = 0;
+  private takingCheckout = false;
   /** Batches cut but not yet acknowledged, oldest first. Sent again until the background acks them. */
   private queue: PendingBatch[] = [];
   private flushInFlight: Promise<boolean> | null = null;
@@ -87,6 +99,16 @@ export class FrameRecorder {
 
   dispose(): void {
     this.disposed = true;
+    this.sendFireAndForget();
+    this.teardownRecording();
+    window.removeEventListener("click", this.onTrustedInteraction, true);
+    window.removeEventListener("input", this.onTrustedInteraction, true);
+    window.removeEventListener("pagehide", this.onPageHide, true);
+    window.removeEventListener("pageshow", this.onPageShow, true);
+    chrome.runtime?.onMessage?.removeListener(this.onRuntimeMessage);
+  }
+
+  private teardownRecording(): void {
     this.clearTimers();
     if (this.stopRrweb) {
       try {
@@ -96,13 +118,13 @@ export class FrameRecorder {
       }
       this.stopRrweb = null;
     }
-    this.sendFireAndForget();
     this.recordingId = null;
-    window.removeEventListener("click", this.onTrustedInteraction, true);
-    window.removeEventListener("input", this.onTrustedInteraction, true);
-    window.removeEventListener("pagehide", this.onPageHide, true);
-    window.removeEventListener("pageshow", this.onPageShow, true);
-    chrome.runtime?.onMessage?.removeListener(this.onRuntimeMessage);
+    this.interacted = false;
+    this.queue = [];
+    this.buffer = [];
+    this.bufferBytes = 0;
+    this.iframeElementIds.clear();
+    this.iframeSubtreeIds.clear();
   }
 
   private clearTimers(): void {
@@ -116,8 +138,8 @@ export class FrameRecorder {
     }
   }
 
-  private beginRecording(recordingId: string, _startedAt: number): void {
-    if (this.recordingId === recordingId && this.stopRrweb) return;
+  private beginRecording(recordingId: string, _startedAt: number, forceNewStream = false): void {
+    if (!forceNewStream && this.recordingId === recordingId && this.stopRrweb) return;
     if (this.stopRrweb) {
       this.clearTimers();
       try {
@@ -133,6 +155,8 @@ export class FrameRecorder {
     this.seq = 0;
     this.interacted = false;
     this.buffer = [];
+    this.bufferBytes = 0;
+    this.takingCheckout = false;
     this.queue = [];
     this.retryDelayMs = RETRY_BASE_MS;
     this.iframeElementIds.clear();
@@ -143,6 +167,28 @@ export class FrameRecorder {
         emit: (event) => {
           if (this.shouldDropIframeEvent(event)) return;
           this.buffer.push(event);
+          this.bufferBytes += estimateEventBytes(event);
+          if (!this.interacted) {
+            if (
+              !this.takingCheckout &&
+              (this.buffer.length > MAX_UNINTERACTED_EVENTS ||
+                this.bufferBytes > MAX_UNINTERACTED_BYTES)
+            ) {
+              this.buffer = [];
+              this.bufferBytes = 0;
+              this.takingCheckout = true;
+              try {
+                (record as { takeFullSnapshot?: (isCheckout?: boolean) => void }).takeFullSnapshot?.(
+                  true,
+                );
+              } catch {
+                /* ignore checkout errors */
+              } finally {
+                this.takingCheckout = false;
+              }
+            }
+            return;
+          }
           this.scheduleFlush();
         },
         maskAllInputs: PRIVACY_DEFAULTS.maskAllInputs,
@@ -275,6 +321,11 @@ export class FrameRecorder {
       this.stopRrweb = null;
     }
 
+    if (!this.interacted) {
+      this.teardownRecording();
+      return;
+    }
+
     const deadline = Date.now() + STOP_FLUSH_DEADLINE_MS;
     while (this.recordingId && Date.now() < deadline) {
       if (this.flushInFlight) {
@@ -294,9 +345,7 @@ export class FrameRecorder {
       }
     }
 
-    this.recordingId = null;
-    this.queue = [];
-    this.buffer = [];
+    this.teardownRecording();
   }
 
   private scheduleFlush(): void {
@@ -319,6 +368,7 @@ export class FrameRecorder {
 
   /** Cut the buffer into a new batch with the next sequence number and queue it. */
   private cutBatch(force: boolean): PendingBatch | null {
+    if (!this.interacted) return null;
     if (this.buffer.length === 0 && !force) return null;
     if (this.buffer.length === 0 && this.seq === 0 && !this.interacted) return null;
     const batch: PendingBatch = {
@@ -328,6 +378,7 @@ export class FrameRecorder {
       startedAt: this.startedAt,
     };
     this.buffer = [];
+    this.bufferBytes = 0;
     this.queue.push(batch);
     return batch;
   }
@@ -347,7 +398,7 @@ export class FrameRecorder {
 
   private flushOnce(force: boolean): Promise<boolean> {
     if (this.flushInFlight) return this.flushInFlight;
-    if (!this.recordingId) return Promise.resolve(true);
+    if (!this.recordingId || !this.interacted) return Promise.resolve(true);
 
     const batch = this.queue[0] ?? this.cutBatch(force);
     if (!batch) return Promise.resolve(true);
@@ -366,8 +417,7 @@ export class FrameRecorder {
         }
         if (ack?.status === "ignored") {
           // Recording is no longer active on the background worker.
-          this.queue = [];
-          this.buffer = [];
+          this.teardownRecording();
           return true;
         }
         this.scheduleRetry();
@@ -386,11 +436,10 @@ export class FrameRecorder {
 
   /**
    * Send every unacknowledged batch again and the buffer as the next batch, without waiting.
-   * The background drops a batch it already has (duplicate), so a page restored from the
-   * back/forward cache just carries on with the next sequence number.
+   * Untouched frames send nothing so no page content ever leaves memory.
    */
   private sendFireAndForget(): void {
-    if (!this.recordingId) return;
+    if (!this.recordingId || !this.interacted) return;
     this.cutBatch(true);
     for (const batch of this.queue) {
       try {
@@ -424,9 +473,26 @@ export class FrameRecorder {
   };
 
   private onPageShow = (e: PageTransitionEvent): void => {
-    if (!e.persisted || !this.recordingId || this.disposed) return;
-    // Back from the back/forward cache: resend anything that was never acknowledged.
-    void this.flushOnce(false);
+    if (!e.persisted || this.disposed) return;
+    // Back from the back/forward cache: ask the background whether a recording is active.
+    // If active, start a fresh stream (new streamId & startedAt) so mask attribution matches
+    // the second visit; otherwise tear rrweb down.
+    void chrome.runtime
+      ?.sendMessage({ type: "TEACHONCE_QUERY_RECORDING" } satisfies ExtensionMessage)
+      .then((res: unknown) => {
+        if (this.disposed) return;
+        const r = res as
+          | { active?: boolean; recordingId?: string; startedAt?: number }
+          | undefined;
+        if (r?.active && typeof r.recordingId === "string") {
+          this.beginRecording(r.recordingId, r.startedAt ?? Date.now(), true);
+        } else {
+          this.teardownRecording();
+        }
+      })
+      .catch(() => {
+        if (!this.disposed) this.teardownRecording();
+      });
   };
 
   private onRuntimeMessage = (

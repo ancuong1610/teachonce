@@ -114,17 +114,6 @@ function boot(): void {
   void isEnabled().then((enabled) => {
     if (!enabled) return;
     mountOverlay();
-
-    // Dev/demo affordance: `<url>#teachonce-autostart` begins recording immediately.
-    if (window.location.hash.includes("teachonce-autostart")) {
-      window.setTimeout(() => {
-        window.dispatchEvent(
-          new CustomEvent("teachonce:control", {
-            detail: { type: "TEACHONCE_START", workflowName: "Demo task" },
-          }),
-        );
-      }, 400);
-    }
   });
 }
 

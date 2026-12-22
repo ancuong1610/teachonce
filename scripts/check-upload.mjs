@@ -436,13 +436,12 @@ try {
     await chrome.storage.local.remove(nk);
   }, NOTICE_KEY);
 
-  await spaPage.evaluate(() => {
-    window.dispatchEvent(
-      new CustomEvent("teachonce:control", {
-        detail: { type: "TEACHONCE_START", workflowName: "SPA nav check" },
-      }),
-    );
-  });
+  await panelPage.evaluate(() =>
+    chrome.runtime.sendMessage({
+      type: "TEACHONCE_START",
+      workflowName: "SPA nav check",
+    }),
+  );
   await waitForAsync(panelPage, async (sk) => {
       const store = await chrome.storage.local.get(sk);
       return store[sk]?.status === "recording";
@@ -585,14 +584,13 @@ try {
   const coveredBox = await targetPage.locator("#covered-btn").boundingBox();
   assert(coveredBox, "covered button bounding box must exist");
 
-  // Start recording directly (skip countdown via control event).
-  await targetPage.evaluate(() => {
-    window.dispatchEvent(
-      new CustomEvent("teachonce:control", {
-        detail: { type: "TEACHONCE_START", workflowName: "E2E invoice test" },
-      }),
-    );
-  });
+  // Start recording directly from the extension service worker via side panel.
+  await panelPage.evaluate(() =>
+    chrome.runtime.sendMessage({
+      type: "TEACHONCE_START",
+      workflowName: "E2E invoice test",
+    }),
+  );
   await targetPage.waitForTimeout(500);
 
   // Type into password field and click buttons (public, remove-by-hand, covered, shadow, iframe).

@@ -235,6 +235,32 @@ try {
   await gmailPage.bringToFront();
   await gmailPage.waitForTimeout(300);
 
+  // Finding 1 check: a page dispatching teachonce:control (START, CAPTURE, STOP)
+  // and loading a URL with #teachonce-autostart must change nothing.
+  const hashPage = await ctx.newPage();
+  await hashPage.goto(`${untouchedSrv.url}#teachonce-autostart`, { waitUntil: "load" });
+  await hashPage.waitForTimeout(600);
+  const afterHashState = await panelPage.evaluate(
+    async (sk) => (await chrome.storage.local.get(sk))[sk],
+    STATE_KEY,
+  );
+  assert.notEqual(afterHashState?.status, "recording", "#teachonce-autostart must not start recording");
+  await hashPage.close();
+
+  await gmailPage.evaluate(() => {
+    window.dispatchEvent(
+      new CustomEvent("teachonce:control", {
+        detail: { type: "TEACHONCE_START", workflowName: "Evil page start" },
+      }),
+    );
+  });
+  await gmailPage.waitForTimeout(300);
+  const afterFakeStart = await panelPage.evaluate(
+    async (sk) => (await chrome.storage.local.get(sk))[sk],
+    STATE_KEY,
+  );
+  assert.notEqual(afterFakeStart?.status, "recording", "Page teachonce:control START must be ignored");
+
   // Start recording from background via side panel.
   const startRes = await panelPage.evaluate(() =>
     chrome.runtime.sendMessage({
@@ -249,6 +275,23 @@ try {
     STATE_KEY,
     { timeout: 5000 },
   );
+
+  // Finding 1 check while recording: page dispatching CAPTURE and STOP must change nothing.
+  await gmailPage.evaluate(() => {
+    window.dispatchEvent(
+      new CustomEvent("teachonce:control", { detail: { type: "TEACHONCE_CAPTURE" } }),
+    );
+    window.dispatchEvent(
+      new CustomEvent("teachonce:control", { detail: { type: "TEACHONCE_STOP" } }),
+    );
+  });
+  await gmailPage.waitForTimeout(300);
+  const afterFakeStopCap = await panelPage.evaluate(
+    async (sk) => (await chrome.storage.local.get(sk))[sk],
+    STATE_KEY,
+  );
+  assert.equal(afterFakeStopCap?.status, "recording", "Page teachonce:control STOP must be ignored");
+  assert.equal(afterFakeStopCap?.captureCount ?? 0, 0, "Page teachonce:control CAPTURE must be ignored");
 
   // 1. In Gmail tab: search, open mail (hash navigation), click Archive.
   await gmailPage.click("#search");
@@ -305,6 +348,34 @@ try {
   );
   assert.equal(capRes?.ok, true, "Capture on Excel tab must succeed");
   await excelPage.waitForTimeout(500);
+
+  // Finding 2 check BEFORE Stop: the untouched tab's unique marker text and origin
+  // must NEVER appear anywhere in IndexedDB while recording is still active.
+  const preStopDbDump = await panelPage.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const req = indexedDB.open("teachonce-recordings", 1);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    const getAll = (req) => new Promise((res, rej) => { req.onsuccess = () => res(req.result); req.onerror = () => rej(req.error); });
+    const tx = db.transaction(["recordings", "streams", "batches", "captures"], "readonly");
+    const dump = {
+      recordings: await getAll(tx.objectStore("recordings").getAll()),
+      streams: await getAll(tx.objectStore("streams").getAll()),
+      batches: await getAll(tx.objectStore("batches").getAll()),
+      captures: await getAll(tx.objectStore("captures").getAll()),
+    };
+    db.close();
+    return JSON.stringify(dump);
+  });
+  assert(
+    !preStopDbDump.includes(UNTOUCHED_BTN),
+    `Untouched tab marker (${UNTOUCHED_BTN}) must NOT appear in IndexedDB before Stop`,
+  );
+  assert(
+    !preStopDbDump.includes(untouchedSrv.origin),
+    `Untouched tab origin (${untouchedSrv.origin}) must NOT appear in IndexedDB before Stop`,
+  );
 
   // 6. Stop recording from the toolbar in the Excel tab.
   const stopBtn = excelPage.locator("#teachonce-overlay-host").getByRole("button", { name: "Stop" });

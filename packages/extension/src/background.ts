@@ -65,10 +65,19 @@ const uid = () =>
 /** Known (tabId, frameId) pairs that participated in each active recording. */
 const knownFrames = new Map<string, Map<string, { tabId: number; frameId: number }>>();
 
-/** Guard against overlapping start, stop, or send flows. */
-let startInFlight: Promise<{ ok: boolean; error?: string; recordingId?: string }> | null = null;
+/** Guard against overlapping start, stop, discard, or send flows. */
+let lifecycleQueue: Promise<unknown> = Promise.resolve();
+let stopPendingCount = 0;
 let sendInFlight: Promise<SendState> | null = null;
-let stopInFlight: Promise<{ ok: boolean; error?: string; recordingId?: string }> | null = null;
+
+function withLifecycleLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = lifecycleQueue.then(fn, fn);
+  lifecycleQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
 
 function recordKnownFrame(recordingId: string, tabId: number, frameId: number): void {
   let frames = knownFrames.get(recordingId);
@@ -170,6 +179,7 @@ function stopDurationWatch(): void {
 chrome.alarms?.onAlarm?.addListener((alarm) => {
   if (alarm.name !== DURATION_ALARM_NAME) return;
   void (async () => {
+    await startupReady;
     const active = await getActiveRecording();
     if (!active) {
       stopDurationWatch();
@@ -190,11 +200,13 @@ async function recoverOnStartup(): Promise<void> {
     /* ignore legacy cleanup errors */
   }
   try {
-    const store = await chrome.storage.local.get(SEND_STATE_STORAGE_KEY);
-    const current = store[SEND_STATE_STORAGE_KEY] as SendState | undefined;
-    const recovered = normalizeStaleSendingState(current, { force: true });
-    if (recovered) {
-      await chrome.storage.local.set({ [SEND_STATE_STORAGE_KEY]: recovered });
+    if (!sendInFlight) {
+      const store = await chrome.storage.local.get(SEND_STATE_STORAGE_KEY);
+      const current = store[SEND_STATE_STORAGE_KEY] as SendState | undefined;
+      const recovered = normalizeStaleSendingState(current);
+      if (recovered) {
+        await chrome.storage.local.set({ [SEND_STATE_STORAGE_KEY]: recovered });
+      }
     }
   } catch {
     /* ignore startup read errors */
@@ -205,7 +217,7 @@ async function recoverOnStartup(): Promise<void> {
     /* ignore startup db errors */
   }
 }
-void recoverOnStartup();
+const startupReady: Promise<void> = recoverOnStartup();
 
 chrome.runtime.onInstalled.addListener(() => {
   void chrome.storage.local.get(ENABLED_STORAGE_KEY).then((v) => {
@@ -293,19 +305,13 @@ async function stopFramesAndWait(recordingId: string): Promise<number> {
   const openTabs = await chrome.tabs
     .query({ url: ["http://*/*", "https://*/*"] })
     .catch(() => [] as chrome.tabs.Tab[]);
-  for (const t of openTabs) {
-    if (t.id != null) {
-      const key = `${t.id}:0`;
-      if (!targets.has(key)) targets.set(key, { tabId: t.id, frameId: 0 });
-    }
-  }
 
   const msg: ExtensionMessage = {
     type: "TEACHONCE_RECORDING_STOPPED",
     recordingId,
   };
 
-  if (targets.size === 0) return 0;
+  if (targets.size === 0 && openTabs.length === 0) return 0;
 
   let unanswered = 0;
   const pending = [...targets.values()].map(({ tabId, frameId }) => {
@@ -322,8 +328,14 @@ async function stopFramesAndWait(recordingId: string): Promise<number> {
     return { req, isAnswered: () => answered };
   });
 
+  // Also broadcast without frameId so frames unknown after a service worker
+  // restart (including iframes) are told to stop as well.
+  const broadcastReqs = openTabs
+    .filter((t): t is chrome.tabs.Tab & { id: number } => t.id != null)
+    .map((t) => chrome.tabs.sendMessage(t.id, msg).catch(() => undefined));
+
   await Promise.race([
-    Promise.all(pending.map((p) => p.req)),
+    Promise.all([...pending.map((p) => p.req), ...broadcastReqs]),
     new Promise<void>((resolve) => setTimeout(resolve, STOP_FLUSH_TIMEOUT_MS)),
   ]);
 
@@ -336,8 +348,7 @@ async function stopFramesAndWait(recordingId: string): Promise<number> {
 async function startRecording(
   workflowName?: string,
 ): Promise<{ ok: boolean; error?: string; recordingId?: string }> {
-  if (startInFlight) return startInFlight;
-  startInFlight = (async () => {
+  return withLifecycleLock(async () => {
     const existing = await getActiveRecording();
     if (existing) {
       return { ok: true, recordingId: existing.id };
@@ -380,85 +391,83 @@ async function startRecording(
     });
 
     return { ok: true, recordingId };
-  })().finally(() => {
-    startInFlight = null;
   });
-  return startInFlight;
 }
 
 async function stopRecording(
   stopReason?: "duration_limit" | "size_limit",
 ): Promise<{ ok: boolean; error?: string; recordingId?: string }> {
-  if (stopInFlight) return stopInFlight;
-  stopInFlight = (async () => {
-    const active = await getActiveRecording();
-    if (!active) {
-      await syncStateFromDb();
-      return { ok: false, error: "No recording is running." };
-    }
+  stopPendingCount += 1;
+  try {
+    return await withLifecycleLock(async () => {
+      const active = await getActiveRecording();
+      if (!active) {
+        await syncStateFromDb();
+        return { ok: false, error: "No recording is running." };
+      }
 
-    stopDurationWatch();
-    const endedAt = Date.now();
+      stopDurationWatch();
+      const endedAt = Date.now();
 
-    // Ask every known frame of every tab to flush its final batch and reply.
-    // Wait at most 3 seconds.
-    const unansweredFrames = await stopFramesAndWait(active.id);
-    knownFrames.delete(active.id);
+      // Ask every known frame of every tab to flush its final batch and reply.
+      // Wait at most 3 seconds.
+      const unansweredFrames = await stopFramesAndWait(active.id);
+      knownFrames.delete(active.id);
 
-    // Mark stopped after flush wait so final batches are accepted.
-    const updated = await updateRecording(active.id, (rec) => {
-      rec.status = "stopped";
-      rec.endedAt = endedAt;
-      if (stopReason) rec.stopReason = stopReason;
-      return rec;
+      // Mark stopped after flush wait so final batches are accepted.
+      const updated = await updateRecording(active.id, (rec) => {
+        rec.status = "stopped";
+        rec.endedAt = endedAt;
+        if (stopReason) rec.stopReason = stopReason;
+        return rec;
+      });
+      const finalRec = updated ?? { ...active, status: "stopped" as const, endedAt, stopReason };
+
+      // Drop streams with no trusted user click/input without reading their batches.
+      const hosts = await pruneNonInteractedStreams(finalRec.id);
+      // Delete any older raw recordings now that this new recording is saved.
+      await deleteOtherRecordings(finalRec.id);
+
+      const state = await buildStateFromRecording(finalRec);
+      state.status = "idle";
+      state.startedAt = null;
+      state.activePhaseId = null;
+      state.hosts = hosts;
+
+      await chrome.storage.local.remove(CLEANED_SESSION_STORAGE_KEY);
+      const updates: Record<string, unknown> = {
+        [SAVED_SESSION_ID_KEY]: finalRec.id,
+        [STATE_STORAGE_KEY]: state,
+        [SEND_STATE_STORAGE_KEY]: IDLE_SEND_STATE,
+      };
+
+      const noticeParts: string[] = [];
+      if (stopReason === "duration_limit") {
+        noticeParts.push(
+          "Recording reached the 60-minute limit and stopped. What was recorded is saved.",
+        );
+      } else if (stopReason === "size_limit") {
+        noticeParts.push(
+          "Recording reached the 200 MB limit and stopped. What was recorded is saved.",
+        );
+      }
+      if (unansweredFrames > 0) {
+        noticeParts.push(
+          `${unansweredFrames} frame${unansweredFrames === 1 ? "" : "s"} did not answer before stopping — the very last events may be missing.`,
+        );
+      }
+      if (noticeParts.length > 0) {
+        updates[NOTICE_STORAGE_KEY] = noticeParts.join(" ");
+      } else {
+        await chrome.storage.local.remove(NOTICE_STORAGE_KEY);
+      }
+
+      await chrome.storage.local.set(updates);
+      return { ok: true, recordingId: finalRec.id };
     });
-    const finalRec = updated ?? { ...active, status: "stopped" as const, endedAt, stopReason };
-
-    // Drop streams with no trusted user click/input without reading their batches.
-    const hosts = await pruneNonInteractedStreams(finalRec.id);
-    // Delete any older raw recordings now that this new recording is saved.
-    await deleteOtherRecordings(finalRec.id);
-
-    const state = await buildStateFromRecording(finalRec);
-    state.status = "idle";
-    state.startedAt = null;
-    state.activePhaseId = null;
-    state.hosts = hosts;
-
-    await chrome.storage.local.remove(CLEANED_SESSION_STORAGE_KEY);
-    const updates: Record<string, unknown> = {
-      [SAVED_SESSION_ID_KEY]: finalRec.id,
-      [STATE_STORAGE_KEY]: state,
-      [SEND_STATE_STORAGE_KEY]: IDLE_SEND_STATE,
-    };
-
-    const noticeParts: string[] = [];
-    if (stopReason === "duration_limit") {
-      noticeParts.push(
-        "Recording reached the 60-minute limit and stopped. What was recorded is saved.",
-      );
-    } else if (stopReason === "size_limit") {
-      noticeParts.push(
-        "Recording reached the 200 MB limit and stopped. What was recorded is saved.",
-      );
-    }
-    if (unansweredFrames > 0) {
-      noticeParts.push(
-        `${unansweredFrames} frame${unansweredFrames === 1 ? "" : "s"} did not answer before stopping — the very last events may be missing.`,
-      );
-    }
-    if (noticeParts.length > 0) {
-      updates[NOTICE_STORAGE_KEY] = noticeParts.join(" ");
-    } else {
-      await chrome.storage.local.remove(NOTICE_STORAGE_KEY);
-    }
-
-    await chrome.storage.local.set(updates);
-    return { ok: true, recordingId: finalRec.id };
-  })().finally(() => {
-    stopInFlight = null;
-  });
-  return stopInFlight;
+  } finally {
+    stopPendingCount -= 1;
+  }
 }
 
 async function handlePhaseCut(): Promise<{ ok: boolean; error?: string }> {
@@ -589,31 +598,33 @@ async function handleCapture(
 }
 
 async function discardRecording(sessionId: string): Promise<{ ok: boolean; error?: string }> {
-  const active = await getActiveRecording();
-  if (active) {
-    return { ok: false, error: "Stop the current recording before discarding." };
-  }
+  return withLifecycleLock(async () => {
+    const active = await getActiveRecording();
+    if (active) {
+      return { ok: false, error: "Stop the current recording before discarding." };
+    }
 
-  const store = await chrome.storage.local.get([SAVED_SESSION_ID_KEY, CLEANED_SESSION_STORAGE_KEY]);
-  const savedId = store[SAVED_SESSION_ID_KEY] as string | undefined;
-  if (!sessionId || savedId !== sessionId) {
-    return { ok: false, error: "No matching recording found to discard." };
-  }
+    const store = await chrome.storage.local.get([SAVED_SESSION_ID_KEY, CLEANED_SESSION_STORAGE_KEY]);
+    const savedId = store[SAVED_SESSION_ID_KEY] as string | undefined;
+    if (!sessionId || savedId !== sessionId) {
+      return { ok: false, error: "No matching recording found to discard." };
+    }
 
-  await deleteRecording(sessionId);
+    await deleteRecording(sessionId);
 
-  const cleaned = store[CLEANED_SESSION_STORAGE_KEY] as RecordedSession | undefined;
-  const toRemove = [SAVED_SESSION_ID_KEY];
-  if (!cleaned || cleaned.id === sessionId) {
-    toRemove.push(CLEANED_SESSION_STORAGE_KEY);
-  }
-  await chrome.storage.local.remove(toRemove);
-  await chrome.storage.local.remove(NOTICE_STORAGE_KEY);
-  await chrome.storage.local.set({
-    [SEND_STATE_STORAGE_KEY]: IDLE_SEND_STATE,
-    [STATE_STORAGE_KEY]: IDLE_STATE,
+    const cleaned = store[CLEANED_SESSION_STORAGE_KEY] as RecordedSession | undefined;
+    const toRemove = [SAVED_SESSION_ID_KEY];
+    if (!cleaned || cleaned.id === sessionId) {
+      toRemove.push(CLEANED_SESSION_STORAGE_KEY);
+    }
+    await chrome.storage.local.remove(toRemove);
+    await chrome.storage.local.remove(NOTICE_STORAGE_KEY);
+    await chrome.storage.local.set({
+      [SEND_STATE_STORAGE_KEY]: IDLE_SEND_STATE,
+      [STATE_STORAGE_KEY]: IDLE_STATE,
+    });
+    return { ok: true };
   });
-  return { ok: true };
 }
 
 function startSendFlow(expectedSessionId: string): Promise<SendState> {
@@ -672,66 +683,69 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
 
   switch (msg.type) {
     case "TEACHONCE_START": {
-      startRecording((msg as { workflowName?: string }).workflowName).then(
-        sendResponse,
-        (e: unknown) => sendResponse({ ok: false, error: errorMessage(e) }),
-      );
+      startupReady
+        .then(() => startRecording((msg as { workflowName?: string }).workflowName))
+        .then(sendResponse, (e: unknown) => sendResponse({ ok: false, error: errorMessage(e) }));
       return true;
     }
 
     case "TEACHONCE_STOP": {
-      stopRecording().then(sendResponse, (e: unknown) =>
-        sendResponse({ ok: false, error: errorMessage(e) }),
-      );
+      startupReady
+        .then(() => stopRecording())
+        .then(sendResponse, (e: unknown) => sendResponse({ ok: false, error: errorMessage(e) }));
       return true;
     }
 
     case "TEACHONCE_PHASE_CUT": {
-      handlePhaseCut().then(sendResponse, (e: unknown) =>
-        sendResponse({ ok: false, error: errorMessage(e) }),
-      );
+      startupReady
+        .then(() => handlePhaseCut())
+        .then(sendResponse, (e: unknown) => sendResponse({ ok: false, error: errorMessage(e) }));
       return true;
     }
 
     case "TEACHONCE_CAPTURE": {
-      handleCapture(sender.tab).then(sendResponse, (e: unknown) =>
-        sendResponse({ ok: false, error: errorMessage(e) }),
-      );
+      startupReady
+        .then(() => handleCapture(sender.tab))
+        .then(sendResponse, (e: unknown) => sendResponse({ ok: false, error: errorMessage(e) }));
       return true;
     }
 
     case "TEACHONCE_RENAME_PHASE": {
       const m = msg as Extract<ExtensionMessage, { type: "TEACHONCE_RENAME_PHASE" }>;
-      handleRenamePhase(m.id, m.title).then(sendResponse, (e: unknown) =>
-        sendResponse({ ok: false, error: errorMessage(e) }),
-      );
+      startupReady
+        .then(() => handleRenamePhase(m.id, m.title))
+        .then(sendResponse, (e: unknown) => sendResponse({ ok: false, error: errorMessage(e) }));
       return true;
     }
 
     case "TEACHONCE_QUERY_STATE": {
-      syncStateFromDb().then(sendResponse, () => sendResponse(IDLE_STATE));
+      startupReady
+        .then(() => syncStateFromDb())
+        .then(sendResponse, () => sendResponse(IDLE_STATE));
       return true;
     }
 
     case "TEACHONCE_QUERY_RECORDING": {
-      getActiveRecording().then(
-        (rec) => {
-          if (!rec) {
-            sendResponse({ active: false });
-          } else {
-            if (sender.tab?.id != null) {
-              recordKnownFrame(rec.id, sender.tab.id, sender.frameId ?? 0);
-            }
-            sendResponse({
-              active: true,
-              recordingId: rec.id,
-              workflowName: rec.workflowName,
-              startedAt: rec.startedAt,
-            });
+      startupReady
+        .then(async () => {
+          if (stopPendingCount > 0) {
+            return { active: false };
           }
-        },
-        () => sendResponse({ active: false }),
-      );
+          const rec = await getActiveRecording();
+          if (!rec || stopPendingCount > 0) {
+            return { active: false };
+          }
+          if (sender.tab?.id != null) {
+            recordKnownFrame(rec.id, sender.tab.id, sender.frameId ?? 0);
+          }
+          return {
+            active: true,
+            recordingId: rec.id,
+            workflowName: rec.workflowName,
+            startedAt: rec.startedAt,
+          };
+        })
+        .then(sendResponse, () => sendResponse({ active: false }));
       return true;
     }
 
@@ -750,40 +764,49 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
       const topOrigin = tabOrigin || (frameId === 0 ? toOrigin(m.topOrigin) : "");
       const host = originToHost(topOrigin);
 
-      appendStreamBatch({
-        recordingId: m.recordingId,
-        streamId: m.streamId,
-        tabId,
-        frameId,
-        topOrigin,
-        host,
-        seq: m.seq,
-        events: Array.isArray(m.events) ? m.events : [],
-        interacted: Boolean(m.interacted),
-        startedAt: typeof m.startedAt === "number" ? m.startedAt : Date.now(),
-      }).then(
-        async (res) => {
-          if (res.warning) {
-            console.warn("[TeachOnce] Stream batch sequence warning:", res.warning);
-          }
-          if (res.hitDurationLimit) {
-            await stopRecording("duration_limit");
-          } else if (res.hitSizeLimit) {
-            await stopRecording("size_limit");
-          } else if (res.accepted) {
-            const active = await getActiveRecording();
-            if (active) {
-              const st = await buildStateFromRecording(active);
-              await mirrorState(st);
+      startupReady
+        .then(() =>
+          appendStreamBatch({
+            recordingId: m.recordingId,
+            streamId: m.streamId,
+            tabId,
+            frameId,
+            topOrigin,
+            host,
+            seq: m.seq,
+            events: Array.isArray(m.events) ? m.events : [],
+            interacted: Boolean(m.interacted),
+            startedAt: typeof m.startedAt === "number" ? m.startedAt : Date.now(),
+          }),
+        )
+        .then(
+          (res) => {
+            if (res.warning) {
+              console.warn("[TeachOnce] Stream batch sequence warning:", res.warning);
             }
-          }
-          sendResponse({ accepted: res.accepted, status: res.status });
-        },
-        (e: unknown) => {
-          console.warn("[TeachOnce] Failed to store stream batch:", errorMessage(e));
-          sendResponse({ accepted: false, status: "ignored" });
-        },
-      );
+            // Reply BEFORE triggering stopRecording so the frame can flush its
+            // last buffered events without deadlocking on this response.
+            sendResponse({ accepted: res.accepted, status: res.status });
+            if (res.hitDurationLimit) {
+              void stopRecording("duration_limit");
+            } else if (res.hitSizeLimit) {
+              void stopRecording("size_limit");
+            } else if (res.accepted) {
+              void withLifecycleLock(async () => {
+                if (stopPendingCount > 0) return;
+                const active = await getActiveRecording();
+                if (active && active.id === m.recordingId) {
+                  const st = await buildStateFromRecording(active);
+                  await mirrorState(st);
+                }
+              });
+            }
+          },
+          (e: unknown) => {
+            console.warn("[TeachOnce] Failed to store stream batch:", errorMessage(e));
+            sendResponse({ accepted: false, status: "ignored" });
+          },
+        );
       return true;
     }
 
@@ -795,6 +818,7 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
         return true;
       }
       (async () => {
+        await startupReady;
         const active = await getActiveRecording();
         const { dataUrl, viewport } = await captureVisibleForTab(tabId, windowId);
         if (active) {
@@ -809,28 +833,30 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
 
     case "TEACHONCE_DISCARD_RECORDING": {
       const m = msg as Extract<ExtensionMessage, { type: "TEACHONCE_DISCARD_RECORDING" }>;
-      discardRecording(m.sessionId).then(sendResponse, (e: unknown) =>
-        sendResponse({ ok: false, error: errorMessage(e) }),
-      );
+      startupReady
+        .then(() => discardRecording(m.sessionId))
+        .then(sendResponse, (e: unknown) => sendResponse({ ok: false, error: errorMessage(e) }));
       return true;
     }
 
     case "TEACHONCE_UPLOAD_SESSION": {
       const m = msg as Extract<ExtensionMessage, { type: "TEACHONCE_UPLOAD_SESSION" }>;
-      startSendFlow(m.sessionId).then(sendResponse, (e: unknown) =>
-        sendResponse({
-          phase: "failed",
-          sessionId: m.sessionId,
-          error: errorMessage(e),
-        } satisfies SendState),
-      );
+      startupReady
+        .then(() => startSendFlow(m.sessionId))
+        .then(sendResponse, (e: unknown) =>
+          sendResponse({
+            phase: "failed",
+            sessionId: m.sessionId,
+            error: errorMessage(e),
+          } satisfies SendState),
+        );
       return true;
     }
 
     case "TEACHONCE_DOWNLOAD_CLEANED": {
       const filenameArg = (msg as { filename?: string }).filename;
-      chrome.storage.local
-        .get(CLEANED_SESSION_STORAGE_KEY)
+      startupReady
+        .then(() => chrome.storage.local.get(CLEANED_SESSION_STORAGE_KEY))
         .then(async (store) => {
           const cleaned = store[CLEANED_SESSION_STORAGE_KEY] as RecordedSession | undefined;
           if (!cleaned) throw new Error("No cleaned recording found in storage.");
