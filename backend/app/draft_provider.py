@@ -48,6 +48,7 @@ class Question(ProviderStrictModel):
     options: list[Any] = Field(default_factory=list)
     required: bool = True
     suggestedAnswer: Any = None
+    currentAnswer: Any = None
 
     @model_validator(mode="after")
     def _validate_options(self) -> "Question":
@@ -106,6 +107,15 @@ class DraftProvider(Protocol):
         packet: dict[str, Any],
     ) -> DraftResult: ...
 
+    def propose_change(
+        self,
+        state: dict[str, Any],
+        message: str,
+        *,
+        packet: dict[str, Any],
+        draft_id: str,
+    ) -> DraftResult: ...
+
     def run_trial(
         self,
         state: dict[str, Any],
@@ -124,6 +134,16 @@ class UnavailableDraftProvider:
         answers: list[dict[str, Any]],
         *,
         packet: dict[str, Any],
+    ) -> DraftResult:
+        raise ProviderNotConfiguredError()
+
+    def propose_change(
+        self,
+        state: dict[str, Any],
+        message: str,
+        *,
+        packet: dict[str, Any],
+        draft_id: str,
     ) -> DraftResult:
         raise ProviderNotConfiguredError()
 
@@ -187,6 +207,35 @@ class SimulatedDraftProvider:
                 **state,
                 "stage": "ready",
                 "answers": answers,
+            },
+        )
+
+    def propose_change(
+        self,
+        state: dict[str, Any],
+        message: str,
+        *,
+        packet: dict[str, Any],
+        draft_id: str,
+    ) -> DraftResult:
+        question = Question(
+            id="q_columns",
+            text="Which details should be added as columns?",
+            reason="These columns are written for each matching email.",
+            answerType="multi_select",
+            options=["From", "Subject", "Received date"],
+            required=True,
+            suggestedAnswer=["From", "Subject"],
+            currentAnswer=["From", "Subject", "Received date"],
+        )
+        return DraftResult(
+            goal=_SIMULATED_GOAL,
+            steps=list(_SIMULATED_STEPS),
+            questions=[question],
+            state={
+                "provider": "simulated",
+                "draftId": draft_id,
+                "stage": "needs_answers",
             },
         )
 

@@ -97,6 +97,14 @@ _DRAFTING_ERROR_MAP: dict[str, tuple[str, str]] = {
         "draft_outdated",
         "This draft is no longer valid. Start a new draft to try again.",
     ),
+    "INVALID_CHANGE": (
+        "invalid_change",
+        "The change message could not be used. Please rephrase and try again.",
+    ),
+    "CHANGE_NOT_SUPPORTED": (
+        "change_not_supported",
+        "TeachOnce cannot make that change yet.",
+    ),
 }
 
 _NOT_CONFIGURED_CODES = frozenset({"MODEL_NOT_CONFIGURED", "DEPENDENCIES_INVALID"})
@@ -150,6 +158,7 @@ def _to_backend_draft_result(ai_result: Any) -> DraftResult:
             options=list(q.options),
             required=q.required,
             suggestedAnswer=q.suggested_answer,
+            currentAnswer=q.current_answer,
         )
         for q in ai_result.questions
     ]
@@ -339,15 +348,7 @@ class AiDraftProvider:
             raise _map_drafting_error(exc) from None
         return _to_backend_draft_result(ai_result)
 
-    def answer_questions(
-        self,
-        state: dict[str, Any],
-        answers: list[dict[str, Any]],
-        *,
-        packet: dict[str, Any],
-    ) -> DraftResult:
-        drafting = _import_drafting()
-        deps = self._deps(drafting)
+    def _restore_ai_draft(self, drafting: Any, state: dict[str, Any]) -> Any:
         if not isinstance(state, dict) or state.get("provider") != "ai":
             raise DraftProviderError(
                 "draft_outdated",
@@ -360,18 +361,52 @@ class AiDraftProvider:
                 "This draft is no longer valid. Start a new draft to try again.",
             )
         try:
-            restored = drafting.DraftResult.model_validate_json(raw_draft)
+            return drafting.DraftResult.model_validate_json(raw_draft)
         except Exception:
             raise DraftProviderError(
                 "draft_outdated",
                 "This draft is no longer valid. Start a new draft to try again.",
             ) from None
+
+    def answer_questions(
+        self,
+        state: dict[str, Any],
+        answers: list[dict[str, Any]],
+        *,
+        packet: dict[str, Any],
+    ) -> DraftResult:
+        drafting = _import_drafting()
+        deps = self._deps(drafting)
+        restored = self._restore_ai_draft(drafting, state)
         ai_answers = [{"id": item["questionId"], "value": item["value"]} for item in answers]
         try:
             ai_result = drafting.answer_questions(
                 restored,
                 ai_answers,
                 packet=packet,
+                dependencies=deps,
+            )
+        except drafting.DraftingError as exc:
+            raise _map_drafting_error(exc) from None
+        return _to_backend_draft_result(ai_result)
+
+    def propose_change(
+        self,
+        state: dict[str, Any],
+        message: str,
+        *,
+        packet: dict[str, Any],
+        draft_id: str,
+    ) -> DraftResult:
+        drafting = _import_drafting()
+        deps = self._deps(drafting)
+        restored = self._restore_ai_draft(drafting, state)
+        try:
+            ai_result = drafting.propose_change(
+                restored,
+                message,
+                packet=packet,
+                draft_id=draft_id,
                 dependencies=deps,
             )
         except drafting.DraftingError as exc:
@@ -387,24 +422,7 @@ class AiDraftProvider:
         trial_cfg = _read_trial_settings()
         drafting = _import_drafting()
         deps = self._deps(drafting)
-        if not isinstance(state, dict) or state.get("provider") != "ai":
-            raise DraftProviderError(
-                "draft_outdated",
-                "This draft is no longer valid. Start a new draft to try again.",
-            )
-        raw_draft = state.get("draft")
-        if not isinstance(raw_draft, str):
-            raise DraftProviderError(
-                "draft_outdated",
-                "This draft is no longer valid. Start a new draft to try again.",
-            )
-        try:
-            restored = drafting.DraftResult.model_validate_json(raw_draft)
-        except Exception:
-            raise DraftProviderError(
-                "draft_outdated",
-                "This draft is no longer valid. Start a new draft to try again.",
-            ) from None
+        restored = self._restore_ai_draft(drafting, state)
 
         draft_id = str(restored.workflow_draft.draft_id)
         confirm_payload = {
