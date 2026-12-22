@@ -214,7 +214,7 @@
 
 .to-bar[data-mode="idle"] { width: 500px; }
 .to-bar[data-mode="review"] { width: 628px; }
-.to-bar[data-mode="live"] { width: 572px; }
+.to-bar[data-mode="live"] { width: 524px; }
 
 /* Inert 27:128 — the toolbar during the countdown, above the scrim. */
 .to-bar[data-state="inert"] { opacity: 0.62; }
@@ -640,7 +640,7 @@
     rgba(255, 255, 255, 0) 70%
   );
   pointer-events: none;
-  animation: to-halo 500ms var(--ease-out) backwards;
+  animation: to-halo var(--beat, 800ms) var(--ease-out) backwards;
 }
 
 @keyframes to-halo {
@@ -673,7 +673,7 @@
   stroke-dasharray: 100;
   stroke-dashoffset: 0;
   filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.45));
-  animation: to-drain 500ms linear forwards;
+  animation: to-drain calc(var(--beat, 800ms) - 180ms) linear forwards;
 }
 
 @keyframes to-drain {
@@ -694,7 +694,14 @@
   /* Each numeral settles in from slightly larger — keyed per number. Each one
      is on screen for 500ms, so the entrance must be short and never start
      invisible. */
-  animation: to-tick 200ms var(--spring) backwards;
+  animation:
+    to-tick 200ms var(--spring) backwards,
+    to-rest 180ms ease-in calc(var(--beat, 800ms) - 180ms) forwards;
+}
+
+/* The short pause between numerals. */
+@keyframes to-rest {
+  to { opacity: 0; }
 }
 
 @keyframes to-tick {

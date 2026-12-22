@@ -3,6 +3,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
@@ -31,7 +32,7 @@ const BAR_HEIGHT = 72;
 /** Toolbar widths computed so no button label is clipped. */
 const BAR_WIDTH_IDLE = 500;
 const BAR_WIDTH_REVIEW = 628;
-const BAR_WIDTH_LIVE = 572;
+const BAR_WIDTH_LIVE = 524;
 const HOME_TOP = 14;
 /** Dropped this close to home, it snaps back to the centre. */
 const SNAP_PX = 28;
@@ -65,6 +66,9 @@ function fmtElapsed(startedAt: number | null): string {
   const ss = String(s % 60).padStart(2, "0");
   return `${mm}:${ss}`;
 }
+
+/** How long each countdown numeral holds: a clear beat each, a little quicker every time. */
+const BEAT_MS: Record<number, number> = { 3: 950, 2: 800, 1: 650 };
 
 /** The overlay must not appear in its own screenshot. */
 const OVERLAY_HOST_ID = "teachonce-overlay-host";
@@ -333,7 +337,7 @@ export function Overlay() {
       for (let n = 3; n >= 1; n -= 1) {
         if (token !== preToken.current) return;
         setPreCount(n);
-        await new Promise((r) => window.setTimeout(r, 500));
+        await new Promise((r) => window.setTimeout(r, BEAT_MS[n]));
       }
       if (token !== preToken.current) return;
       setPreCount(null);
@@ -687,7 +691,11 @@ export function Overlay() {
   return (
     <>
       {counting && (
-        <div className="to-countdown" role="status">
+        <div
+          className="to-countdown"
+          role="status"
+          style={{ "--beat": `${BEAT_MS[countValue] ?? 800}ms` } as CSSProperties}
+        >
           <div className="to-count-stage">
             <span
               key={`halo-${countValue}`}
@@ -769,7 +777,7 @@ export function Overlay() {
         {announcement}
       </span>
 
-      {hiddenLoaded && (hidden ? (
+      {hiddenLoaded && !counting && (hidden ? (
         <button
           type="button"
           className="to-show-notch"
@@ -907,6 +915,7 @@ export function Overlay() {
               <span>{live ? "Stop" : "Record"}</span>
             </button>
 
+            {!live && (
             <button
               type="button"
               className="to-hide"
@@ -916,6 +925,7 @@ export function Overlay() {
             >
               Hide
             </button>
+          )}
           </div>
         </div>
       ))}
