@@ -2,6 +2,7 @@ from .contracts.runtime_profile import (
     BASELINE_PROHIBITED_NODE_TYPES,
     TargetRuntimeProfile,
 )
+from .n8n_versions import profile_id_prefix
 from .ports import CapabilityCatalogSnapshot, ReadOnlyN8nMcpPort
 
 
@@ -72,7 +73,7 @@ def create_review_profile(
     binding_types = set(definitions)
     return TargetRuntimeProfile.model_validate({
         "schemaVersion": "2.0.0",
-        "profileId": "n8n-2-38-7-review-v2",
+        "profileId": f"{profile_id_prefix(mcp.catalog.runtime_version)}-review-v2",
         "profileVersion": "2.0.0",
         "runtime": "n8n",
         "runtimeVersion": mcp.catalog.runtime_version,
@@ -102,6 +103,7 @@ def _require_parameter_paths(binding, definition, versions) -> None:
         for parameter in binding.parameter_bindings:
             root, *nested = parameter.parameter_path.split(".")
             property_ = properties.get(root)
+            options = property_.get("options") if property_ is not None else None
             valid_nested = (
                 property_ is not None
                 and property_.get("type") == "resourceLocator"
@@ -110,6 +112,15 @@ def _require_parameter_paths(binding, definition, versions) -> None:
                 property_ is not None
                 and property_.get("type") == "resourceMapper"
                 and nested in (["mappingMode"], ["value"])
+            ) or (
+                property_ is not None
+                and property_.get("type") == "collection"
+                and len(nested) == 1
+                and isinstance(options, list)
+                and any(
+                    isinstance(option, dict) and option.get("name") == nested[0]
+                    for option in options
+                )
             )
             if property_ is None or (nested and not valid_nested):
                 raise BindingResolutionError(

@@ -27,7 +27,7 @@ SAFE_WORKFLOW = {
     ],
     "active": False,
     "pinData": {},
-    "settings": {},
+    "settings": {"executionOrder": "v1"},
     "nodeGroups": [],
     "connections": {
         "Manual Trigger": {
@@ -228,3 +228,33 @@ def test_reports_ownership_failure_without_importing():
         ("RUNTIME_OWNERSHIP_FAILED", "chown failed")
     ]
     assert len(runner.commands) == 4
+
+
+def test_runtime_uses_configured_container_name(monkeypatch):
+    runner = RecordingRunner([
+        completed("2.38.7\n"),
+        completed(),
+        completed(),
+        completed(),
+        completed(),
+    ])
+    monkeypatch.setenv("TEACHONCE_N8N_CONTAINER", "teachonce-trial-n8n")
+
+    result = LocalN8nCliRuntime(runner).import_inactive(workflow())
+
+    assert result.imported is True
+    assert runner.commands[0][2] == "teachonce-trial-n8n"
+    assert runner.commands[1][3].startswith("teachonce-trial-n8n:/tmp/")
+    assert runner.commands[2][4] == "teachonce-trial-n8n"
+    assert runner.commands[3][2] == "teachonce-trial-n8n"
+    assert runner.commands[4][4] == "teachonce-trial-n8n"
+
+
+def test_runtime_explicit_container_overrides_env(monkeypatch):
+    runner = RecordingRunner([completed("2.38.6\n")])
+    monkeypatch.setenv("TEACHONCE_N8N_CONTAINER", "from-env")
+
+    result = LocalN8nCliRuntime(runner, container="explicit-n8n").import_inactive(workflow())
+
+    assert result.imported is False
+    assert runner.commands == [["docker", "exec", "explicit-n8n", "n8n", "--version"]]

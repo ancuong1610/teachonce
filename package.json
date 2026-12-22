@@ -15,6 +15,7 @@
     "build:dashboard": "npm run build --workspace @teachonce/dashboard",
     "build:extension": "npm run build --workspace @teachonce/extension",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "demo:e2e": "node scripts/e2e-demo.mjs"
+    "demo:e2e": "node scripts/e2e-demo.mjs",
+    "check:upload": "npm run build:extension && node scripts/check-upload.mjs"
   }
 }

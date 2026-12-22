@@ -15,7 +15,7 @@
   "privacy": {
     "reviewedByUser": false,
     "credentialsIncluded": false,
-    "allowedForAI": false
+    "allowedForAI": true
   },
   "goalHint": {
     "summary": "Understand recorded web workflow",

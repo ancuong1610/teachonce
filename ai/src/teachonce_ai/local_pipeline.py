@@ -39,6 +39,16 @@ from .runtime import (
 
 _FIXTURES_DIR = Path(__file__).parents[2] / "fixtures/backend"
 _BUILD_SKILL = "Use only local, credential-free, inactive n8n nodes."
+_REVIEW_TASKS = {
+    "gmail-to-sheets": (
+        "gmail-to-sheets-review-catalog.json",
+        "gmail-to-sheets-review-policy.json",
+    ),
+    "gmail-to-excel": (
+        "gmail-to-excel-review-catalog.json",
+        "gmail-to-excel-review-policy.json",
+    ),
+}
 
 
 class LocalPipelineConfigurationError(ValueError):
@@ -118,7 +128,7 @@ _FIXTURE_BUILD_CANDIDATE = {
         ],
         "active": False,
         "pinData": {},
-        "settings": {},
+        "settings": {"executionOrder": "v1"},
         "nodeGroups": [],
         "connections": {
             "Manual Trigger": {
@@ -174,6 +184,7 @@ class LocalPipelineDependencies:
     runtime: N8nImportRuntimePort
     corpus_version: str
     mcp: ReadOnlyN8nMcpPort | None = None
+    task: str = ""
 
 
 @dataclass(frozen=True)
@@ -186,10 +197,13 @@ class LocalPipelineResult:
 
 
 def load_local_dependencies(
-    *, model_fixture: bool = False, review_only: bool = False
+    *, model_fixture: bool = False, review_only: bool = False, review_task: str = "gmail-to-sheets"
 ) -> LocalPipelineDependencies:
-    catalog_name = "gmail-to-sheets-review-catalog.json" if review_only else "local-catalog.json"
-    policy_name = "gmail-to-sheets-review-policy.json" if review_only else "local-policy.json"
+    if review_task not in _REVIEW_TASKS:
+        raise LocalPipelineConfigurationError(f"Unknown review task: {review_task}")
+    review_catalog, review_policy = _REVIEW_TASKS[review_task]
+    catalog_name = review_catalog if review_only else "local-catalog.json"
+    policy_name = review_policy if review_only else "local-policy.json"
     catalog = CapabilityCatalogSnapshot.model_validate(_load_json(catalog_name))
     policy = PlanningPolicySnapshot.model_validate(_load_json(policy_name))
     retrieval_payload = _load_json("local-retrieval.json")
@@ -219,6 +233,25 @@ def load_local_dependencies(
         profile=_IMPORT_PROFILE,
         runtime=LocalN8nCliRuntime(),
         corpus_version=corpus_version,
+        task=review_task if review_only else "",
+    )
+
+
+def _requires_write_confirmation(
+    draft: WorkflowDraft,
+    catalog: CapabilityCatalogSnapshot,
+    policy: PlanningPolicySnapshot,
+) -> bool:
+    if not any(rule.policy_id == "policy_confirm_write_actions" for rule in policy.rules):
+        return False
+    risk_by_capability = {
+        (capability.capability_id, capability.version): capability.risk
+        for capability in catalog.capabilities
+    }
+    return any(
+        step.kind == "write"
+        or risk_by_capability.get((step.capability, step.capability_version)) == "write"
+        for step in draft.steps
     )
 
 
@@ -244,6 +277,8 @@ def run_plan(
     if mode != "auto-confirm":
         raise ValueError("mode must be manual or auto-confirm")
     if draft.readiness.status != "confirmable":
+        return draft
+    if _requires_write_confirmation(draft, dependencies.catalog, dependencies.policy):
         return draft
     confirmation = WorkflowConfirmation(
         schemaVersion="2.0.0",
@@ -414,6 +449,11 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--confirmation", type=Path)
     parser.add_argument("--import-inactive", action="store_true")
     parser.add_argument("--review-only", action="store_true")
+    parser.add_argument(
+        "--review-task",
+        choices=tuple(_REVIEW_TASKS),
+        default="gmail-to-sheets",
+    )
     parser.add_argument("--model-fixture", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--output-dir", type=Path, default=Path("local-pipeline-output"))
     return parser
@@ -431,7 +471,9 @@ def main(arguments: list[str] | None = None) -> int:
 
     try:
         dependencies = load_local_dependencies(
-            model_fixture=args.model_fixture, review_only=args.review_only
+            model_fixture=args.model_fixture,
+            review_only=args.review_only,
+            review_task=args.review_task,
         )
         if args.confirmation:
             draft = _load_draft(args.output_dir / "workflow-draft.json")

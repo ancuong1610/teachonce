@@ -159,7 +159,7 @@ Set `36:237`. Reviewing `36:53` · Ready `36:107` · Sending `36:172` · Failed 
 | State | Footer status | Primary button |
 |---|---|---|
 | Reviewing | "Review needed" `#5c6470` | disabled, 42 % |
-| Ready | "Ready to send" `#147a4b` | "Done — Send N phases" `#202328` |
+| Ready | "Ready to review" `#147a4b` | "Done — Review N phases" `#202328` (opens `chrome-extension://<id>/src/review/index.html?session=<id>`) |
 | Sending | "Processing" `#5c6470` | "Sending…" `#59606a` @ 68 % **+ 4 px progress track above** |
 | Failed | "Send failed" `#b42318` | "Retry sending" — **fully enabled** `#202328` |
 | Sent | "Saved" `#147a4b` | "View workflow" `#202328` |
@@ -523,10 +523,16 @@ Not built, and why:
   browser owns it, the same as the panel's width and its close control.
 
 **Evidence Editing `136:423` and Preview `136:537`** are Evidence Inspector
-`133:436`, built in step 3d — but the two sets disagree about where it lives.
-`133:436` draws it at 1280x720 as a dashboard screen; these frames put it inside
-the tab being recorded. It is currently in the dashboard kit. Raised in
-docs/handover.md.
+`133:436`, built in `packages/shared/src/ui/` and re-exported from the
+dashboard kit. It is wired into the extension's own review page
+(`chrome-extension://<id>/src/review/index.html?session=<id>`), where clicking
+any phase capture thumbnail opens `EvidenceInspector`. Raw recordings never
+leave the extension or go to any web page. On **Send**, covered areas are
+burned into the full-resolution screenshot pixels (then JPEG <= 1600 px),
+intersecting control labels are dropped, and the upload contains only the
+controls the user clicked or typed in (no page tree, no page text) plus
+`review: { approved: true, allowedForAI: true, taskDescription?, reviewedAt }`.
+See `docs/recording-upload.md` for failure, retry, and discard behaviour.
 
 
 
@@ -696,3 +702,13 @@ read from the code. What remains open is design debt recorded in
 - Reviewing's disabled CTA relies on the "Review needed" footer status alone — no inline hint for what unlocks it.
 - `94:627` — the stray remote gloss layer double-glossing the Phase Cut card on page 04. Someone should delete it from the canvas.
 - Pages 01–06 have been audited; page 00 has not. Findings are folded into the steps above. Audited clean: all 30 screens on page 05 use live instances with **zero broken links**, and the countdown prototype chain on page 06 is wired 3 → 2 → 1 → Recording.
+
+---
+
+## Addendum · Draft review screens (`/drafts/new`, `/drafts/:id`)
+
+Not in the Figma file yet. Built from the existing tokens, `Button`, `Surface`, `StatusPill` and the Field styles; replace with frames when design delivers them.
+
+- The recorder opens `/library?recording=<id>`. The library route hands that on to `/drafts/new?recording=<id>`, which creates one draft per recording (the draft id is kept in `sessionStorage`) and moves to `/drafts/:id`.
+- Back end address: `VITE_TEACHONCE_API_URL` (default `http://localhost:8000`), prefix `/api/v1`.
+- Check: `node scripts/check-dashboard.mjs` starts the dashboard and a stand-in back end, and writes screenshots (1280 and 375 px) to the scratchpad `shots-dash` folder.

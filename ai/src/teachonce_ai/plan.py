@@ -26,6 +26,7 @@ from .contracts.workflow_ir_v2 import (
     confirmed_ir_hash,
     confirmed_ir_semantic_fields,
 )
+from .field_references import find_expressions
 from .ports import (
     CapabilityCatalogSnapshot,
     PlanningPolicySnapshot,
@@ -121,6 +122,7 @@ class PlanService:
         policy: PlanningPolicySnapshot,
         corpus_version: str,
     ) -> WorkflowDraft:
+        self._check_packet_consent(packet)
         self._check_snapshots(catalog, policy)
         sources = self._retrieve([packet.session.task_name], corpus_version)
         request = {
@@ -170,6 +172,7 @@ class PlanService:
         policy: PlanningPolicySnapshot,
         corpus_version: str,
     ) -> WorkflowDraft:
+        self._check_packet_consent(packet)
         self._check_snapshots(catalog, policy)
         if len(draft.steps) > MAX_DRAFT_STEPS:
             raise PlanContextLimitError("draft steps exceed 50")
@@ -233,6 +236,11 @@ class PlanService:
             "catalogVersion": catalog.catalog_version,
             "policyVersion": policy.policy_version,
         })
+
+    @staticmethod
+    def _check_packet_consent(packet: InteractionPacket) -> None:
+        if not packet.privacy.allowed_for_ai:
+            raise ValueError("packet is not allowed for AI")
 
     def _check_snapshots(
         self, catalog: CapabilityCatalogSnapshot, policy: PlanningPolicySnapshot
@@ -311,6 +319,8 @@ class PlanService:
                 raise PlanModelError(message) from error
             try:
                 content = WorkflowDraftContent.model_validate(_normalize_readiness(response))
+                if find_expressions(response):
+                    raise _ModelOutputError("expressions are not allowed in model output")
                 content = self._validate_content(
                     content,
                     catalog=catalog,
@@ -393,6 +403,15 @@ class PlanService:
                 raise _ModelOutputError("capability does not match observed application")
 
         policy_ids = {rule.policy_id for rule in policy.rules}
+        if "policy_start_is_user_choice" in policy_ids:
+            for step in content.steps:
+                if (
+                    step.kind == "trigger"
+                    and step.capability != "workflow.manual_start"
+                ):
+                    raise _ModelOutputError(
+                        "only workflow.manual_start trigger is allowed in this profile"
+                    )
         for provenance in _provenance(content):
             if set(provenance.evidence_action_ids) - approved_action_ids:
                 raise _ModelOutputError("model used an unapproved action reference")

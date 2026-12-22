@@ -1,45 +1,115 @@
-# TeachOnce Backend
+# TeachOnce backend
 
-The backend will receive privacy-reviewed rrweb sessions, validate them, persist approved events, and expose them to the workflow-understanding service.
+Start from the repository root with Docker Compose 2.24 or newer:
 
-No backend framework has been selected yet. This directory is intentionally kept separate so the team can choose the backend stack without coupling it to the Vite frontend prototype.
+    docker compose -p teachonce-github up -d --build
 
-## Initial responsibility
+The local development API listens on http://127.0.0.1:8000. Use synthetic
+sessions only. There is no account authentication. Chrome extension origins
+and the development dashboard at http://localhost:5173 are allowed for GET
+and POST requests. CORS does not authenticate a caller.
 
-The first backend endpoint should accept only sanitized rrweb events after the user has completed the Privacy Review step.
+## Upload a RecordedSession
 
-Proposed request:
+Send the JSON from SessionRecorder.stop() with its default privacy settings.
+Both forms below return HTTP 201 and a server-generated recordingId.
 
-```http
-POST /api/recording-sessions
-Content-Type: application/json
-```
+The optional `review` object from #7 must include `approved: true`, a boolean
+`allowedForAI`, and `reviewedAt` in milliseconds. Its optional `taskDescription`
+is limited to 1000 characters. An explicit null, incomplete review, or denied
+approval is rejected. Legacy sessions may omit `review` only until #19; upload
+approval and permission to send data to AI are separate.
 
-```json
-{
-  "sessionId": "session_123",
-  "privacyReview": {
-    "approved": true,
-    "approvedAt": "2026-08-28T20:00:00Z"
-  },
-  "events": []
-}
-```
+    curl -H "Content-Type: application/json" --data-binary @session.json http://127.0.0.1:8000/api/v1/recordings
+    curl -F "file=@session.json" http://127.0.0.1:8000/api/v1/recordings
 
-The backend must reject a session when `privacyReview.approved` is not `true`.
+The 32 MiB limit applies to the JSON, including screenshot thumbnails.
+Multipart uploads require Content-Length. Invalid sessions return 422,
+oversized uploads 413 and storage failures 503. Keep the local file on error.
 
-## Development Documentation
+MongoDB GridFS stores the original bytes under teachonce.recordings.files
+and teachonce.recordings.chunks. This avoids MongoDB's single-document size
+limit. Protect the volume as sensitive data. Upload does not imply consent to
+send data to AI. Never log request bodies or commit recordings.
 
-- [Docker Development](docs/development/docker.md)
-- [GitLab CI](docs/development/ci.md)
-- [MongoDB and MinIO](docs/development/storage.md)
-- [Backend Setup](docs/development/setup.md)
+## Development
 
-## Security boundary
+From backend/ with Python 3.12:
 
-- The frontend records and masks browser events.
-- The user reviews what was captured.
-- The backend receives only the approved, sanitized event stream.
-- Credentials and raw secrets must never be included in rrweb events.
-- Raw recordings must not be sent directly to an LLM.
+    poetry install --no-root --with dev
+    poetry run pytest -q
 
+To run the back end with `TEACHONCE_DRAFT_PROVIDER=ai` (and its tests), the
+sibling `ai/` package and its dependencies (`mcp`, `jsonschema`, pydantic
+`<2.14`) must be installed in the same environment. From backend/, after the
+commands above:
+
+    poetry run pip install -e ../ai
+    PYTHONPATH=.:../ai/src poetry run pytest -q
+
+The back end's pydantic (locked at 2.13.x) satisfies the AI package's
+`>=2.9,<2.14` range; keep it below 2.14 until `ai/pyproject.toml` is raised.
+
+See [MongoDB development setup](docs/development/storage.md) for the development services.
+Use the same Compose project name for subsequent commands.
+
+## Preview an interaction packet
+
+    curl http://127.0.0.1:8000/api/v1/recordings/RECORDING_ID/packet
+
+Use the recordingId returned by the upload. Treat the ID as sensitive.
+The local API reads the stored session on demand. It sorts events by time,
+retains original zero-based evidence indexes and groups actions by phase
+start time. Meta, clicks, input and explicit submit markers become actions.
+A click on a known submit control indicates intent, not successful delivery.
+Consecutive inputs on the same field in one phase collapse to one action.
+
+Only known application hosts and control tags are used. Unknown sites map
+to unknown.invalid. The extension supplies no locale or timezone, so the
+packet uses und and UTC. No connection grants are inferred. Screenshots,
+DOM content, URL paths and typed values stay out of the preview.
+Task and phase names, descriptions and control labels are filtered
+heuristically and only included when the review permits AI use; otherwise
+generic labels are used. Review free-text labels before downstream use.
+
+The packet reflects the stored review's approval and AI permission; missing
+review means both are false. This endpoint neither approves nor sends a packet.
+The backend tests import that adapter from the sibling ai/src checkout
+only to verify compatibility with synthetic data.
+
+## Draft and confirmation endpoints
+
+Drafts are stored in MongoDB under `teachonce.drafts` with atomic
+compare-and-set updates on `(draftId, revision, status)`. Every state change
+increments `revision`.
+
+- `POST /api/v1/drafts` with `{"recordingId": "..."}` returns `202` with
+  `{draftId, status}`. Returns `404` for an unknown recording and `403` when the
+  recording's review does not have both `approved: true` and `allowedForAI: true`.
+- `GET /api/v1/drafts/{draftId}` returns the draft status, goal, steps,
+  questions (at most 5), `trialResult`, and `error`. Opaque provider state is
+  never returned. Drafts left in `drafting` or `testing` past
+  `TEACHONCE_DRAFT_TIMEOUT_SECONDS` (default `600`) become `failed` with code
+  `"interrupted"` on the next GET.
+- `POST /api/v1/drafts/{draftId}/answers` with `{revision, answers: [{questionId, value}]}`
+  returns `202` when the draft is in `needs_answers`. Validates unknown,
+  duplicate, missing required answers, and value types/options (`422`).
+- `POST /api/v1/drafts/{draftId}/trial` with `{revision, confirmed: true}`
+  returns `202` when the draft is in `ready`, `tested`, or failed after a trial.
+- `POST /api/v1/drafts/{draftId}/decision` with `{revision, decision: "approve" | "reject"}`
+  returns `200` with the draft. Approval requires `status: "tested"` with a
+  succeeded `trialResult` and never activates a workflow. Reject is allowed from
+  `needs_answers`, `ready`, `tested`, or `failed`.
+
+By default, no AI draft provider is configured and new drafts fail with error
+code `"ai_not_configured"`. For local frontend integration, set
+`TEACHONCE_DRAFT_PROVIDER=simulated` to use the built-in Gmail invoices to Excel
+online simulation (one question, six plain steps, then a clearly labeled
+simulated trial result). Set `TEACHONCE_DRAFT_PROVIDER=ai` (with
+`OPENROUTER_API_KEY`, `TEACHONCE_PLAN_MODEL`, and `teachonce_ai` installed) to
+use `AiDraftProvider` backed by `teachonce_ai.drafting`. To enable real trial
+runs against your existing n8n container (`TEACHONCE_TRIAL_CONTAINER_NAME`), set the
+six `TEACHONCE_TRIAL_*` variables documented in
+[trial setup](docs/trial.md). If any of them is missing, starting a trial
+stores error code `"trial_not_configured"` and returns the draft to its earlier
+status so it can be tried again later.

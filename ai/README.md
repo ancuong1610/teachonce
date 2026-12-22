@@ -39,9 +39,10 @@ TEACHONCE_PLAN_MODEL=thinkingmachines/inkling:free
 TEACHONCE_BUILD_MODEL=google/gemma-4-31b-it:free
 ```
 
-The n8n runtime is pinned to Docker image `n8nio/n8n:2.38.7` in container
-`n8n`, with named volume `n8n_data`. Do not replace the image tag with
-`latest`. The adapter checks the container version and imports workflows with
+The supported n8n versions (`2.36.7`, `2.38.7`) are defined once in
+`src/teachonce_ai/n8n_versions.py`. The version is read from the container
+(default name `n8n`, override with `TEACHONCE_N8N_CONTAINER`); any other version
+is refused. Do not use `latest`. The adapter checks the container version and imports workflows with
 `active: false`; it does not execute or activate them.
 
 ### Local pipeline
@@ -97,6 +98,60 @@ production orchestration. Backend packet ingress, persistence, confirmation
 transport, RAG transport, and OAuth MCP transport are also deferred. Gmail,
 Google Sheets, HTTP Request, Code, and other external-side-effect nodes remain
 prohibited by policy v1.
+
+## Backend drafting entry module
+
+The back end calls `teachonce_ai.drafting` instead of invoking `PlanService` or
+the compiler directly. Set `OPENROUTER_API_KEY` and `TEACHONCE_PLAN_MODEL` in
+the process environment, then construct dependencies once per request or
+worker:
+
+```python
+from teachonce_ai.drafting import (
+    DraftResult,
+    answer_questions,
+    apply_trial_setup,
+    build_trial_workflow,
+    create_draft,
+    load_drafting_dependencies,
+    trial_requirements,
+)
+
+deps = load_drafting_dependencies(task="gmail-to-excel")
+draft = create_draft(packet, draft_id="draft_123", dependencies=deps)
+
+# Persist the JSON payload (never show workflowDraft to end users).
+stored = draft.model_dump(mode="json", by_alias=True)
+
+# Restore on the next request.
+restored = DraftResult.model_validate(stored)
+updated = answer_questions(restored, answers, packet=packet, dependencies=deps)
+
+# Inspect unresolved slots ([{key, app, kind, text}]) before trial setup, then compile.
+slots = trial_requirements(updated, deps)
+workflow_json = build_trial_workflow(
+    updated,
+    confirmation={"confirmed": True, "actorId": "user-1", "confirmedAt": "2026-12-21T20:00:00Z"},
+    dependencies=deps,
+)
+
+# Attach trial credential and resource IDs (never secrets); workflow stays inactive.
+ready_for_trial = apply_trial_setup(
+    workflow_json,
+    {
+        "gmailCredentialId": "<gmail-credential-id>",
+        "excelCredentialId": "<excel-credential-id>",
+        "workbookId": "<workbook-id>",
+        "worksheetId": "<worksheet-id>",
+        "labelId": "<gmail-label-id>",
+    },
+)
+```
+
+`DraftResult` round-trips cleanly through `model_dump(mode="json", by_alias=True)`
+and `DraftResult.model_validate(...)`. `answer_questions`,
+`build_trial_workflow`, and `apply_trial_setup` never call the model. Errors are
+raised as `DraftingError` with a fixed safe `code` and `message`.
 
 ## Changing a contract
 

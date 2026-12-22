@@ -1,0 +1,139 @@
+{
+  "schemaVersion": "1.0.0",
+  "packetId": "ai-packet-gmail-to-excel-e2e-001",
+  "session": {
+    "sessionId": "gmail-to-excel-e2e-001",
+    "workspaceId": "workspace-review",
+    "userId": "user-review",
+    "taskName": "Log Gmail invoice emails to Excel online and notify user",
+    "locale": "en-US",
+    "timezone": "UTC",
+    "startedAt": "2026-09-13T09:00:00Z",
+    "endedAt": "2026-09-13T09:02:00Z",
+    "rrwebEventCount": 3
+  },
+  "privacy": {
+    "reviewedByUser": true,
+    "credentialsIncluded": false,
+    "allowedForAI": true
+  },
+  "goalHint": {
+    "summary": "When the user runs the workflow, search Gmail for invoice emails, log new ones to an Excel online worksheet, mark processed emails, and notify the user by email.",
+    "userAnnotations": []
+  },
+  "availableConnections": [
+    {
+      "connectionId": "conn_gmail_review",
+      "provider": "gmail",
+      "capability": "read_email"
+    },
+    {
+      "connectionId": "conn_excel_review",
+      "provider": "microsoft_excel",
+      "capability": "append_rows"
+    },
+    {
+      "connectionId": "conn_gmail_send_review",
+      "provider": "gmail",
+      "capability": "send_message"
+    }
+  ],
+  "phases": [
+    {
+      "phaseId": "phase_gmail_to_excel",
+      "label": "Search invoice emails, log row to Excel online, mark processed, and notify user",
+      "sequence": 1,
+      "actionIds": [
+        "action_gmail_search",
+        "action_excel_append",
+        "action_gmail_notify"
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "kind": "navigate",
+      "application": "mail.google.com",
+      "target": "Search Gmail for invoice emails",
+      "timestampMs": 1789280400000,
+      "sourceEventIndex": 0,
+      "input": {
+        "classification": "business_literal",
+        "displayValue": "connectionRef=conn_gmail_review; query=from:billing@example.test subject:Invoice; limit=50; failurePolicy=manual_review",
+        "tokenRef": null,
+        "capturePolicy": "user_approved"
+      },
+      "result": {
+        "downloadRef": "evidence:gmail-message"
+      },
+      "evidenceRefs": [
+        "evt_gmail_message"
+      ],
+      "confidence": 1.0,
+      "actionId": "action_gmail_search",
+      "phaseId": "phase_gmail_to_excel",
+      "sequence": 1
+    },
+    {
+      "kind": "submit",
+      "application": "excel.cloud.microsoft",
+      "target": "Append one invoice row to Excel online worksheet",
+      "timestampMs": 1789280460000,
+      "sourceEventIndex": 1,
+      "input": {
+        "classification": "business_literal",
+        "displayValue": "connectionRef=conn_excel_review; resourceRef=excel:invoice-log; tabName=Invoices; columnMapping=From:From,Subject:Subject,internalDate:Received; idempotencyKey=gmailMessageId; failurePolicy=manual_review",
+        "structuredValue": {
+          "columnMapping": {
+            "From": "From",
+            "Subject": "Subject",
+            "internalDate": "Received"
+          }
+        },
+        "tokenRef": null,
+        "capturePolicy": "user_approved"
+      },
+      "result": {
+        "downloadRef": null
+      },
+      "evidenceRefs": [
+        "evt_gmail_message",
+        "evt_excel_append"
+      ],
+      "confidence": 1.0,
+      "actionId": "action_excel_append",
+      "phaseId": "phase_gmail_to_excel",
+      "sequence": 2
+    },
+    {
+      "kind": "submit",
+      "application": "mail.google.com",
+      "target": "Send confirmation email to user",
+      "timestampMs": 1789280520000,
+      "sourceEventIndex": 2,
+      "input": {
+        "classification": "business_literal",
+        "displayValue": "connectionRef=conn_gmail_send_review; sendTo=owner@example.com; subject=New invoice email logged; message=A new invoice email was logged to Excel online.; failurePolicy=manual_review",
+        "structuredValue": {
+          "sendTo": "owner@example.com",
+          "subject": "New invoice email logged",
+          "message": "A new invoice email was logged to Excel online."
+        },
+        "tokenRef": null,
+        "capturePolicy": "user_approved"
+      },
+      "result": {
+        "downloadRef": null
+      },
+      "evidenceRefs": [
+        "evt_excel_append",
+        "evt_gmail_notify"
+      ],
+      "confidence": 1.0,
+      "actionId": "action_gmail_notify",
+      "phaseId": "phase_gmail_to_excel",
+      "sequence": 3
+    }
+  ],
+  "captures": []
+}

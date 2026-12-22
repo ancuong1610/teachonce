@@ -1,0 +1,250 @@
+{
+  "name": "other_task_described",
+  "description": "Create calendar events from the meeting invitation emails",
+  "packet": {
+    "schemaVersion": "1.0.0",
+    "packetId": "packet_intent",
+    "session": {
+      "sessionId": "rec_intent",
+      "taskName": "Invoices",
+      "locale": "und",
+      "timezone": "UTC",
+      "startedAt": "1970-01-01T00:00:01+00:00",
+      "endedAt": "1970-01-01T00:00:04.050000+00:00",
+      "rrwebEventCount": 12
+    },
+    "privacy": {
+      "reviewedByUser": true,
+      "credentialsIncluded": false,
+      "allowedForAI": true
+    },
+    "goalHint": {
+      "summary": "Create calendar events from the meeting invitation emails",
+      "userAnnotations": [
+        {
+          "kind": "task_description",
+          "text": "Create calendar events from the meeting invitation emails"
+        }
+      ]
+    },
+    "availableConnections": [],
+    "phases": [
+      {
+        "phaseId": "phase_1",
+        "sequence": 1,
+        "label": "Copy invoices",
+        "actionIds": [
+          "action_0",
+          "action_2",
+          "action_3",
+          "action_4",
+          "action_5",
+          "action_6",
+          "action_8",
+          "action_9",
+          "action_10",
+          "action_11"
+        ]
+      }
+    ],
+    "actions": [
+      {
+        "actionId": "action_0",
+        "phaseId": "phase_1",
+        "sequence": 1,
+        "timestampMs": 2000,
+        "sourceEventIndex": 0,
+        "kind": "navigate",
+        "application": "mail.google.com",
+        "target": "page",
+        "input": null,
+        "result": {
+          "downloadRef": null
+        },
+        "evidenceRefs": [
+          "evt_0"
+        ],
+        "confidence": 1.0
+      },
+      {
+        "actionId": "action_2",
+        "phaseId": "phase_1",
+        "sequence": 2,
+        "timestampMs": 2200,
+        "sourceEventIndex": 2,
+        "kind": "type",
+        "application": "mail.google.com",
+        "target": "Search mail",
+        "input": {
+          "classification": "sensitive",
+          "capturePolicy": "masked"
+        },
+        "result": {
+          "downloadRef": null
+        },
+        "evidenceRefs": [
+          "evt_2"
+        ],
+        "confidence": 1.0
+      },
+      {
+        "actionId": "action_3",
+        "phaseId": "phase_1",
+        "sequence": 3,
+        "timestampMs": 2400,
+        "sourceEventIndex": 3,
+        "kind": "click",
+        "application": "mail.google.com",
+        "target": "Search",
+        "input": null,
+        "result": {
+          "downloadRef": null
+        },
+        "evidenceRefs": [
+          "evt_3"
+        ],
+        "confidence": 1.0
+      },
+      {
+        "actionId": "action_4",
+        "phaseId": "phase_1",
+        "sequence": 4,
+        "timestampMs": 2600,
+        "sourceEventIndex": 4,
+        "kind": "click",
+        "application": "mail.google.com",
+        "target": "Select all",
+        "input": null,
+        "result": {
+          "downloadRef": null
+        },
+        "evidenceRefs": [
+          "evt_4"
+        ],
+        "confidence": 1.0
+      },
+      {
+        "actionId": "action_5",
+        "phaseId": "phase_1",
+        "sequence": 5,
+        "timestampMs": 2800,
+        "sourceEventIndex": 5,
+        "kind": "click",
+        "application": "mail.google.com",
+        "target": "Labels",
+        "input": null,
+        "result": {
+          "downloadRef": null
+        },
+        "evidenceRefs": [
+          "evt_5"
+        ],
+        "confidence": 1.0
+      },
+      {
+        "actionId": "action_6",
+        "phaseId": "phase_1",
+        "sequence": 6,
+        "timestampMs": 3000,
+        "sourceEventIndex": 6,
+        "kind": "navigate",
+        "application": "excel.cloud.microsoft",
+        "target": "page",
+        "input": null,
+        "result": {
+          "downloadRef": null
+        },
+        "evidenceRefs": [
+          "evt_6"
+        ],
+        "confidence": 1.0
+      },
+      {
+        "actionId": "action_8",
+        "phaseId": "phase_1",
+        "sequence": 7,
+        "timestampMs": 3200,
+        "sourceEventIndex": 8,
+        "kind": "type",
+        "application": "excel.cloud.microsoft",
+        "target": "Name Box",
+        "input": {
+          "classification": "sensitive",
+          "capturePolicy": "masked"
+        },
+        "result": {
+          "downloadRef": null
+        },
+        "evidenceRefs": [
+          "evt_8"
+        ],
+        "confidence": 1.0
+      },
+      {
+        "actionId": "action_9",
+        "phaseId": "phase_1",
+        "sequence": 8,
+        "timestampMs": 3400,
+        "sourceEventIndex": 9,
+        "kind": "click",
+        "application": "excel.cloud.microsoft",
+        "target": "Insert",
+        "input": null,
+        "result": {
+          "downloadRef": null
+        },
+        "evidenceRefs": [
+          "evt_9"
+        ],
+        "confidence": 1.0
+      },
+      {
+        "actionId": "action_10",
+        "phaseId": "phase_1",
+        "sequence": 9,
+        "timestampMs": 3600,
+        "sourceEventIndex": 10,
+        "kind": "click",
+        "application": "excel.cloud.microsoft",
+        "target": "Table",
+        "input": null,
+        "result": {
+          "downloadRef": null
+        },
+        "evidenceRefs": [
+          "evt_10"
+        ],
+        "confidence": 1.0
+      },
+      {
+        "actionId": "action_11",
+        "phaseId": "phase_1",
+        "sequence": 10,
+        "timestampMs": 3800,
+        "sourceEventIndex": 11,
+        "kind": "click",
+        "application": "excel.cloud.microsoft",
+        "target": "Save",
+        "input": null,
+        "result": {
+          "downloadRef": null
+        },
+        "evidenceRefs": [
+          "evt_11"
+        ],
+        "confidence": 1.0
+      }
+    ],
+    "captures": []
+  },
+  "fakeModelOutput": {
+    "match": "other_task",
+    "emailSearch": null,
+    "columns": [],
+    "summaryEmailTo": null
+  },
+  "expect": {
+    "outcome": "error",
+    "errorCode": "UNSUPPORTED_OPERATIONS"
+  }
+}

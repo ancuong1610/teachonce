@@ -40,5 +40,7 @@
     }
   ],
   "pinData": {},
-  "settings": {}
+  "settings": {
+    "executionOrder": "v1"
+  }
 }

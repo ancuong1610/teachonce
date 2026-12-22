@@ -1,0 +1,883 @@
+"""Safe trial runner that imports and executes an inactive workflow in n8n via Docker CLI."""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+import re
+import subprocess
+import tempfile
+import threading
+import uuid
+from collections.abc import Callable, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+TRIAL_GMAIL_SEARCH_LIMIT = 5
+# The n8n server in the container holds 5679, so `n8n execute` needs its own broker port.
+TRIAL_RUNNERS_BROKER_PORT = "5690"
+DEFAULT_TRIAL_TIMEZONE = "Europe/Berlin"
+TRIAL_WORKFLOW_NAME_PREFIX = "TeachOnce trial "
+# The n8n instance saves runs of other workflows, so the trial workflow itself must
+# keep email content out of the execution history.
+TRIAL_NO_SAVE_SETTINGS: dict[str, Any] = {
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": False,
+    "saveExecutionProgress": False,
+}
+
+# Only these workflow settings may reach the user's n8n (no errorWorkflow etc.).
+ALLOWED_TRIAL_SETTING_KEYS = frozenset(
+    {"executionOrder", "timezone", *TRIAL_NO_SAVE_SETTINGS}
+)
+
+# Timeout budgets (in seconds).
+# Assumes the n8n image provides `timeout` supporting `-k`.
+SETUP_TIMEOUT_SECONDS = 30
+CLEANUP_TIMEOUT_SECONDS = 30
+CONTAINER_TIMEOUT_MARGIN_SECONDS = 15
+CONTAINER_KILL_GRACE_SECONDS = 5
+MIN_TRIAL_TIMEOUT_SECONDS = 30
+
+WORKFLOW_ID_PATTERN = re.compile(r"^trial_[a-f0-9]{24}$")
+CONTAINER_NAME_PATTERN = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$")
+
+ALLOWED_NODE_TYPES = frozenset(
+    {
+        "n8n-nodes-base.manualTrigger",
+        "n8n-nodes-base.gmail",
+        "n8n-nodes-base.set",
+        "n8n-nodes-base.microsoftExcel",
+        "n8n-nodes-base.noOp",
+    }
+)
+
+_MANUAL_TRIGGER_TYPE = "n8n-nodes-base.manualTrigger"
+_GMAIL_TYPE = "n8n-nodes-base.gmail"
+_EXCEL_TYPE = "n8n-nodes-base.microsoftExcel"
+_GMAIL_CREDENTIAL_TYPE = "gmailOAuth2"
+_EXCEL_CREDENTIAL_TYPE = "microsoftExcelOAuth2Api"
+
+_IMPORT_SUCCESS_RE = re.compile(r"\bSuccessfully imported 1 workflow\.")
+_IMPORT_FAILURE_MARKER = "An error occurred while importing workflows"
+_EXECUTE_FAILURE_MARKERS = (
+    "Execution was NOT successful",
+    "Error executing workflow",
+)
+# 124: timeout fired, 137: SIGKILL (-k grace), 143: SIGTERM (image `timeout -k` exit).
+_TIMEOUT_EXIT_CODES = frozenset({124, 137, 143})
+_BROKER_PORT_IN_USE_MARKER = "Task Broker's port"
+_BROKER_PORT_IN_USE_SUFFIX = "is already in use"
+
+_AUTH_EXPIRED_NEEDLES = (
+    "invalid_grant",
+    "token has been expired",
+    "expired or revoked",
+    "unauthorized",
+    "authentication failed",
+    "re-authenticate",
+    "refresh token",
+)
+_NOT_FOUND_NEEDLES = (
+    "itemnotfound",
+    "workbook not found",
+    "worksheet not found",
+    "sheet not found",
+    "table not found",
+    "resource could not be found",
+)
+
+TrialErrorCategory = Literal["auth_expired", "not_found", "timeout", "other"]
+CommandRunner = Callable[..., Any]
+
+
+def max_trial_duration_seconds(trial_timeout_seconds: int) -> int:
+    """Return the upper bound (seconds) for one complete trial run."""
+    return (2 * SETUP_TIMEOUT_SECONDS) + (2 * trial_timeout_seconds) + CLEANUP_TIMEOUT_SECONDS
+
+
+def container_timeout_seconds(host_timeout_seconds: int) -> int:
+    """Return a container-side `timeout` such that inner + kill grace < host timeout."""
+    if isinstance(host_timeout_seconds, bool) or host_timeout_seconds < MIN_TRIAL_TIMEOUT_SECONDS:
+        raise ValueError(
+            f"trial timeout must be at least {MIN_TRIAL_TIMEOUT_SECONDS} seconds."
+        )
+    max_inner = host_timeout_seconds - CONTAINER_KILL_GRACE_SECONDS - 1
+    preferred = host_timeout_seconds - CONTAINER_TIMEOUT_MARGIN_SECONDS
+    return min(preferred, max_inner)
+
+
+class TrialSafetyError(ValueError):
+    """Raised when a workflow fails pre-import trial safety checks."""
+
+    def __init__(self, code: str):
+        self.code = code
+        super().__init__(code)
+
+
+def validate_container_name(container: str) -> None:
+    """Raise TrialSafetyError unless container matches the strict Docker name pattern."""
+    if not isinstance(container, str) or not CONTAINER_NAME_PATTERN.fullmatch(container):
+        raise TrialSafetyError("invalid_container_name")
+
+
+@dataclass(frozen=True)
+class TrialExecutionResult:
+    status: Literal["succeeded", "failed", "timeout"]
+    error_category: TrialErrorCategory | None = None
+    gmail_count: int | None = None
+    rows_written: int = 0
+    failed_node_type: Literal["gmail", "excel", "other"] | None = None
+    unconfirmed: bool = False
+
+
+_locks_guard = threading.Lock()
+_container_locks: dict[str, threading.Lock] = {}
+_active_drafts: set[str] = set()
+
+
+def _get_container_lock(container: str) -> threading.Lock:
+    with _locks_guard:
+        lock = _container_locks.get(container)
+        if lock is None:
+            lock = threading.Lock()
+            _container_locks[container] = lock
+        return lock
+
+
+@contextmanager
+def _draft_guard(draft_id: str):
+    with _locks_guard:
+        if draft_id in _active_drafts:
+            raise TrialSafetyError("draft_already_testing")
+        _active_drafts.add(draft_id)
+    try:
+        yield
+    finally:
+        with _locks_guard:
+            _active_drafts.discard(draft_id)
+
+
+def trial_workflow_id(_draft_id: str | None = None) -> str:
+    """Return a fresh, strictly formatted n8n workflow id for every trial run."""
+    workflow_id = f"trial_{uuid.uuid4().hex[:24]}"
+    if not WORKFLOW_ID_PATTERN.fullmatch(workflow_id):
+        raise TrialSafetyError("invalid_workflow_id")
+    return workflow_id
+
+
+def _is_gmail_search_node(node: Mapping[str, Any]) -> bool:
+    params = node.get("parameters")
+    return (
+        node.get("type") == _GMAIL_TYPE
+        and isinstance(params, Mapping)
+        and params.get("resource") == "message"
+        and params.get("operation") == "getAll"
+    )
+
+
+def _is_gmail_mark_node(node: Mapping[str, Any]) -> bool:
+    params = node.get("parameters")
+    return (
+        node.get("type") == _GMAIL_TYPE
+        and isinstance(params, Mapping)
+        and params.get("resource") == "message"
+        and params.get("operation") == "addLabels"
+    )
+
+
+def _is_gmail_send_node(node: Mapping[str, Any]) -> bool:
+    params = node.get("parameters")
+    return (
+        node.get("type") == _GMAIL_TYPE
+        and isinstance(params, Mapping)
+        and params.get("resource") == "message"
+        and params.get("operation") == "send"
+    )
+
+
+def _is_excel_append_node(node: Mapping[str, Any]) -> bool:
+    params = node.get("parameters")
+    return (
+        node.get("type") == _EXCEL_TYPE
+        and isinstance(params, Mapping)
+        and params.get("resource") == "worksheet"
+        and params.get("operation") == "append"
+    )
+
+
+def validate_timezone(timezone: str) -> str:
+    """Return the IANA timezone name if zoneinfo knows it, else raise ValueError."""
+    if not isinstance(timezone, str) or not timezone.strip() or timezone != timezone.strip():
+        raise ValueError("invalid timezone")
+    try:
+        ZoneInfo(timezone)
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        raise ValueError("invalid timezone") from None
+    return timezone
+
+
+def trial_workflow_name(timezone: str = DEFAULT_TRIAL_TIMEZONE, now: datetime | None = None) -> str:
+    zone = ZoneInfo(validate_timezone(timezone))
+    moment = now.astimezone(zone) if now is not None else datetime.now(zone)
+    return f"{TRIAL_WORKFLOW_NAME_PREFIX}{moment.strftime('%Y-%m-%d %H:%M')}"
+
+
+def prepare_trial_workflow(
+    workflow: Mapping[str, Any],
+    *,
+    workflow_id: str,
+    timezone: str = DEFAULT_TRIAL_TIMEZONE,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Return a deep copy hardened for trial execution without mutating the original."""
+    if not WORKFLOW_ID_PATTERN.fullmatch(workflow_id):
+        raise TrialSafetyError("invalid_workflow_id")
+
+    copy_wf = copy.deepcopy(dict(workflow))
+    copy_wf["id"] = workflow_id
+    copy_wf["active"] = False
+    copy_wf["name"] = trial_workflow_name(timezone, now)
+    existing_settings = copy_wf.get("settings")
+    kept = (
+        {
+            key: value
+            for key, value in existing_settings.items()
+            if key == "executionOrder"
+        }
+        if isinstance(existing_settings, Mapping)
+        else {}
+    )
+    copy_wf["settings"] = {
+        **kept,
+        **TRIAL_NO_SAVE_SETTINGS,
+        "timezone": timezone,
+    }
+
+    nodes = copy_wf.get("nodes")
+    if not isinstance(nodes, list):
+        raise TrialSafetyError("invalid_workflow")
+
+    for node in nodes:
+        if not isinstance(node, dict):
+            raise TrialSafetyError("invalid_workflow")
+        if _is_gmail_search_node(node):
+            params = dict(node.get("parameters") or {})
+            params["returnAll"] = False
+            params["limit"] = TRIAL_GMAIL_SEARCH_LIMIT
+            node["parameters"] = params
+        elif _is_gmail_mark_node(node) or _is_gmail_send_node(node):
+            node["disabled"] = True
+
+    return copy_wf
+
+
+def _validate_node_credentials(
+    node: Mapping[str, Any],
+    *,
+    expected_gmail_credential_id: str,
+    expected_excel_credential_id: str,
+) -> None:
+    credentials = node.get("credentials")
+    if credentials is None:
+        return
+    if not isinstance(credentials, Mapping):
+        raise TrialSafetyError("disallowed_credential")
+
+    allowed = {
+        _GMAIL_CREDENTIAL_TYPE: expected_gmail_credential_id,
+        _EXCEL_CREDENTIAL_TYPE: expected_excel_credential_id,
+    }
+    for cred_type, cred_ref in credentials.items():
+        expected_id = allowed.get(cred_type)
+        actual_id = cred_ref.get("id") if isinstance(cred_ref, Mapping) else None
+        if (
+            not isinstance(expected_id, str)
+            or not expected_id
+            or not isinstance(actual_id, str)
+            or not actual_id
+            or actual_id != expected_id
+        ):
+            raise TrialSafetyError("disallowed_credential")
+
+
+def _is_id_locator(locator: Any, expected_id: Any) -> bool:
+    """True only for a literal resource locator: __rl true, mode "id", exact non-expression id."""
+    return (
+        isinstance(expected_id, str)
+        and bool(expected_id)
+        and not expected_id.startswith("=")
+        and isinstance(locator, Mapping)
+        and locator.get("__rl") is True
+        and locator.get("mode") == "id"
+        and locator.get("value") == expected_id
+    )
+
+
+def validate_trial_workflow(
+    workflow: Mapping[str, Any],
+    *,
+    expected_workbook_id: str,
+    expected_worksheet_id: str | None = None,
+    expected_gmail_credential_id: str | None = None,
+    expected_excel_credential_id: str | None = None,
+) -> None:
+    """Enforce all trial safety invariants as an allowlist immediately before import."""
+    if not isinstance(workflow, Mapping):
+        raise TrialSafetyError("invalid_workflow")
+    if workflow.get("active") is not False:
+        raise TrialSafetyError("workflow_active")
+
+    workflow_id = workflow.get("id")
+    if not isinstance(workflow_id, str) or not WORKFLOW_ID_PATTERN.fullmatch(workflow_id):
+        raise TrialSafetyError("invalid_workflow_id")
+
+    name = workflow.get("name")
+    if not isinstance(name, str) or not name.startswith(TRIAL_WORKFLOW_NAME_PREFIX):
+        raise TrialSafetyError("invalid_workflow_name")
+
+    wf_settings = workflow.get("settings")
+    if not isinstance(wf_settings, Mapping):
+        raise TrialSafetyError("execution_data_saved")
+    if any(key not in ALLOWED_TRIAL_SETTING_KEYS for key in wf_settings):
+        raise TrialSafetyError("disallowed_setting")
+    for key, expected in TRIAL_NO_SAVE_SETTINGS.items():
+        value = wf_settings.get(key)
+        if value != expected or isinstance(value, bool) != isinstance(expected, bool):
+            raise TrialSafetyError("execution_data_saved")
+    try:
+        validate_timezone(wf_settings.get("timezone"))  # type: ignore[arg-type]
+    except ValueError:
+        raise TrialSafetyError("invalid_timezone") from None
+
+    nodes = workflow.get("nodes")
+    if not isinstance(nodes, list) or not nodes:
+        raise TrialSafetyError("invalid_workflow")
+
+    manual_trigger_count = 0
+    has_excel_append = False
+
+    for node in nodes:
+        if not isinstance(node, Mapping):
+            raise TrialSafetyError("invalid_workflow")
+        node_type = node.get("type")
+        if not isinstance(node_type, str) or node_type not in ALLOWED_NODE_TYPES:
+            raise TrialSafetyError("disallowed_node_type")
+
+        continue_on_fail = node.get("continueOnFail")
+        if continue_on_fail is not None and continue_on_fail is not False:
+            raise TrialSafetyError("continue_on_fail_enabled")
+
+        on_error = node.get("onError")
+        if on_error is not None and on_error != "stopWorkflow":
+            raise TrialSafetyError("disallowed_on_error")
+
+        _validate_node_credentials(
+            node,
+            expected_gmail_credential_id=expected_gmail_credential_id or "",
+            expected_excel_credential_id=expected_excel_credential_id or "",
+        )
+
+        if node_type == _MANUAL_TRIGGER_TYPE:
+            manual_trigger_count += 1
+        elif "trigger" in node_type.casefold():
+            raise TrialSafetyError("non_manual_trigger")
+
+        if node_type == _GMAIL_TYPE:
+            if _is_gmail_search_node(node):
+                params = node.get("parameters") or {}
+                if params.get("returnAll") is not False:
+                    raise TrialSafetyError("gmail_return_all_enabled")
+                limit = params.get("limit")
+                if (
+                    isinstance(limit, bool)
+                    or not isinstance(limit, int)
+                    or limit != TRIAL_GMAIL_SEARCH_LIMIT
+                ):
+                    raise TrialSafetyError("gmail_limit_not_capped")
+            elif _is_gmail_mark_node(node) or _is_gmail_send_node(node):
+                if node.get("disabled") is not True:
+                    raise TrialSafetyError("side_effect_node_enabled")
+            else:
+                raise TrialSafetyError("disallowed_gmail_operation")
+
+        if node_type == _EXCEL_TYPE:
+            if not _is_excel_append_node(node):
+                raise TrialSafetyError("disallowed_excel_operation")
+            has_excel_append = True
+            params = node.get("parameters") or {}
+            if not _is_id_locator(params.get("workbook"), expected_workbook_id):
+                raise TrialSafetyError("workbook_mismatch")
+            if expected_worksheet_id is not None and not _is_id_locator(
+                params.get("worksheet"), expected_worksheet_id
+            ):
+                raise TrialSafetyError("worksheet_mismatch")
+
+    if manual_trigger_count != 1:
+        raise TrialSafetyError("non_manual_trigger")
+    if not has_excel_append:
+        raise TrialSafetyError("missing_excel_node")
+
+
+def _default_run_command(command: list[str], *, timeout: int) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        command,
+        capture_output=True,
+        check=False,
+        text=True,
+        timeout=timeout,
+    )
+
+
+def _invoke_command(
+    runner: CommandRunner,
+    command: list[str],
+    *,
+    timeout: int,
+) -> tuple[int, str, str]:
+    result = runner(command, timeout=timeout)
+    if isinstance(result, Mapping):
+        return (
+            int(result["returncode"]),
+            str(result.get("stdout", "")),
+            str(result.get("stderr", "")),
+        )
+    return int(result.returncode), str(result.stdout or ""), str(result.stderr or "")
+
+
+def _classify_structured_error(error: Any) -> TrialErrorCategory:
+    """Classify an error solely from structured fields (httpCode, name, description)."""
+    if not isinstance(error, Mapping):
+        return "other"
+
+    http_code = error.get("httpCode")
+    if http_code is not None and not isinstance(http_code, bool):
+        code_str = str(http_code).strip()
+        if code_str == "401":
+            return "auth_expired"
+        if code_str == "404":
+            return "not_found"
+
+    parts: list[str] = []
+    for field in ("name", "description"):
+        value = error.get(field)
+        if isinstance(value, str) and value:
+            parts.append(value.casefold())
+
+    if not parts:
+        return "other"
+
+    combined = "\n".join(parts)
+    if any(needle in combined for needle in _AUTH_EXPIRED_NEEDLES):
+        return "auth_expired"
+    if any(needle in combined for needle in _NOT_FOUND_NEEDLES):
+        return "not_found"
+    return "other"
+
+
+def _classify_structured_errors(errors: list[Any]) -> TrialErrorCategory:
+    for err in errors:
+        category = _classify_structured_error(err)
+        if category != "other":
+            return category
+    return "other"
+
+
+def _has_result_data(obj: Any) -> bool:
+    if not isinstance(obj, Mapping):
+        return False
+    raw_data = obj.get("data")
+    return isinstance(raw_data, Mapping) and isinstance(raw_data.get("resultData"), Mapping)
+
+
+def _extract_json_payload(stdout: str) -> dict[str, Any] | None:
+    """Decode the first JSON object from stdout that contains data.resultData."""
+    if not stdout:
+        return None
+    decoder = json.JSONDecoder()
+    idx = 0
+    while True:
+        start = stdout.find("{", idx)
+        if start == -1:
+            return None
+        try:
+            parsed, end = decoder.raw_decode(stdout, start)
+        except json.JSONDecodeError:
+            idx = start + 1
+            continue
+        if _has_result_data(parsed):
+            return parsed
+        idx = end
+
+
+def _count_node_output_items(run_data: Mapping[str, Any], node_name: str) -> int | None:
+    runs = run_data.get(node_name)
+    if not isinstance(runs, list) or not runs:
+        return None
+    ran = False
+    total = 0
+    for run in runs:
+        if not isinstance(run, Mapping):
+            continue
+        data = run.get("data")
+        if not isinstance(data, Mapping):
+            continue
+        main = data.get("main")
+        if not isinstance(main, list):
+            continue
+        ran = True
+        for branch in main:
+            if isinstance(branch, list):
+                total += len(branch)
+    return total if ran else None
+
+
+def _node_error_objects(run_data: Mapping[str, Any], node_name: str) -> list[Any]:
+    runs = run_data.get(node_name)
+    if not isinstance(runs, list):
+        return []
+    errors: list[Any] = []
+    for run in runs:
+        if not isinstance(run, Mapping):
+            continue
+        err = run.get("error")
+        if err:
+            errors.append(err)
+    return errors
+
+
+def _import_succeeded(returncode: int, stdout: str, stderr: str) -> bool:
+    if returncode != 0:
+        return False
+    combined = f"{stdout}\n{stderr}"
+    if _IMPORT_FAILURE_MARKER in combined:
+        return False
+    return _IMPORT_SUCCESS_RE.search(combined) is not None
+
+
+def _has_execute_failure_marker(stdout: str, stderr: str) -> bool:
+    combined = f"{stdout}\n{stderr}"
+    return any(marker in combined for marker in _EXECUTE_FAILURE_MARKERS)
+
+
+def _parse_execution_result(
+    workflow: Mapping[str, Any],
+    returncode: int,
+    stdout: str,
+    stderr: str,
+) -> TrialExecutionResult:
+    if returncode in _TIMEOUT_EXIT_CODES:
+        return TrialExecutionResult(
+            status="timeout",
+            error_category="timeout",
+            unconfirmed=True,
+        )
+
+    gmail_names = {
+        str(n.get("name"))
+        for n in workflow.get("nodes", [])
+        if isinstance(n, Mapping) and _is_gmail_search_node(n) and n.get("name")
+    }
+    excel_names = {
+        str(n.get("name"))
+        for n in workflow.get("nodes", [])
+        if isinstance(n, Mapping) and _is_excel_append_node(n) and n.get("name")
+    }
+
+    payload = _extract_json_payload(stdout)
+    gmail_count: int | None = None
+    gmail_ran = False
+    excel_ran = False
+    rows_written = 0
+    failed_node_type: Literal["gmail", "excel", "other"] | None = None
+    structured_errors: list[Any] = []
+    run_data: Mapping[str, Any] | None = None
+    all_runs_succeeded = True
+
+    if payload is not None:
+        raw_data = payload.get("data")
+        result_data = raw_data.get("resultData") if isinstance(raw_data, Mapping) else None
+        if isinstance(result_data, Mapping):
+            raw_run_data = result_data.get("runData")
+            if isinstance(raw_run_data, Mapping):
+                run_data = raw_run_data
+                for name, runs in run_data.items():
+                    if not isinstance(runs, list):
+                        all_runs_succeeded = False
+                        failed_node_type = (
+                            "gmail"
+                            if name in gmail_names
+                            else "excel"
+                            if name in excel_names and failed_node_type is None
+                            else failed_node_type or "other"
+                        )
+                        continue
+                    for run in runs:
+                        if not isinstance(run, Mapping) or run.get("executionStatus") != "success":
+                            all_runs_succeeded = False
+                            if name in gmail_names:
+                                failed_node_type = "gmail"
+                            elif name in excel_names:
+                                failed_node_type = failed_node_type or "excel"
+                            else:
+                                failed_node_type = failed_node_type or "other"
+                for name in gmail_names:
+                    count = _count_node_output_items(run_data, name)
+                    if count is not None:
+                        gmail_ran = True
+                        gmail_count = (gmail_count or 0) + count
+                    node_errs = _node_error_objects(run_data, name)
+                    if node_errs:
+                        failed_node_type = "gmail"
+                        structured_errors.extend(node_errs)
+                for name in excel_names:
+                    count = _count_node_output_items(run_data, name)
+                    if count is not None:
+                        excel_ran = True
+                        rows_written += count
+                    node_errs = _node_error_objects(run_data, name)
+                    if node_errs:
+                        failed_node_type = failed_node_type or "excel"
+                        structured_errors.extend(node_errs)
+                for name in run_data:
+                    if name in gmail_names or name in excel_names:
+                        continue
+                    node_errs = _node_error_objects(run_data, name)
+                    if node_errs:
+                        failed_node_type = failed_node_type or "other"
+                        structured_errors.extend(node_errs)
+
+            result_error = result_data.get("error")
+            if result_error:
+                structured_errors.append(result_error)
+                if failed_node_type is None:
+                    failed_node_type = "other"
+
+        top_error = payload.get("error")
+        if top_error:
+            structured_errors.append(top_error)
+            if failed_node_type is None:
+                failed_node_type = "other"
+
+    logged_failure = _has_execute_failure_marker(stdout, stderr)
+    combined_output = f"{stdout}\n{stderr}"
+    broker_port_conflict = (
+        _BROKER_PORT_IN_USE_MARKER in combined_output
+        and _BROKER_PORT_IN_USE_SUFFIX in combined_output
+    )
+
+    if returncode != 0 or structured_errors or logged_failure or broker_port_conflict:
+        category = _classify_structured_errors(structured_errors)
+        unconfirmed = broker_port_conflict or (
+            category == "other" and not (gmail_ran and gmail_count == 0 and not excel_ran)
+        )
+        return TrialExecutionResult(
+            status="failed",
+            error_category=category,
+            gmail_count=gmail_count,
+            rows_written=rows_written,
+            failed_node_type=failed_node_type or "other",
+            unconfirmed=unconfirmed,
+        )
+
+    # Positive proof of success:
+    # 1. Parsed JSON payload with data.resultData.runData mapping
+    # 2. finished is True, status is "success", and every node run has executionStatus "success"
+    # 3. No error at top level or in any node (checked above)
+    # 4. Gmail search node ran
+    # 5. Either Gmail returned 0 emails, OR Excel append node ran with output (> 0 items)
+    if (
+        payload is None
+        or run_data is None
+        or payload.get("finished") is not True
+        or payload.get("status") != "success"
+        or not all_runs_succeeded
+        or not gmail_ran
+    ):
+        return TrialExecutionResult(
+            status="failed",
+            error_category="other",
+            gmail_count=gmail_count,
+            rows_written=rows_written,
+            failed_node_type=failed_node_type or "other",
+            unconfirmed=True,
+        )
+
+    if gmail_count != 0 and not (excel_ran and rows_written > 0):
+        return TrialExecutionResult(
+            status="failed",
+            error_category="other",
+            gmail_count=gmail_count,
+            rows_written=rows_written,
+            failed_node_type="excel",
+            unconfirmed=True,
+        )
+
+    return TrialExecutionResult(
+        status="succeeded",
+        error_category=None,
+        gmail_count=gmail_count,
+        rows_written=rows_written,
+        failed_node_type=None,
+        unconfirmed=False,
+    )
+
+
+def run_trial_workflow(
+    workflow: Mapping[str, Any],
+    *,
+    container: str,
+    draft_id: str,
+    expected_workbook_id: str,
+    expected_worksheet_id: str | None = None,
+    expected_gmail_credential_id: str | None = None,
+    expected_excel_credential_id: str | None = None,
+    timeout_seconds: int = 120,
+    runner: CommandRunner | None = None,
+) -> TrialExecutionResult:
+    """Validate, import, and execute a hardened trial workflow in n8n."""
+    validate_container_name(container)
+    if isinstance(timeout_seconds, bool) or timeout_seconds < MIN_TRIAL_TIMEOUT_SECONDS:
+        raise TrialSafetyError("invalid_timeout")
+
+    validate_trial_workflow(
+        workflow,
+        expected_workbook_id=expected_workbook_id,
+        expected_worksheet_id=expected_worksheet_id,
+        expected_gmail_credential_id=expected_gmail_credential_id,
+        expected_excel_credential_id=expected_excel_credential_id,
+    )
+    workflow_id = str(workflow["id"])
+    cmd_runner = runner or _default_run_command
+    inner_timeout = container_timeout_seconds(timeout_seconds)
+
+    container_lock = _get_container_lock(container)
+    with _draft_guard(draft_id):
+        with container_lock:
+            host_path: str | None = None
+            container_path = f"/tmp/teachonce-trial-{uuid.uuid4().hex}.json"
+            try:
+                with tempfile.NamedTemporaryFile(
+                    mode="w", encoding="utf-8", suffix=".json", delete=False
+                ) as tmp:
+                    json.dump(workflow, tmp, sort_keys=True, separators=(",", ":"))
+                    host_path = tmp.name
+
+                cp_rc, _, _ = _invoke_command(
+                    cmd_runner,
+                    ["docker", "cp", host_path, f"{container}:{container_path}"],
+                    timeout=SETUP_TIMEOUT_SECONDS,
+                )
+                if cp_rc != 0:
+                    return TrialExecutionResult(
+                        status="failed",
+                        error_category="other",
+                    )
+
+                chown_rc, _, _ = _invoke_command(
+                    cmd_runner,
+                    [
+                        "docker",
+                        "exec",
+                        "--user",
+                        "root",
+                        container,
+                        "chown",
+                        "node:node",
+                        container_path,
+                    ],
+                    timeout=SETUP_TIMEOUT_SECONDS,
+                )
+                if chown_rc != 0:
+                    return TrialExecutionResult(
+                        status="failed",
+                        error_category="other",
+                    )
+
+                imp_rc, imp_out, imp_err = _invoke_command(
+                    cmd_runner,
+                    [
+                        "docker",
+                        "exec",
+                        container,
+                        "timeout",
+                        "-k",
+                        str(CONTAINER_KILL_GRACE_SECONDS),
+                        str(inner_timeout),
+                        "n8n",
+                        "import:workflow",
+                        f"--input={container_path}",
+                    ],
+                    timeout=timeout_seconds,
+                )
+                if imp_rc in _TIMEOUT_EXIT_CODES:
+                    return TrialExecutionResult(
+                        status="timeout",
+                        error_category="timeout",
+                        unconfirmed=True,
+                    )
+                if not _import_succeeded(imp_rc, imp_out, imp_err):
+                    return TrialExecutionResult(
+                        status="failed",
+                        error_category="other",
+                    )
+
+                exec_rc, exec_out, exec_err = _invoke_command(
+                    cmd_runner,
+                    [
+                        "docker",
+                        "exec",
+                        "-e",
+                        f"N8N_RUNNERS_BROKER_PORT={TRIAL_RUNNERS_BROKER_PORT}",
+                        container,
+                        "timeout",
+                        "-k",
+                        str(CONTAINER_KILL_GRACE_SECONDS),
+                        str(inner_timeout),
+                        "n8n",
+                        "execute",
+                        f"--id={workflow_id}",
+                        "--rawOutput",
+                    ],
+                    timeout=timeout_seconds,
+                )
+                return _parse_execution_result(workflow, exec_rc, exec_out, exec_err)
+            except subprocess.TimeoutExpired:
+                return TrialExecutionResult(
+                    status="timeout",
+                    error_category="timeout",
+                    unconfirmed=True,
+                )
+            except OSError:
+                return TrialExecutionResult(
+                    status="failed",
+                    error_category="other",
+                )
+            finally:
+                if host_path is not None:
+                    try:
+                        os.unlink(host_path)
+                    except OSError:
+                        pass
+                try:
+                    _invoke_command(
+                        cmd_runner,
+                        [
+                            "docker",
+                            "exec",
+                            "--user",
+                            "root",
+                            container,
+                            "rm",
+                            "-f",
+                            container_path,
+                        ],
+                        timeout=CLEANUP_TIMEOUT_SECONDS,
+                    )
+                except (OSError, subprocess.TimeoutExpired):
+                    pass

@@ -1,46 +1,29 @@
 services:
   mongodb:
-    container_name: mongodb
-    image: mongo:8.0.29
+    image: mongo:7.0.50
     ports:
-      - "27017:27017"
+      - "127.0.0.1:27017:27017"
     environment:
       MONGO_INITDB_ROOT_USERNAME: admin
       MONGO_INITDB_ROOT_PASSWORD: password
     volumes:
-      - mongodb_data:/data/db
-
-  minio:
-    container_name: minio
-    image: minio/minio:latest
-    ports:
-      - "9000:9000"
-      - "9001:9001"
-    environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin
-    command: server /data --console-address ":9001"
-    volumes:
-      - minio_data:/data
+      - mongodb7_data:/data/db
 
   backend:
-    container_name: backend_fastapi_container
     build:
       context: ./backend
       dockerfile: Dockerfile
     env_file:
-      - ./backend/.env
+      - path: ./backend/.env
+        required: false
     environment:
       - PYTHONDONTWRITEBYTECODE=1
       - PYTHONUNBUFFERED=1
       - MONGODB_URI=mongodb://admin:password@mongodb:27017/?authSource=admin
-      - MINIO_ENDPOINT=minio:9000
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     depends_on:
       - mongodb
-      - minio
 
 volumes:
-  mongodb_data:
-  minio_data:
+  mongodb7_data:

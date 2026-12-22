@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 from contextlib import ExitStack, asynccontextmanager
 from datetime import timedelta
@@ -11,6 +12,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from teachonce_ai.contracts.n8n_mcp import NodeCatalog, NodeDefinition
+from teachonce_ai.n8n_versions import mcp_metadata_version
 from teachonce_ai.ports import (
     ExpressionCheckResult,
     NodeValidationResult,
@@ -19,14 +21,27 @@ from teachonce_ai.ports import (
 
 
 class LocalN8nMcpClient:
-    metadata_version = "n8n-2.38.7-mcp-server-0.2.0"
-
-    def __init__(self, server: StdioServerParameters | None = None) -> None:
-        self._server = server or StdioServerParameters(
-            command=sys.executable,
-            args=["-m", "teachonce_ai.local_n8n_mcp_server"],
-            cwd=Path(__file__).parents[3],
-        )
+    def __init__(
+        self,
+        server: StdioServerParameters | None = None,
+        *,
+        container: str | None = None,
+    ) -> None:
+        if server is not None:
+            self._server = server
+        else:
+            env = None
+            if container is not None:
+                cleaned = container.strip() if isinstance(container, str) else ""
+                if not cleaned:
+                    raise ValueError("n8n container name is required")
+                env = {**os.environ, "TEACHONCE_N8N_CONTAINER": cleaned}
+            self._server = StdioServerParameters(
+                command=sys.executable,
+                args=["-m", "teachonce_ai.local_n8n_mcp_server"],
+                cwd=Path(__file__).parents[3],
+                env=env,
+            )
         self._stack = None
 
     def __enter__(self):
@@ -57,6 +72,10 @@ class LocalN8nMcpClient:
             with anyio.fail_after(60):
                 await session.initialize()
             yield session
+
+    @property
+    def metadata_version(self) -> str:
+        return mcp_metadata_version(self.catalog.runtime_version, "0.2.0")
 
     @property
     def catalog(self) -> NodeCatalog:

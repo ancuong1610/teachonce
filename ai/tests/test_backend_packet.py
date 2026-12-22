@@ -13,8 +13,10 @@ GMAIL_TO_SHEETS_FIXTURE_PATH = (
 )
 
 
-def load_backend_fixture() -> dict:
-    return json.loads(FIXTURE_PATH.read_text())
+def load_backend_fixture(*, allowed_for_ai: bool = True) -> dict:
+    payload = json.loads(FIXTURE_PATH.read_text())
+    payload["privacy"]["allowedForAI"] = allowed_for_ai
+    return payload
 
 
 def test_adapts_backend_packet_for_planning():
@@ -77,8 +79,27 @@ def test_rejects_typed_secret_action_input():
         adapt_backend_packet(payload)
 
 
+def test_rejects_packet_when_allowed_for_ai_is_false():
+    payload = load_backend_fixture(allowed_for_ai=False)
+
+    with pytest.raises(ValueError, match="not allowed for AI"):
+        adapt_backend_packet(payload)
+
+
+def test_preserves_task_description_user_annotations_unchanged():
+    payload = load_backend_fixture()
+    annotations = [{"kind": "task_description", "text": "Log invoice emails every morning."}]
+    payload["goalHint"]["userAnnotations"] = annotations
+
+    packet = adapt_backend_packet(payload)
+
+    assert packet.user_annotations == annotations
+
+
 def test_adapts_gmail_to_sheets_backend_mock_for_manual_review():
-    packet = adapt_backend_packet(json.loads(GMAIL_TO_SHEETS_FIXTURE_PATH.read_text()))
+    payload = json.loads(GMAIL_TO_SHEETS_FIXTURE_PATH.read_text())
+    payload["privacy"]["allowedForAI"] = True
+    packet = adapt_backend_packet(payload)
 
     assert packet.session.task_name == (
         "Append unique rows from daily-orders.csv to the Orders sheet after approval."

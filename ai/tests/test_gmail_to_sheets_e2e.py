@@ -260,7 +260,7 @@ BUILD_RESPONSE = {
         ],
         "active": False,
         "pinData": {},
-        "settings": {},
+        "settings": {"executionOrder": "v1"},
         "nodeGroups": [],
         "connections": {
             "Gmail Trigger": {
@@ -386,7 +386,10 @@ CATALOG_ONLY_BUILD_RESPONSE = {
             {"id": "pass", "name": "Pass through", "type": "n8n-nodes-base.noOp",
              "typeVersion": 1, "position": [240, 0], "parameters": {}},
         ],
-        "active": False, "pinData": {}, "settings": {}, "nodeGroups": [],
+        "active": False,
+        "pinData": {},
+        "settings": {"executionOrder": "v1"},
+        "nodeGroups": [],
         "connections": {"Manual Trigger": {"main": [[{
             "node": "Pass through", "type": "main", "index": 0,
         }]]}},
@@ -622,6 +625,76 @@ def test_reference_packet_reaches_inactive_review_import(tmp_path):
     assert result.build.executable is False
 
 
+def test_gmail_to_sheets_compiled_output_matches_c6104d3():
+    from teachonce_ai.build import compile_review_workflow
+    from teachonce_ai.review_profile import resolve_n8n_bindings
+
+    expected = (
+        '{"name":"Append matching Gmail CSV attachments to the vendor import sheet.",'
+        '"nodes":['
+        '{"id":"step_trigger","name":"1. Receive matching Gmail message",'
+        '"type":"n8n-nodes-base.gmailTrigger","typeVersion":1.4,'
+        '"position":[0,0],"parameters":{}},'
+        '{"id":"step_attachment","name":"2. Read CSV attachment",'
+        '"type":"n8n-nodes-base.gmail","typeVersion":2.2,'
+        '"position":[240,0],"parameters":{}},'
+        '{"id":"step_extract","name":"3. Extract CSV rows",'
+        '"type":"n8n-nodes-base.extractFromFile","typeVersion":1.1,'
+        '"position":[480,0],"parameters":{}},'
+        '{"id":"step_append","name":"4. Append rows to Google Sheets",'
+        '"type":"n8n-nodes-base.googleSheets","typeVersion":4.7,'
+        '"position":[720,0],"parameters":{"resource":"sheet","operation":"append",'
+        '"sheetName":{"value":"Imports"},"columns":{"mappingMode":"defineBelow",'
+        '"value":{"vendor_name":"Vendor","invoice_date":"Invoice Date","amount":"Amount"}},'
+        '"documentId":{"value":""}}}],'
+        '"active":false,"pinData":{},"settings":{"executionOrder":"v1"},"nodeGroups":[],'
+        '"connections":{'
+        '"1. Receive matching Gmail message":{"main":[[{"node":"2. Read CSV attachment",'
+        '"type":"main","index":0}]]},'
+        '"2. Read CSV attachment":{"main":[[{"node":"3. Extract CSV rows",'
+        '"type":"main","index":0}]]},'
+        '"3. Extract CSV rows":{"main":[[{"node":"4. Append rows to Google Sheets",'
+        '"type":"main","index":0}]]}},'
+        '"meta":null,"tags":null}'
+    )
+    dependencies = gmail_to_sheets_dependencies()
+    packet = adapt_backend_packet(
+        load_fixture("gmail-to-sheets-e2e-interaction-packet.json")
+    )
+    draft = PlanService(model=dependencies.model, retrieval=dependencies.retrieval).plan(
+        packet,
+        draft_id="draft_pin",
+        approved_action_ids=[action.action_id for action in packet.actions],
+        approved_evidence_refs=[
+            ref for action in packet.actions for ref in action.evidence_refs
+        ],
+        catalog=dependencies.catalog,
+        policy=dependencies.policy,
+        corpus_version=dependencies.corpus_version,
+    )
+    confirmation = WorkflowConfirmation.model_validate({
+        "schemaVersion": "2.0.0",
+        "confirmationId": "confirm_pin",
+        "draftId": draft.draft_id,
+        "draftRevision": draft.revision,
+        "draftContentHash": workflow_draft_hash(draft),
+        "actorId": "local-reviewer",
+        "confirmedAt": "2026-09-15T00:00:00Z",
+        "catalogVersion": draft.catalog_version,
+        "policyVersion": draft.policy_version,
+        "acceptedIssueCodes": ["TECHNICAL_CAPABILITY_REVIEW"],
+    })
+    finalized = finalize_workflow(draft, confirmation)
+    resolved = resolve_n8n_bindings(
+        dependencies.catalog,
+        dependencies.mcp,
+        {(step.capability, step.capability_version) for step in finalized.ir.steps},
+    )
+    compiled = compile_review_workflow(finalized.ir, resolved)
+    assert compiled.workflow.model_dump_json(by_alias=True, exclude_none=False) == expected
+    assert compiled.diagnostics == []
+
+
 @pytest.mark.parametrize("evidence_ref_only", [False, True])
 def test_plan_rejects_generic_capability_for_observed_gmail_action(evidence_ref_only):
     response = deepcopy(PLAN_RESPONSE)
@@ -751,7 +824,7 @@ def test_non_gmail_binding_requires_no_source_mapping_change():
             }],
             "active": False,
             "pinData": {},
-            "settings": {},
+            "settings": {"executionOrder": "v1"},
             "nodeGroups": [],
             "connections": {},
         },

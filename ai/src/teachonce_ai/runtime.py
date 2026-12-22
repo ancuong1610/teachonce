@@ -11,6 +11,7 @@ from .contracts.build_result import BuildDiagnostic, N8nWorkflowCandidate
 from .contracts.common import reject_secret_payload
 from .contracts.runtime_profile import TargetRuntimeProfile
 from .minimal_checker import check_workflow
+from .n8n_versions import DEFAULT_N8N_VERSION, mcp_metadata_version, profile_id_prefix
 
 
 @dataclass(frozen=True)
@@ -27,40 +28,58 @@ class N8nImportRuntimePort(Protocol):
 
 CommandRunner = Callable[[list[str]], Any]
 
-_IMPORT_PROFILE = TargetRuntimeProfile.model_validate({
-    "schemaVersion": "2.0.0",
-    "profileId": "n8n-2-38-7-policy-v1",
-    "profileVersion": "1.0.0",
-    "runtime": "n8n",
-    "runtimeVersion": "2.38.7",
-    "knownNodeVersions": {
-        "n8n-nodes-base.manualTrigger": [1],
-        "n8n-nodes-base.noOp": [1],
-    },
-    "supportedCredentialTypes": [],
-    "requiredWorkflowFields": [
-        "name", "nodes", "active", "pinData", "settings", "nodeGroups", "connections"
-    ],
-    "prohibitedNodeTypes": [
-        "n8n-nodes-base.code",
-        "n8n-nodes-base.executeCommand",
-        "n8n-nodes-base.httpRequest",
-        "n8n-nodes-base.googleSheets",
-        "n8n-nodes-base.gmail",
-        "n8n-nodes-base.slack",
-        "n8n-nodes-base.dataTable",
-        "n8n-nodes-base.executeWorkflow",
-        "n8n-nodes-base.webhook",
-    ],
-    "prohibitedOperations": [],
-    "prohibitedPolicyVersion": "1.0.0",
-    "metadataVersion": "n8n-2.38.7-mcp-server-0.1.0",
-})
+def import_profile(version: str) -> TargetRuntimeProfile:
+    return TargetRuntimeProfile.model_validate({
+        "schemaVersion": "2.0.0",
+        "profileId": f"{profile_id_prefix(version)}-policy-v1",
+        "profileVersion": "1.0.0",
+        "runtime": "n8n",
+        "runtimeVersion": version,
+        "knownNodeVersions": {
+            "n8n-nodes-base.manualTrigger": [1],
+            "n8n-nodes-base.noOp": [1],
+        },
+        "supportedCredentialTypes": [],
+        "requiredWorkflowFields": [
+            "name", "nodes", "active", "pinData", "settings", "nodeGroups", "connections"
+        ],
+        "prohibitedNodeTypes": [
+            "n8n-nodes-base.code",
+            "n8n-nodes-base.executeCommand",
+            "n8n-nodes-base.httpRequest",
+            "n8n-nodes-base.googleSheets",
+            "n8n-nodes-base.gmail",
+            "n8n-nodes-base.slack",
+            "n8n-nodes-base.dataTable",
+            "n8n-nodes-base.executeWorkflow",
+            "n8n-nodes-base.webhook",
+        ],
+        "prohibitedOperations": [],
+        "prohibitedPolicyVersion": "1.0.0",
+        "metadataVersion": mcp_metadata_version(version, "0.1.0"),
+    })
+
+
+_IMPORT_PROFILE = import_profile(DEFAULT_N8N_VERSION)
+
+
+_DEFAULT_CONTAINER = "n8n"
+_CONTAINER_ENV = "TEACHONCE_N8N_CONTAINER"
 
 
 class LocalN8nCliRuntime:
-    def __init__(self, runner: CommandRunner | None = None) -> None:
+    def __init__(
+        self,
+        runner: CommandRunner | None = None,
+        *,
+        container: str | None = None,
+    ) -> None:
         self._runner = runner or _run_command
+        self._container = (
+            container.strip()
+            if isinstance(container, str) and container.strip()
+            else os.environ.get(_CONTAINER_ENV, "").strip() or _DEFAULT_CONTAINER
+        )
 
     def import_inactive(
         self, workflow: N8nWorkflowCandidate, profile: TargetRuntimeProfile = _IMPORT_PROFILE
@@ -71,7 +90,7 @@ class LocalN8nCliRuntime:
         if any(diagnostic.severity == "error" for diagnostic in diagnostics):
             return RuntimeImportResult(False, diagnostics)
 
-        version = self._command(["docker", "exec", "n8n", "n8n", "--version"])
+        version = self._command(["docker", "exec", self._container, "n8n", "--version"])
         if version is None:
             return RuntimeImportResult(
                 False, [_error("RUNTIME_VERSION_CHECK_FAILED", "Docker unavailable")]
@@ -96,7 +115,7 @@ class LocalN8nCliRuntime:
                 json.dump(workflow_data, artifact, sort_keys=True, separators=(",", ":"))
                 host_path = artifact.name
 
-            copy = self._command(["docker", "cp", host_path, f"n8n:{container_path}"])
+            copy = self._command(["docker", "cp", host_path, f"{self._container}:{container_path}"])
             if copy is None or copy[0] != 0:
                 diagnostics.append(_error("RUNTIME_COPY_FAILED", _stderr(copy)))
             else:
@@ -106,7 +125,7 @@ class LocalN8nCliRuntime:
                         "exec",
                         "--user",
                         "root",
-                        "n8n",
+                        self._container,
                         "chown",
                         "node:node",
                         container_path,
@@ -119,7 +138,7 @@ class LocalN8nCliRuntime:
                         [
                             "docker",
                             "exec",
-                            "n8n",
+                            self._container,
                             "n8n",
                             "import:workflow",
                             f"--input={container_path}",
@@ -137,7 +156,16 @@ class LocalN8nCliRuntime:
             if host_path is not None:
                 os.unlink(host_path)
                 cleanup = self._command(
-                    ["docker", "exec", "--user", "root", "n8n", "rm", "-f", container_path]
+                    [
+                        "docker",
+                        "exec",
+                        "--user",
+                        "root",
+                        self._container,
+                        "rm",
+                        "-f",
+                        container_path,
+                    ]
                 )
                 if cleanup is None or cleanup[0] != 0:
                     diagnostics.append(_warning("RUNTIME_CLEANUP_FAILED", _stderr(cleanup)))

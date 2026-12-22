@@ -315,7 +315,8 @@ def test_runtime_version_mismatch_is_rejected():
 def test_expression_check_distinguishes_static_json_from_unverified_expressions():
     catalog = rich_catalog()
     assert catalog.check_expressions('{"parameters":{"enabled":true}}').valid
-    result = catalog.check_expressions('{"parameters":{"value":"={{ $json.value }}"}}')
+    assert catalog.check_expressions('{"parameters":{"value":"={{ $json.value }}"}}').valid
+    result = catalog.check_expressions('{"parameters":{"value":"={{ $json.value + 1 }}"}}')
     assert not result.valid and result.expression_count == 1
     assert not catalog.check_expressions("invalid json").valid
 
@@ -367,3 +368,101 @@ def test_display_condition_lt_matches_n8n_version_range():
 
     assert not validate_parameters(schema, {"legacyOption": "value"}, 4.2)
     assert validate_parameters(schema, {"legacyOption": "value"}, 4.3)
+
+
+def test_field_reference_is_only_allowed_expression_form():
+    from teachonce_ai.adapters.n8n_parameter_validation import expressions
+    from teachonce_ai.field_references import is_field_reference, render_field_reference
+
+    schema = [{"name": "messageId", "type": "string", "required": True}]
+    ref = render_field_reference("id")
+    assert ref == "={{ $json.id }}"
+    assert is_field_reference(ref)
+    assert is_field_reference("={{ $json.internalDate }}")
+    assert validate_parameters(schema, {"messageId": ref}, 2.2) == []
+    assert expressions({"messageId": ref}) == []
+
+    for bad_expr in [
+        "={{$json.id}}",
+        "={{ $json.id }} ",
+        "={{ $json.a.b }}",
+        "={{ $json.id + 1 }}",
+        "={{ $('x').item.json.id }}",
+        "={{ $json.1bad }}",
+        "={{ $json." + "a" * 65 + " }}",
+        "=foo",
+    ]:
+        assert not is_field_reference(bad_expr)
+        assert validate_parameters(schema, {"messageId": bad_expr}, 2.2)
+        assert expressions({"messageId": bad_expr}) == [bad_expr]
+
+
+def test_catalog_check_expressions_and_validate_node_accept_only_field_references():
+    nodes = [
+        {
+            "name": "n8n-nodes-base.set",
+            "version": 3.4,
+            "displayName": "Set",
+            "group": ["transform"],
+            "properties": [
+                {"name": "assignments", "type": "assignmentCollection"},
+                {"name": "mode", "type": "options", "options": [{"value": "manual"}]},
+                {"name": "includeOtherFields", "type": "boolean"},
+            ],
+        },
+    ]
+    catalog = LocalN8nCatalog(ExportingRunner(nodes))
+
+    valid_node = {
+        "type": "n8n-nodes-base.set",
+        "typeVersion": 3.4,
+        "parameters": {
+            "mode": "manual",
+            "includeOtherFields": False,
+            "assignments": {
+                "assignments": [
+                    {"name": "From", "value": "={{ $json.From }}", "type": "string"},
+                ]
+            },
+        },
+    }
+    assert catalog.validate_node(json.dumps(valid_node)).valid
+    assert catalog.check_expressions(json.dumps(valid_node)).valid
+
+    invalid_node = {
+        "type": "n8n-nodes-base.set",
+        "typeVersion": 3.4,
+        "parameters": {
+            "mode": "manual",
+            "includeOtherFields": False,
+            "assignments": {
+                "assignments": [
+                    {"name": "From", "value": "={{ $json.From + '!' }}", "type": "string"},
+                ]
+            },
+        },
+    }
+    assert not catalog.validate_node(json.dumps(invalid_node)).valid
+    assert not catalog.check_expressions(json.dumps(invalid_node)).valid
+
+
+def test_catalog_uses_configured_container_name(monkeypatch):
+    runner = ExportingRunner(EXPORTED_NODES)
+    monkeypatch.setenv("TEACHONCE_N8N_CONTAINER", "teachonce-trial-n8n")
+
+    LocalN8nCatalog(runner)
+
+    assert runner.commands[0][2] == "teachonce-trial-n8n"
+    assert runner.commands[1][2].startswith("teachonce-trial-n8n:/tmp/")
+    assert runner.commands[2][4] == "teachonce-trial-n8n"
+
+
+def test_catalog_explicit_container_overrides_env(monkeypatch):
+    runner = ExportingRunner(EXPORTED_NODES)
+    monkeypatch.setenv("TEACHONCE_N8N_CONTAINER", "from-env")
+
+    LocalN8nCatalog(runner, container="explicit-n8n")
+
+    assert runner.commands[0][2] == "explicit-n8n"
+    assert runner.commands[1][2].startswith("explicit-n8n:/tmp/")
+    assert runner.commands[2][4] == "explicit-n8n"

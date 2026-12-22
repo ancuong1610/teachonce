@@ -85,8 +85,11 @@ def adapt_backend_packet(payload: Mapping[str, Any]) -> InteractionPacket:
     reviewed_by_user = privacy.get("reviewedByUser", False)
     if not isinstance(reviewed_by_user, bool):
         raise ValueError("reviewedByUser must be a boolean")
-    if not isinstance(_required(privacy, "allowedForAI"), bool):
+    allowed_for_ai = _required(privacy, "allowedForAI")
+    if not isinstance(allowed_for_ai, bool):
         raise ValueError("allowedForAI must be a boolean")
+    if not allowed_for_ai:
+        raise ValueError("backend packet is not allowed for AI")
 
     session = _mapping(_required(payload, "session"), "session")
     goal_hint = _mapping(_required(payload, "goalHint"), "goalHint")
@@ -219,7 +222,7 @@ def adapt_backend_packet(payload: Mapping[str, Any]) -> InteractionPacket:
         "privacy": {
             "reviewedByUser": reviewed_by_user,
             "credentialsIncluded": False,
-            "allowedForAI": True,
+            "allowedForAI": allowed_for_ai,
         },
         "integrity": {
             "phaseCount": len(recording_phases),

@@ -1,0 +1,184 @@
+/*
+ * Client for the draft endpoints (backend/app/drafts.py, prefix /api/v1).
+ * Nothing in here reaches the screen as text: the screens map every outcome
+ * to plain words.
+ */
+
+export type DraftStatus =
+  | "drafting"
+  | "needs_answers"
+  | "ready"
+  | "testing"
+  | "tested"
+  | "approved"
+  | "rejected"
+  | "failed";
+
+export type StepEffect = "read" | "write" | "send";
+export type StepApp = "gmail" | "excel" | "sheets" | null;
+
+export interface DraftStep {
+  id: string;
+  label: string;
+  effect: StepEffect;
+  app: StepApp;
+}
+
+export type AnswerType =
+  | "text"
+  | "number"
+  | "boolean"
+  | "single_select"
+  | "multi_select"
+  | "connection";
+
+export type OptionValue = string | number | boolean;
+
+export interface DraftQuestion {
+  id: string;
+  text: string;
+  reason: string;
+  answerType: AnswerType;
+  options?: OptionValue[] | null;
+  required?: boolean;
+  suggestedAnswer?: unknown;
+}
+
+export interface TrialStep {
+  id: string;
+  status: "succeeded" | "failed" | "skipped";
+  summary: string;
+}
+
+export interface TrialResult {
+  status: string;
+  finishedAt?: string | number | null;
+  steps: TrialStep[];
+  rowsWritten?: number | null;
+  message?: string | null;
+}
+
+export interface Draft {
+  draftId: string;
+  revision: number;
+  status: DraftStatus;
+  goal: string;
+  steps: DraftStep[];
+  questions: DraftQuestion[];
+  trialResult: TrialResult | null;
+  error: { code: string; message: string } | null;
+  canRetryTrial?: boolean;
+}
+
+export interface DraftStatusResponse {
+  draftId: string;
+  revision: number;
+  status: DraftStatus;
+}
+
+export interface AnswerValue {
+  questionId: string;
+  value: string | number | boolean | OptionValue[];
+}
+
+export class ApiError extends Error {
+  /** `network` = the request never got an answer. */
+  readonly kind: "network" | "http";
+  readonly status: number;
+  constructor(kind: "network" | "http", status: number) {
+    super(kind === "network" ? "network" : `http ${status}`);
+    this.kind = kind;
+    this.status = status;
+  }
+}
+
+const ORIGIN = (import.meta.env.VITE_TEACHONCE_API_URL ?? "http://localhost:8000").replace(
+  /\/+$/,
+  "",
+);
+const BASE = `${ORIGIN}/api/v1`;
+
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}${path}`, {
+      ...init,
+      headers: init?.body ? { "Content-Type": "application/json" } : undefined,
+    });
+  } catch {
+    throw new ApiError("network", 0);
+  }
+  if (!res.ok) throw new ApiError("http", res.status);
+  try {
+    return (await res.json()) as T;
+  } catch {
+    /* A good status with an unreadable body is as useless as no answer. */
+    throw new ApiError("network", 0);
+  }
+}
+
+const post = (path: string, body: unknown) =>
+  call<unknown>(path, { method: "POST", body: JSON.stringify(body) });
+
+export const createDraft = (recordingId: string) =>
+  post("/drafts", { recordingId }) as Promise<{ draftId: string }>;
+
+export const getDraft = (draftId: string) =>
+  call<Draft>(`/drafts/${encodeURIComponent(draftId)}`);
+
+export const sendAnswers = (draftId: string, revision: number, answers: AnswerValue[]) =>
+  post(`/drafts/${encodeURIComponent(draftId)}/answers`, { revision, answers }) as Promise<DraftStatusResponse>;
+
+export const startTrial = (draftId: string, revision: number) =>
+  post(`/drafts/${encodeURIComponent(draftId)}/trial`, { revision, confirmed: true }) as Promise<DraftStatusResponse>;
+
+export const decide = (draftId: string, revision: number, decision: "approve" | "reject") =>
+  post(`/drafts/${encodeURIComponent(draftId)}/decision`, { revision, decision }) as Promise<Draft>;
+
+/* ---------- which draft belongs to which recording ---------- */
+
+const KEY_FOR = (recordingId: string) => `teachonce:draft-for:${recordingId}`;
+const KEY_OF = (draftId: string) => `teachonce:recording-of:${draftId}`;
+
+function store(): Storage | null {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+export const draftForRecording = (recordingId: string) => store()?.getItem(KEY_FOR(recordingId)) ?? null;
+export const recordingOfDraft = (draftId: string) => store()?.getItem(KEY_OF(draftId)) ?? null;
+
+export function forgetRecording(recordingId: string) {
+  const s = store();
+  const id = s?.getItem(KEY_FOR(recordingId));
+  s?.removeItem(KEY_FOR(recordingId));
+  if (id) s?.removeItem(KEY_OF(id));
+}
+
+/*
+ * One create call per recording, however many times the page asks (React
+ * strict mode mounts twice). The draft id is written to sessionStorage inside
+ * the shared promise, so a reload or the back button finds it and creates
+ * nothing.
+ */
+const inFlight = new Map<string, Promise<string>>();
+
+export function draftIdForRecording(recordingId: string): Promise<string> {
+  const known = draftForRecording(recordingId);
+  if (known) return Promise.resolve(known);
+  const running = inFlight.get(recordingId);
+  if (running) return running;
+  const p = createDraft(recordingId)
+    .then(({ draftId }) => {
+      const s = store();
+      s?.setItem(KEY_FOR(recordingId), draftId);
+      s?.setItem(KEY_OF(draftId), recordingId);
+      return draftId;
+    })
+    .finally(() => inFlight.delete(recordingId));
+  inFlight.set(recordingId, p);
+  return p;
+}
