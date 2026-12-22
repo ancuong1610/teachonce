@@ -6,6 +6,7 @@ import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import lru_cache, partial, wraps
+from threading import Thread
 from typing import Annotated, Any, Callable, Literal, Protocol
 from uuid import uuid4
 
@@ -16,10 +17,32 @@ from pydantic import Field
 from pymongo import DESCENDING, ReturnDocument, WriteConcern
 from pymongo.errors import DuplicateKeyError, PyMongoError
 
+from app.ai_provider import (
+    DEFAULT_TASK,
+    _get_dependencies,
+    _import_drafting,
+    extract_confirmed_send_to,
+    restore_ai_draft,
+)
 from app.connection_evidence import ConnectionApp, connection_evidence
 from app.core.config import settings
-from app.draft_provider import ProviderStrictModel
+from app.draft_provider import DraftProviderError, ProviderNotConfiguredError, ProviderStrictModel
 from app.drafts import STALE_REVISION_DETAIL, StrictRequest, _get_draft_or_404, drafts_collection
+from app.live_runner import (
+    LIVE_LOCK_WAIT_SECONDS,
+    MAX_FAILURE_EMAIL_TIMEOUT_SECONDS,
+    live_workflow_id,
+    prepare_live_workflow,
+    run_live_workflow,
+    send_failure_email,
+)
+from app.trial_runner import (
+    CONTAINER_KILL_GRACE_SECONDS,
+    MIN_TRIAL_TIMEOUT_SECONDS,
+    TrialSafetyError,
+    max_live_duration_seconds,
+    validate_container_name,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -27,15 +50,19 @@ ID_PATTERN = re.compile(r"[0-9a-f]{32}")
 STORAGE_ERROR = "Run storage unavailable"
 ACTIVE_RUN = "This draft already has a run that is active or needs review"
 SETUP_ERROR = "Live runs are not set up yet"
+SETUP_ERROR_DETAIL = {"code": "run_not_configured", "message": SETUP_ERROR}
 RUN_ERRORS = {
+    "run_busy": "Another run is currently using the executor. Nothing was written.",
     "run_failed": "The run failed. Check the workbook and mail before trying again.",
     "run_outcome_unknown": (
         "The run outcome could not be confirmed. Check the workbook, mail and executor "
         "before starting another run."
     ),
+    "run_skipped": "This run was skipped because it could not start.",
     "draft_changed": "The draft approval changed before the run could start.",
     "schedule_changed": "The schedule changed before the run could start.",
 }
+ACKNOWLEDGE_MARGIN_MS = CONTAINER_KILL_GRACE_SECONDS * 1000
 
 
 class RunRoute(APIRoute):
@@ -72,6 +99,7 @@ class RunOutcome(ProviderStrictModel):
     status: Literal["succeeded", "failed", "unknown"]
     counts: RunCounts = Field(default_factory=RunCounts)
     verified_apps: list[ConnectionApp] = Field(default_factory=list)
+    error_code: Literal["run_busy", "run_failed", "run_outcome_unknown"] | None = None
 
 
 @dataclass(frozen=True)
@@ -82,7 +110,6 @@ class LiveRunSettings:
     workbook_id: str
     worksheet_id: str
     label_id: str
-    notification_email: str
     timeout_seconds: int
 
     def evidence_for(self, app: ConnectionApp) -> str:
@@ -108,7 +135,6 @@ def _live_settings() -> LiveRunSettings:
         workbook_id=settings.live_run_workbook_id.strip(),
         worksheet_id=settings.live_run_worksheet_id.strip(),
         label_id=settings.live_run_label_id.strip(),
-        notification_email=settings.live_run_notification_email.strip(),
         timeout_seconds=settings.live_run_timeout_seconds,
     )
     if not settings.live_run_enabled or not all((
@@ -118,16 +144,86 @@ def _live_settings() -> LiveRunSettings:
         setup.workbook_id,
         setup.worksheet_id,
         setup.label_id,
-        setup.notification_email,
     )):
         raise LiveRunNotConfiguredError()
 
     return setup
 
 
+def _build_run_executor(
+    setup: LiveRunSettings,
+    drafting: Any,
+    deps: Any,
+) -> RunRunner:
+    setup_ids = {
+        "gmailCredentialId": setup.gmail_credential_id,
+        "excelCredentialId": setup.excel_credential_id,
+        "workbookId": setup.workbook_id,
+        "worksheetId": setup.worksheet_id,
+        "labelId": setup.label_id,
+    }
+
+    def execute(*, run_id: str, draft_id: str, revision: int, state: dict[str, Any]) -> RunOutcome:
+        try:
+            restored = restore_ai_draft(drafting, state)
+            send_to = extract_confirmed_send_to(restored)
+            if not send_to:
+                return RunOutcome(status="failed", error_code="run_failed")
+            confirm_payload = {
+                "confirmed": True,
+                "actorId": "teachonce-user",
+                "confirmedAt": _timestamp(),
+            }
+            compiled = drafting.build_run_workflow(
+                restored,
+                confirmation=confirm_payload,
+                setup=setup_ids,
+                dependencies=deps,
+                container=setup.container,
+            )
+            prepared = prepare_live_workflow(
+                compiled,
+                workflow_id=live_workflow_id(),
+                timezone=settings.trial_timezone,
+            )
+            result = run_live_workflow(
+                prepared,
+                container=setup.container,
+                expected_workbook_id=setup.workbook_id,
+                expected_worksheet_id=setup.worksheet_id,
+                expected_gmail_credential_id=setup.gmail_credential_id,
+                expected_excel_credential_id=setup.excel_credential_id,
+                expected_label_id=setup.label_id,
+                expected_send_to=send_to,
+                timeout_seconds=setup.timeout_seconds,
+                lock_timeout_seconds=LIVE_LOCK_WAIT_SECONDS,
+            )
+        except (DraftProviderError, TrialSafetyError):
+            return RunOutcome(status="failed", error_code="run_failed")
+        except drafting.DraftingError:
+            return RunOutcome(status="failed", error_code="run_failed")
+
+        return RunOutcome(
+            status=result.status,
+            counts=RunCounts(found=result.found, written=result.written, skipped=result.skipped),
+            verified_apps=list(result.verified_apps),
+            error_code=result.error_code,
+        )
+
+    return execute
+
+
 def get_run_runner(setup: LiveRunSettings) -> RunRunner:
-    """Bind the approved-workflow builder and validated live executor here."""
-    raise LiveRunNotConfiguredError()
+    """Bind the approved-workflow builder and validated live executor."""
+    if settings.draft_provider != "ai":
+        raise LiveRunNotConfiguredError()
+    try:
+        validate_container_name(setup.container)
+        drafting = _import_drafting()
+        deps = _get_dependencies(drafting, DEFAULT_TASK)
+    except (TrialSafetyError, ProviderNotConfiguredError, DraftProviderError):
+        raise LiveRunNotConfiguredError() from None
+    return _build_run_executor(setup, drafting, deps)
 
 
 def prepare_run() -> tuple[LiveRunSettings, RunRunner]:
@@ -135,7 +231,7 @@ def prepare_run() -> tuple[LiveRunSettings, RunRunner]:
         setup = _live_settings()
         return setup, get_run_runner(setup)
     except LiveRunNotConfiguredError:
-        raise HTTPException(503, SETUP_ERROR) from None
+        raise HTTPException(503, SETUP_ERROR_DETAIL) from None
 
 
 @lru_cache
@@ -168,17 +264,91 @@ def _validate_id(value: str, kind: str) -> None:
 
 def _serialize_run(run: dict) -> dict:
     code = run.get("errorCode")
-    counts = run["counts"]
-    return {
+    hide_counts = code in ("run_outcome_unknown", "run_skipped") or run["status"] == "running"
+    raw_counts = run.get("counts")
+    counts = (
+        None
+        if hide_counts or not isinstance(raw_counts, dict)
+        else {name: raw_counts[name] for name in ("found", "written", "skipped")}
+    )
+    error_message = (
+        run["errorMessage"]
+        if code == "run_skipped" and isinstance(run.get("errorMessage"), str)
+        else RUN_ERRORS.get(code)
+    )
+    payload: dict[str, Any] = {
         "runId": run["_id"],
         "draftId": run["draftId"],
         "trigger": run["trigger"],
         "status": run["status"],
         "startedAt": run["startedAt"],
         "finishedAt": run["finishedAt"],
-        "counts": {name: counts[name] for name in ("found", "written", "skipped")},
-        "error": {"code": code, "message": RUN_ERRORS[code]} if code in RUN_ERRORS else None,
+        "counts": counts,
+        "error": {"code": code, "message": error_message} if code in RUN_ERRORS else None,
+        "needsReview": code == "run_outcome_unknown" and bool(run.get("leaseHeld")),
     }
+    failure_email = run.get("failureEmail")
+    if failure_email in ("sent", "not_sent"):
+        payload["failureEmail"] = failure_email
+    return payload
+
+
+def _maybe_send_failure_email(
+    collection,
+    run_id: str,
+    draft_id: str,
+    setup: LiveRunSettings | None = None,
+) -> None:
+    """Send at most one fixed failure email per run. Never alters run status or lease."""
+    try:
+        claimed = collection.find_one_and_update(
+            {"_id": run_id, "failureEmail": {"$exists": False}},
+            {"$set": {"failureEmail": "not_sent"}},
+        )
+        if claimed is None:
+            return
+        if setup is None:
+            setup = _live_settings()
+        draft = drafts_collection().find_one({"draftId": draft_id})
+        if draft is None or not isinstance(draft.get("state"), dict):
+            return
+        drafting = _import_drafting()
+        restored = restore_ai_draft(drafting, draft["state"])
+        send_to = extract_confirmed_send_to(restored)
+        if not send_to:
+            return
+        failure_timeout = min(
+            max(setup.timeout_seconds, MIN_TRIAL_TIMEOUT_SECONDS),
+            MAX_FAILURE_EMAIL_TIMEOUT_SECONDS,
+        )
+        sent = send_failure_email(
+            container=setup.container,
+            gmail_credential_id=setup.gmail_credential_id,
+            send_to=send_to,
+            timezone=settings.trial_timezone,
+            timeout_seconds=failure_timeout,
+            lock_timeout_seconds=LIVE_LOCK_WAIT_SECONDS,
+        )
+        if sent:
+            collection.update_one({"_id": run_id}, {"$set": {"failureEmail": "sent"}})
+    except Exception:
+        logger.warning("Failure email not sent: run_id=%s", run_id)
+
+
+def _dispatch_failure_email_async(
+    collection,
+    run_id: str,
+    draft_id: str,
+    setup: LiveRunSettings | None = None,
+) -> Thread:
+    thread = Thread(
+        target=_maybe_send_failure_email,
+        args=(collection, run_id, draft_id, setup),
+        name=f"teachonce-failure-email-{run_id[:8]}",
+        daemon=True,
+    )
+    thread.start()
+    return thread
 
 
 def _expire_run(collection, run: dict) -> dict:
@@ -193,7 +363,10 @@ def _expire_run(collection, run: dict) -> dict:
         }},
         return_document=ReturnDocument.AFTER,
     )
-    return updated or collection.find_one({"_id": run["_id"]})
+    result = updated or collection.find_one({"_id": run["_id"]})
+    if updated is not None:
+        _dispatch_failure_email_async(collection, run["_id"], run["draftId"])
+    return result
 
 
 def _finish_run(
@@ -203,10 +376,10 @@ def _finish_run(
     error_code: str | None,
     counts: RunCounts,
     verified_connections: dict | None = None,
-) -> None:
+) -> bool:
     # A worker may still be writing after the deadline, so only a proved terminal
     # outcome recorded before expiry can release the lease.
-    collection.update_one(
+    updated = collection.find_one_and_update(
         {"_id": run_id, "status": "running", "deadlineAt": {"$gt": _now_ms()}},
         {"$set": {
             "status": "failed" if error_code else "succeeded",
@@ -216,7 +389,9 @@ def _finish_run(
             "leaseHeld": error_code == "run_outcome_unknown",
             "verifiedConnections": verified_connections or {},
         }},
+        return_document=ReturnDocument.AFTER,
     )
+    return updated is not None
 
 
 def _execute_run(
@@ -247,7 +422,11 @@ def _execute_run(
             "draftId": draft_id, "revision": revision, "status": "approved",
         })
         if draft is None or not isinstance(draft.get("state"), dict):
-            _finish_run(collection, run_id, error_code="draft_changed", counts=RunCounts())
+            finished = _finish_run(collection, run_id, error_code="draft_changed", counts=RunCounts())
+            if finished:
+                latest_draft = drafts_collection().find_one({"draftId": draft_id}, {"status": 1})
+                if latest_draft is None or latest_draft.get("status") != "replaced":
+                    _maybe_send_failure_email(collection, run_id, draft_id, setup)
             return
         if schedule_current is not None and not schedule_current():
             _finish_run(collection, run_id, error_code="schedule_changed", counts=RunCounts())
@@ -263,17 +442,52 @@ def _execute_run(
             logger.warning("Run outcome unknown: run_id=%s error_type=%s", run_id, type(exc).__name__)
             outcome = RunOutcome(status="unknown")
 
-        errors = {"succeeded": None, "failed": "run_failed", "unknown": "run_outcome_unknown"}
+        if outcome.status == "succeeded":
+            error_code = None
+        elif outcome.status == "failed":
+            error_code = outcome.error_code or "run_failed"
+        else:
+            error_code = "run_outcome_unknown"
         verified = (
             {app: setup.evidence_for(app) for app in outcome.verified_apps}
             if outcome.status == "succeeded" else {}
         )
-        _finish_run(
-            collection, run_id, error_code=errors[outcome.status], counts=outcome.counts,
+        finished = _finish_run(
+            collection, run_id, error_code=error_code, counts=outcome.counts,
             verified_connections=verified,
         )
+        if finished and error_code is not None:
+            _maybe_send_failure_email(collection, run_id, draft_id, setup)
     except PyMongoError:
         logger.error("Run storage unavailable: run_id=%s", run_id)
+
+
+def record_skipped_run(draft_id: str, revision: int, *, reason: str) -> str | None:
+    """Persist a scheduled firing that could not start, without acquiring a lease."""
+    try:
+        collection = runs_collection()
+        run_id = uuid4().hex
+        now = _timestamp()
+        collection.insert_one({
+            "_id": run_id,
+            "draftId": draft_id,
+            "revision": revision,
+            "trigger": "schedule",
+            "status": "failed",
+            "startedAt": now,
+            "finishedAt": now,
+            "deadlineAt": _now_ms(),
+            "executionStarted": False,
+            "leaseHeld": False,
+            "counts": None,
+            "errorCode": "run_skipped",
+            "errorMessage": f"This run was skipped because {reason}.",
+        })
+        _maybe_send_failure_email(collection, run_id, draft_id)
+        return run_id
+    except PyMongoError:
+        logger.warning("Run storage unavailable: draft_id=%s", draft_id)
+        return None
 
 
 def _require_approved(draft: dict, revision: int) -> None:
@@ -296,6 +510,9 @@ def reserve_run(
             raise HTTPException(409, ACTIVE_RUN)
         setup, runner = prepare_run()
         run_id = uuid4().hex
+        deadline_seconds = max_live_duration_seconds(
+            setup.timeout_seconds, lock_wait_seconds=LIVE_LOCK_WAIT_SECONDS,
+        )
         collection.insert_one({
             "_id": run_id,
             "draftId": draft_id,
@@ -304,7 +521,7 @@ def reserve_run(
             "status": "running",
             "startedAt": _timestamp(),
             "finishedAt": None,
-            "deadlineAt": _now_ms() + setup.timeout_seconds * 1000,
+            "deadlineAt": _now_ms() + deadline_seconds * 1000,
             "executionStarted": False,
             "leaseHeld": True,
             "counts": RunCounts().model_dump(),
@@ -333,6 +550,50 @@ def get_run(run_id: str):
         if run is None:
             raise HTTPException(404, "Run not found")
         return _serialize_run(_expire_run(collection, run))
+    except PyMongoError:
+        raise HTTPException(503, STORAGE_ERROR) from None
+
+
+@router.post("/runs/{run_id}/acknowledge")
+def acknowledge_run(run_id: str):
+    _validate_id(run_id, "run")
+    try:
+        collection = runs_collection()
+        run = collection.find_one({"_id": run_id})
+        if run is None:
+            raise HTTPException(404, "Run not found")
+        run = _expire_run(collection, run)
+        if (
+            run.get("errorCode") == "run_outcome_unknown"
+            and not run.get("leaseHeld")
+            and run.get("acknowledgedAt") is not None
+        ):
+            return _serialize_run(run)
+        cutoff = _now_ms() - ACKNOWLEDGE_MARGIN_MS
+        updated = collection.find_one_and_update(
+            {
+                "_id": run_id,
+                "errorCode": "run_outcome_unknown",
+                "leaseHeld": True,
+                "deadlineAt": {"$lte": cutoff},
+            },
+            {"$set": {
+                "leaseHeld": False,
+                "acknowledgedAt": _timestamp(),
+            }},
+            return_document=ReturnDocument.AFTER,
+        )
+        if updated is None:
+            latest = collection.find_one({"_id": run_id})
+            if (
+                latest is not None
+                and latest.get("errorCode") == "run_outcome_unknown"
+                and not latest.get("leaseHeld")
+                and latest.get("acknowledgedAt") is not None
+            ):
+                return _serialize_run(latest)
+            raise HTTPException(409, "Run cannot be acknowledged")
+        return _serialize_run(updated)
     except PyMongoError:
         raise HTTPException(503, STORAGE_ERROR) from None
 

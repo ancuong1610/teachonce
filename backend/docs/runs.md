@@ -8,18 +8,24 @@ run. The first live verification requires the owner's explicit approval.
 | --- | --- |
 | `POST /api/v1/drafts/{draftId}/runs` with `{"revision":7}` | `202` with `{runId, status: "running"}` |
 | `GET /api/v1/runs/{runId}` | One run |
+| `POST /api/v1/runs/{runId}/acknowledge` | Acknowledge an expired unknown run and release its lease |
 | `GET /api/v1/drafts/{draftId}/runs?limit=10` | Array of runs, newest first. The limit accepts 1–100 |
 | `GET /api/v1/connections` | Array with `{app, status}` for Gmail and Excel |
 
 A run exposes `runId`, `draftId`, `trigger`, `status`, `startedAt`,
-`finishedAt`, `counts` and `error`. Timestamps use ISO 8601 UTC and
+`finishedAt`, `counts`, `error`, and `needsReview` (plus `failureEmail`
+when a failure notice was attempted). Timestamps use ISO 8601 UTC and
 `finishedAt` is null while running. Status is `running`, `succeeded` or
-`failed`. Counts contain `found`, `written` and `skipped`. Errors contain
-a fixed `code` and `message`. An unknown outcome can have incomplete counts.
+`failed`. Counts contain `found`, `written` and `skipped`, or `null` while
+running, for `run_outcome_unknown`, or for `run_skipped`. Errors contain
+a fixed `code` and `message`. `needsReview` is `true` only when
+`error.code` is `run_outcome_unknown` and the lease is still held.
 
 The start endpoint returns `409` for an unapproved or stale revision or
 when another run holds the draft's lease. An unavailable setup returns
-`503`. IDs use the API's 32-character lowercase hexadecimal format.
+`503` with `{"code": "run_not_configured", "message": "Live runs are not set up yet"}`.
+Storage problems keep a plain text `503` detail. IDs use the API's
+32-character lowercase hexadecimal format.
 
 The connection endpoint reports `connected` only when a successful trial or
 run verified use of the configured credential reference in its n8n
@@ -34,18 +40,22 @@ When live execution is enabled, the lookup uses the live references.
 The `TEACHONCE_LIVE_RUN_*` settings in `backend/.env.example` apply
 only to live runs. The feature starts disabled and requires its own n8n
 container reference, Gmail and Excel credential references, workbook and
-worksheet, processed label and confirmed notification address. Enter the live
-workbook and worksheet explicitly. Use the local API in a trusted environment
-while account authentication is pending.
+worksheet, and processed label. The summary and failure email recipient
+always comes from the confirmed draft. Enter the live workbook and
+worksheet explicitly. `TEACHONCE_LIVE_RUN_TIMEOUT_SECONDS` has a minimum
+of 30 seconds. Use the local API in a trusted environment while account
+authentication is pending.
 
-The live workflow builder and validated runtime executor still need to be
-connected to `get_run_runner`. Until then the start endpoint reports that
-live runs are not set up, even if the setting is enabled. The adapter must
-build from the approved persisted AI draft, pass live workflow validation,
-and return only counts and verified app names after confirmed execution.
-It must report an uncertain result as `unknown`, including when the client
-times out without confirmation that the executor stopped. The adapter owns
-completion and failure email to the confirmed notification address.
+`get_run_runner` binds the persisted approved AI draft (`restore_ai_draft`),
+builds the workflow with `build_run_workflow`, prepares it (`live_<24 hex>`,
+`TeachOnce run YYYY-MM-DD HH:MM`, inactive, no-save settings, search limit
+kept at 50), validates it against the strict live allowlist, and executes it
+through the shared Docker runner in `app/trial_runner.py`. It reports
+`succeeded` only with full proof, `failed` only when nothing was written
+(or `run_busy` if the container lock timed out), and `unknown` otherwise.
+When a run fails, ends unknown, or a scheduled firing is skipped, a second
+strictly validated two-node workflow sends at most one fixed failure email
+to the confirmed draft address and records `failureEmail: "sent" | "not_sent"`.
 
 ## Run history and recovery
 
@@ -59,9 +69,17 @@ start request marks expired records failed, without starting them again.
 An unknown outcome keeps its lease so another run cannot overlap an
 execution that may still be active. To recover, an operator confirms the
 execution has stopped in n8n and reconciles workbook rows, Gmail labels and
-outgoing mail. Only after these checks may the operator clear
-`leaseHeld` on that exact failed run in MongoDB. The failed run stays in
-history and a subsequent execution needs a new manual request or a future schedule firing.
+outgoing mail. Only after `deadlineAt` plus the container kill margin may
+the operator call `POST /api/v1/runs/{runId}/acknowledge` to atomically
+release `leaseHeld` and record `acknowledgedAt` (otherwise `409`). Repeating
+the call on an already acknowledged run returns `200` unchanged. The failed
+run stays in history and a subsequent execution needs a new manual request
+or a future schedule firing.
+
+When a scheduled firing cannot start because a previous run is active or
+needs review, live runs are not set up, or the executor is busy, it is
+stored as a `failed` run with `trigger: "schedule"`,
+`errorCode: "run_skipped"`, `leaseHeld: false`, and `counts: null`.
 
 Backend tests use an injected runner with synthetic counts and fixtures.
 

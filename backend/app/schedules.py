@@ -208,6 +208,13 @@ def _fire(collection, schedule: dict, started_at: datetime, now: datetime, stop:
         dispatch(schedule_current=lambda: collection.find_one(current) is not None)
     except HTTPException as error:
         logger.info("Scheduled run skipped: draft_id=%s status=%s", schedule["draftId"], error.status_code)
+        reason = None
+        if error.status_code == 409 and error.detail == runs.ACTIVE_RUN:
+            reason = "a previous run is still active or needs review"
+        elif error.status_code == 503 and error.detail == runs.SETUP_ERROR_DETAIL:
+            reason = "live runs are not set up yet"
+        if reason is not None:
+            runs.record_skipped_run(schedule["draftId"], schedule["revision"], reason=reason)
     except PyMongoError:
         logger.warning("Schedule storage unavailable")
 

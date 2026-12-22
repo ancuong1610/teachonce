@@ -60,7 +60,7 @@ def env(monkeypatch):
     monkeypatch.setattr(schedules, "_now", lambda: NOW)
     for name in (
         "container_name", "gmail_credential_id", "excel_credential_id", "workbook_id",
-        "worksheet_id", "label_id", "notification_email",
+        "worksheet_id", "label_id",
     ):
         monkeypatch.setattr(settings, f"live_run_{name}", "synthetic-only")
     monkeypatch.setattr(settings, "live_run_enabled", True)
@@ -166,7 +166,10 @@ def test_current_firing_uses_the_run_lease_and_unknown_keeps_it(env, monkeypatch
     schedules._poll(history, NOW, DUE + timedelta(days=1), Event(), _inline)
 
     runner.assert_called_once()
-    assert len(run_history.rows) == 1 and run_history.rows[0]["leaseHeld"]
+    assert len(run_history.rows) == 2
+    assert run_history.rows[0]["leaseHeld"]
+    assert run_history.rows[1]["errorCode"] == "run_skipped"
+    assert not run_history.rows[1]["leaseHeld"]
     run_id = run_history.rows[0]["_id"]
     result = client.get(f"/api/v1/runs/{run_id}").json()
     assert result["trigger"] == "schedule" and result["status"] == "failed"
@@ -197,19 +200,26 @@ def test_enabled_schedule_requires_live_setup_but_disabled_can_be_saved(env, mon
     monkeypatch.setattr(runs, "get_run_runner", UNAVAILABLE_FACTORY)
     failed = client.put(_path(), json=CONFIG)
     assert failed.status_code == 503
-    assert failed.json() == {"detail": runs.SETUP_ERROR}
+    assert failed.json() == {"detail": runs.SETUP_ERROR_DETAIL}
     assert not history.rows
     assert client.put(_path(), json={**CONFIG, "enabled": False}).status_code == 200
 
 
-def test_missing_executor_skips_firing_without_run_record(env, monkeypatch):
+def test_missing_executor_skips_firing_and_records_skipped_run(env, monkeypatch):
     client, _, _, history, run_history = env
     assert client.put(_path(), json=CONFIG).status_code == 200
     monkeypatch.setattr(runs, "get_run_runner", UNAVAILABLE_FACTORY)
 
     schedules._poll(history, NOW, DUE, Event(), _inline)
 
-    assert not run_history.rows
+    assert len(run_history.rows) == 1
+    skipped = run_history.rows[0]
+    assert skipped["trigger"] == "schedule"
+    assert skipped["status"] == "failed"
+    assert skipped["errorCode"] == "run_skipped"
+    assert not skipped["leaseHeld"]
+    assert skipped["counts"] is None
+    assert skipped["errorMessage"].startswith("This run was skipped because ")
     assert history.rows[0]["nextRunAt"] > schedules._millis(DUE)
 
 

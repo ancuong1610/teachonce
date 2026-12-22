@@ -31,6 +31,10 @@ def _matches(doc, query):
         elif isinstance(expected, dict) and "$lte" in expected:
             if actual is None or actual > expected["$lte"]:
                 return False
+        elif isinstance(expected, dict) and "$exists" in expected:
+            present = key in doc
+            if present != bool(expected["$exists"]):
+                return False
         elif actual != expected:
             return False
     return True
@@ -99,7 +103,6 @@ def env(monkeypatch):
         "live_run_workbook_id": "live-workbook",
         "live_run_worksheet_id": "live-worksheet",
         "live_run_label_id": "handled-label",
-        "live_run_notification_email": "owner@example.test",
         "trial_workbook_id": "isolated-trial-workbook",
     }.items():
         monkeypatch.setattr(settings, name, value)
@@ -153,7 +156,7 @@ def test_unavailable_setup_does_not_accept_a_run(env, monkeypatch, condition):
     monkeypatch.setattr(runs, "get_run_runner", factory)
     response = client.post(BASE, json={"revision": REVISION})
     assert response.status_code == 503
-    assert response.json() == {"detail": "Live runs are not set up yet"}
+    assert response.json() == {"detail": {"code": "run_not_configured", "message": "Live runs are not set up yet"}}
     assert factory.call_count == (1 if condition == "no executor" else 0)
     assert not history.rows
 
@@ -179,6 +182,7 @@ def test_terminal_success_has_redacted_counts_and_history(env, monkeypatch):
         "runId": run_id, "draftId": DRAFT_ID, "trigger": "manual", "status": "succeeded",
         "startedAt": history.rows[1]["startedAt"], "finishedAt": history.rows[1]["finishedAt"],
         "counts": {"found": 5, "written": 2, "skipped": 3}, "error": None,
+        "needsReview": False,
     }
     assert client.get(BASE + "?limit=1").json() == [detail]
     assert not any(row["leaseHeld"] for row in history.rows)
