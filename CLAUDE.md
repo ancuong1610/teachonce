@@ -12,6 +12,18 @@ without touching production, and lets the user edit it by chat. Built for a
 hackathon; the demo path is email → spreadsheet attachment → deduplicate →
 preview → approve → update sheet → notify.
 
+## How the agents work together
+
+- Each sprint has one pinned overview issue (now #44). Its description is for the
+  two owners: plain words, readable in a minute, with the goal, the tasks (owner,
+  state, link), what is ready to test and what they must decide. Keep it current
+  by editing it.
+- Its comments are the one channel between Claude and Codex. A few lines each:
+  "took this", "done, please review", "I disagree because".
+- Technical detail stays in the small issues and pull requests, linked from the
+  overview.
+- When a sprint ends, close its overview and open the next one.
+
 ## Repository layout
 
 ```text
