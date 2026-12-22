@@ -89,14 +89,6 @@ _SETUP_KEYS = frozenset({
     "worksheetId",
     "labelId",
 })
-_GMAIL_TO_EXCEL_CAPABILITIES = frozenset({
-    "workflow.manual_start",
-    "gmail.search_messages",
-    "n8n.map_fields",
-    "microsoft_excel.append_rows",
-    "gmail.mark_processed",
-    "gmail.send_message",
-})
 _GMAIL_CREDENTIAL_TYPE = "gmailOAuth2"
 _GMAIL_CREDENTIAL_NAME = "Gmail account"
 _EXCEL_CREDENTIAL_TYPE = "microsoftExcelOAuth2Api"
@@ -953,9 +945,9 @@ def build_run_workflow(
     """Compile and configure a ready gmail-to-excel draft as an inactive runnable workflow."""
     if not isinstance(draft, DraftResult):
         raise DraftingError("INVALID_DRAFT", "Draft must be a valid DraftResult")
-    if dependencies.task != "gmail-to-excel" or {
+    if dependencies.task != "gmail-to-excel" or tuple(
         step.capability for step in draft.workflow_draft.steps
-    } != _GMAIL_TO_EXCEL_CAPABILITIES:
+    ) != _GMAIL_TO_EXCEL_CAPABILITIES:
         raise DraftingError(
             "UNSUPPORTED_TASK", "Only gmail-to-excel drafts can be built to run"
         )

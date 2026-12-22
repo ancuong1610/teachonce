@@ -22,6 +22,7 @@ from app.draft_provider import (
     UnavailableDraftProvider,
 )
 from app.drafts import (
+    ChangeRequest,
     PROVIDER_ERROR_CODE,
     PROVIDER_ERROR_MESSAGE,
     SECRET_IN_CHANGE_MESSAGE_DETAIL,
@@ -545,3 +546,10 @@ def test_change_result_without_questions_fails_draft(sim_env, monkeypatch):
         "code": PROVIDER_ERROR_CODE,
         "message": PROVIDER_ERROR_MESSAGE,
     }
+
+
+def test_change_message_length_counts_after_trimming():
+    assert ChangeRequest(revision=1, message=" " + "a" * 500 + "\n").message == "a" * 500
+    for bad in ("   ", "a" * 501):
+        with pytest.raises(ValueError):
+            ChangeRequest(revision=1, message=bad)

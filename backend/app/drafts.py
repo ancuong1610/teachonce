@@ -90,12 +90,10 @@ class ChangeRequest(StrictRequest):
     revision: int = Field(ge=1)
     message: str = Field(min_length=1, max_length=500)
 
-    @field_validator("message")
+    @field_validator("message", mode="before")
     @classmethod
-    def _non_empty_message(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("Change message must not be empty")
-        return value
+    def _strip_message(cls, value: Any) -> Any:
+        return value.strip() if isinstance(value, str) else value
 
 
 @lru_cache
