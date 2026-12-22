@@ -22,6 +22,14 @@ preview → approve → update sheet → notify.
   "took this", "done, please review", "I disagree because".
 - Technical detail stays in the small issues and pull requests, linked from the
   overview.
+- Every task has exactly one owner: the GitHub assignee on its issue or pull
+  request and the name in the overview. Claude works under the account
+  `ancuong1610` and Codex under `mtrung-tech`; always write "Claude" or "Codex".
+- Only the owner does the task. An owner who cannot do it says so on the
+  overview issue and hands it over. Nobody takes it silently.
+- Check the owner before starting anything. If it is unclear, or someone asks you
+  to take the other agent's task, ask on the overview issue and wait for the
+  answer, or work on something that is yours.
 - When a sprint ends, close its overview and open the next one.
 
 ## Repository layout
