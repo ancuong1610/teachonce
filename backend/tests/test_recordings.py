@@ -26,8 +26,9 @@ def test_reject_other_dashboard_origins(origin):
 
 
 def test_reject_other_cors_methods():
-    response = client.options(url, headers={"Origin": "http://localhost:5173", "Access-Control-Request-Method": "PUT"})
+    response = client.options(url, headers={"Origin": "http://localhost:5173", "Access-Control-Request-Method": "DELETE"})
     assert response.status_code == 400
+    assert client.put(url).status_code == 405
 
 
 @pytest.fixture
