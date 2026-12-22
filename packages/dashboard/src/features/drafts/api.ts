@@ -87,10 +87,12 @@ export class ApiError extends Error {
   /** `network` = the request never got an answer. */
   readonly kind: "network" | "http";
   readonly status: number;
-  constructor(kind: "network" | "http", status: number) {
+  readonly code: string | null;
+  constructor(kind: "network" | "http", status: number, code: string | null = null) {
     super(kind === "network" ? "network" : `http ${status}`);
     this.kind = kind;
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -100,7 +102,7 @@ const ORIGIN = (import.meta.env.VITE_TEACHONCE_API_URL ?? "http://localhost:8000
 );
 const BASE = `${ORIGIN}/api/v1`;
 
-async function call<T>(path: string, init?: RequestInit): Promise<T> {
+export async function call<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${BASE}${path}`, {
@@ -110,7 +112,24 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   } catch {
     throw new ApiError("network", 0);
   }
-  if (!res.ok) throw new ApiError("http", res.status);
+  if (!res.ok) {
+    let code: string | null = null;
+    try {
+      const body = (await res.json()) as { detail?: { code?: unknown } };
+      if (
+        body &&
+        typeof body === "object" &&
+        body.detail &&
+        typeof body.detail === "object" &&
+        typeof body.detail.code === "string"
+      ) {
+        code = body.detail.code;
+      }
+    } catch {
+      /* Body may be empty or not JSON. */
+    }
+    throw new ApiError("http", res.status, code);
+  }
   try {
     return (await res.json()) as T;
   } catch {

@@ -19,6 +19,8 @@ import {
 } from "./api";
 import { DraftPage, Spinner } from "./DraftPage";
 import styles from "./Drafts.module.css";
+import { ConnectionsSection } from "./ConnectionsSection";
+import { LastRunsSection } from "./LastRunsSection";
 import {
   QuestionsForm,
   suggestionValue,
@@ -27,6 +29,9 @@ import {
   type FormErrors,
   type FormValues,
 } from "./QuestionsForm";
+import { RunItSection } from "./RunItSection";
+import type { RunRecord } from "./runsApi";
+import { ScheduleSection } from "./ScheduleSection";
 import { useDraft } from "./useDraft";
 
 const MAX_QUESTIONS = 5;
@@ -158,7 +163,7 @@ function titleFor(draft: Draft): string {
     case "tested":
       return draft.trialResult?.status === "succeeded" ? "The trial worked" : "The trial did not work";
     case "approved":
-      return "Approved. It is not switched on yet.";
+      return "Approved";
     case "rejected":
       return "Rejected";
     default:
@@ -244,6 +249,9 @@ export function DraftScreen() {
   const [formProblem, setFormProblem] = useState<string | null>(null);
   const [changeMessage, setChangeMessage] = useState("");
   const [changeError, setChangeError] = useState<string | null>(null);
+  const [runsRefreshKey, setRunsRefreshKey] = useState(0);
+  const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  const [needsReviewRun, setNeedsReviewRun] = useState<RunRecord | null>(null);
   const changeInputRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
@@ -252,7 +260,21 @@ export function DraftScreen() {
     setFormProblem(null);
     setChangeMessage("");
     setChangeError(null);
+    setRunsRefreshKey(0);
+    setActiveRunId(null);
+    setNeedsReviewRun(null);
   }, [draftId]);
+
+  const bumpRuns = useCallback(() => setRunsRefreshKey((k) => k + 1), []);
+  const handleActiveRun = useCallback((id: string | null) => setActiveRunId(id), []);
+  const handleNeedsReview = useCallback((run: RunRecord | null) => setNeedsReviewRun(run), []);
+  const handleRunAcknowledged = useCallback(() => {
+    setNeedsReviewRun(null);
+    setRunsRefreshKey((k) => k + 1);
+  }, []);
+  const handleConflictReload = useCallback(() => {
+    void reload();
+  }, [reload]);
 
   const currentDraft = view.kind === "ok" && view.draft.draftId === draftId ? view.draft : null;
   useEffect(() => {
@@ -530,7 +552,7 @@ export function DraftScreen() {
                 Your decision
               </h2>
               <p className={styles.body}>
-                Approving saves this workflow as ready. It is not switched on yet.
+                Approving saves this workflow as ready. It runs only when you press Run now, or every day if you switch that on below.
               </p>
               <div className={styles.actions}>
                 <Button variant="primary" size="lg" icon="check" disabled={busy} onClick={approve}>
@@ -561,16 +583,40 @@ export function DraftScreen() {
       )}
 
       {draft.status === "approved" && (
-        <Surface padding="lg" className={styles.card}>
-          <p className={styles.body}>
-            Your approval is saved. Nothing will run on its own until you switch it on.
-          </p>
-          <div className={styles.actions}>
-            <Button variant="primary" size="lg" onClick={toLibrary}>
-              Go to library
-            </Button>
-          </div>
-        </Surface>
+        <>
+          <Surface padding="lg" className={styles.card}>
+            <p className={styles.body}>
+              It runs only when you press Run now, or every day if you switch that on below.
+            </p>
+            <div className={styles.actions}>
+              <Button variant="primary" size="lg" onClick={toLibrary}>
+                Go to library
+              </Button>
+            </div>
+          </Surface>
+          <RunItSection
+            draftId={draft.draftId}
+            revision={draft.revision}
+            activeRunId={activeRunId}
+            needsReviewRun={needsReviewRun}
+            onRunStarted={bumpRuns}
+            onRunFinished={bumpRuns}
+            onRunAcknowledged={handleRunAcknowledged}
+            onConflict={handleConflictReload}
+          />
+          <ScheduleSection
+            draftId={draft.draftId}
+            revision={draft.revision}
+            onConflict={handleConflictReload}
+          />
+          <LastRunsSection
+            draftId={draft.draftId}
+            refreshKey={runsRefreshKey}
+            onActiveRun={handleActiveRun}
+            onNeedsReview={handleNeedsReview}
+          />
+          <ConnectionsSection />
+        </>
       )}
 
       {draft.status === "rejected" && (
@@ -595,7 +641,16 @@ export function DraftScreen() {
             {draft.error?.message || "TeachOnce could not finish. Nothing was switched on."}
           </p>
           <div className={styles.actions}>
-            {replacesDraftId ? (
+            {replacesDraftId && draft.canRetryTrial === true ? (
+              <>
+                <Button variant="primary" size="lg" icon="flask" disabled={busy} onClick={tryIt}>
+                  Try again
+                </Button>
+                <Button size="lg" variant="secondary" onClick={backToOld}>
+                  Back to your workflow
+                </Button>
+              </>
+            ) : replacesDraftId ? (
               <>
                 <Button variant="primary" size="lg" onClick={backToOld}>
                   Back to your workflow

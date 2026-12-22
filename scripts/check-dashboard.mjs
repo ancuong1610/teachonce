@@ -95,11 +95,22 @@ function makeBackend() {
     trialPosts: 0,
     answerPosts: 0,
     changePosts: 0,
+    runPosts: 0,
+    schedulePuts: 0,
+    runs: new Map(),
+    runsByDraft: new Map(),
+    schedules: new Map(),
+    connections: [
+      { app: "gmail", status: "connected" },
+      { app: "excel", status: "not_checked" },
+    ],
+    failMode: {},
     delayFirstGet: new Set(),
     failNextGet: new Set(),
     staleNextGet: new Map(),
   };
   let n = 0;
+  let rn = 0;
 
   const view = (d) => ({
     draftId: d.draftId, revision: d.revision, status: d.status, goal: d.goal,
@@ -133,7 +144,7 @@ function makeBackend() {
       later(rec === "rec-down" ? 6500 : 4000, () => go(d, { status: "needs_answers", goal, steps: STEPS, questions: QUESTIONS }));
     else if (rec === "rec-409" || rec === "rec-failtrial" || rec === "rec-reject" || rec === "rec-postfail" || rec === "rec-change-ready" || rec === "rec-change-409" || rec === "rec-change-422")
       later(300, () => go(d, { status: "ready", goal, steps: rec === "rec-failtrial" ? STEPS_SEND : STEPS }));
-    else if (rec === "rec-change-approved")
+    else if (rec === "rec-change-approved" || rec === "rec-run-ok" || rec === "rec-run-fail" || rec === "rec-run-unknown")
       later(300, () => go(d, { status: "approved", goal, steps: STEPS, trialResult: TRIAL_OK }));
     else if (rec === "rec-change-fail")
       later(300, () => go(d, { status: "tested", goal, steps: STEPS, trialResult: TRIAL_OK }));
@@ -156,7 +167,7 @@ function makeBackend() {
     const cors = {
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Headers": "Content-Type",
-      "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
+      "Access-Control-Allow-Methods": "GET,POST,PUT,OPTIONS",
     };
     const send = (code, body) => {
       res.writeHead(code, { ...cors, "Content-Type": "application/json" });
@@ -170,6 +181,24 @@ function makeBackend() {
     const parts = url.pathname.replace(/^\/api\/v1\//, "").split("/");
     if (req.method === "POST") state.posts.push({ path: url.pathname, body });
 
+    if (parts[0] === "connections" && req.method === "GET") {
+      if (state.failMode.connectionsStatus) return send(state.failMode.connectionsStatus, { detail: "connections unavailable" });
+      return send(200, state.connections);
+    }
+    if (parts[0] === "runs" && parts.length === 3 && parts[2] === "acknowledge" && req.method === "POST") {
+      const r = state.runs.get(parts[1]);
+      if (!r) return send(404, { detail: "Run not found" });
+      if (state.failMode.ackStatus) {
+        return send(state.failMode.ackStatus, { detail: "still checking" });
+      }
+      r.needsReview = false;
+      return send(200, r);
+    }
+    if (parts[0] === "runs" && parts.length === 2 && req.method === "GET") {
+      const r = state.runs.get(parts[1]);
+      if (!r) return send(404, { detail: "Run not found" });
+      return send(200, r);
+    }
     if (parts[0] !== "drafts") return send(404, { detail: "nope" });
     if (req.method === "POST" && parts.length === 1) {
       const rec = body.recordingId;
@@ -182,6 +211,111 @@ function makeBackend() {
     }
     const d = drafts.get(parts[1]);
     if (!d) return send(404, { detail: "Draft not found" });
+    if (parts.length === 3 && parts[2] === "runs") {
+      if (req.method === "GET") {
+        if (state.failMode.runsListStatus) return send(state.failMode.runsListStatus, { detail: "runs unavailable" });
+        const limit = Number(url.searchParams.get("limit") || 10);
+        const ids = state.runsByDraft.get(d.draftId) ?? [];
+        const runs = ids.slice(0, limit).map((id) => state.runs.get(id)).filter(Boolean);
+        return send(200, runs);
+      }
+      if (req.method === "POST") {
+        state.runPosts++;
+        if (state.failMode.runPostStatus === 503 && state.failMode.runPostCode) {
+          return send(503, { detail: { code: state.failMode.runPostCode } });
+        }
+        if (state.failMode.runPostStatus === 503) {
+          return send(503, { detail: { code: "run_not_configured" } });
+        }
+        if (state.failMode.runPostStatus) {
+          return send(state.failMode.runPostStatus, { detail: "run error" });
+        }
+        if (d.status !== "approved" || body.revision !== d.revision) {
+          return send(409, { detail: "Cannot run draft" });
+        }
+        const ids = state.runsByDraft.get(d.draftId) ?? [];
+        if (ids.some((id) => state.runs.get(id)?.status === "running")) {
+          return send(409, { detail: "A run is already active" });
+        }
+        if (ids.some((id) => state.runs.get(id)?.needsReview === true)) {
+          return send(409, { detail: "Last run needs review" });
+        }
+        const runId = `r${++rn}x${Math.random().toString(16).slice(2, 8)}`;
+        const run = {
+          runId,
+          draftId: d.draftId,
+          trigger: "manual",
+          status: "running",
+          startedAt: new Date().toISOString(),
+          finishedAt: null,
+          counts: null,
+          error: null,
+          needsReview: false,
+        };
+        state.runs.set(runId, run);
+        state.runsByDraft.set(d.draftId, [runId, ...ids]);
+        later(1400, () => {
+          if (d.recordingId === "rec-run-fail") {
+            Object.assign(run, {
+              status: "failed",
+              finishedAt: new Date().toISOString(),
+              counts: null,
+              error: { code: "excel_write_failed", message: "Could not write to your Excel file." },
+              needsReview: false,
+            });
+          } else if (d.recordingId === "rec-run-unknown") {
+            Object.assign(run, {
+              status: "failed",
+              finishedAt: new Date().toISOString(),
+              counts: null,
+              error: { code: "run_outcome_unknown", message: "We could not tell if the last run finished." },
+              needsReview: true,
+            });
+          } else {
+            Object.assign(run, {
+              status: "succeeded",
+              finishedAt: new Date().toISOString(),
+              counts: { found: 5, written: 4, skipped: 1 },
+              error: null,
+              needsReview: false,
+            });
+          }
+        });
+        return send(202, { runId, status: "running" });
+      }
+    }
+    if (parts.length === 3 && parts[2] === "schedule") {
+      if (req.method === "GET") {
+        if (state.failMode.scheduleGetStatus) return send(state.failMode.scheduleGetStatus, { detail: "schedule unavailable" });
+        const cur = state.schedules.get(d.draftId) ?? {
+          enabled: false,
+          time: "07:00",
+          timezone: "UTC",
+          nextRunAt: null,
+        };
+        return send(200, cur);
+      }
+      if (req.method === "PUT") {
+        state.schedulePuts++;
+        if (state.failMode.schedulePutStatus === 503 && state.failMode.schedulePutCode) {
+          return send(503, { detail: { code: state.failMode.schedulePutCode } });
+        }
+        if (state.failMode.schedulePutStatus) return send(state.failMode.schedulePutStatus, { detail: "schedule save failed" });
+        if (body.revision !== d.revision) return send(409, { detail: "Draft revision is stale" });
+        const [hh, mm] = String(body.time || "07:00").split(":").map(Number);
+        const nextDate = new Date();
+        nextDate.setDate(nextDate.getDate() + 1);
+        nextDate.setHours(Number.isFinite(hh) ? hh : 7, Number.isFinite(mm) ? mm : 0, 0, 0);
+        const saved = {
+          enabled: Boolean(body.enabled),
+          time: body.time || "07:00",
+          timezone: body.timezone || "UTC",
+          nextRunAt: body.enabled ? nextDate.toISOString() : null,
+        };
+        state.schedules.set(d.draftId, saved);
+        return send(200, saved);
+      }
+    }
     if (req.method === "GET") {
       state.gets++;
       if (state.failNextGet.delete(d.draftId)) {
@@ -253,7 +387,9 @@ function makeBackend() {
         first409: false,
       };
       drafts.set(next.draftId, next);
-      if (body.message.includes("fail-change")) {
+      if (body.message.includes("fail-change-retry")) {
+        later(400, () => go(next, { status: "failed", canRetryTrial: true, error: { code: "trial_timeout", message: "The trial timed out. You can try again." } }));
+      } else if (body.message.includes("fail-change")) {
         later(400, () => go(next, { status: "failed", error: { code: "change_failed", message: "We could not apply that change." } }));
       } else {
         const changeQuestions = QUESTIONS.map((q) => ({
@@ -502,10 +638,13 @@ async function happy(browser, be) {
   step("tested: result per step, number of rows, message");
 
   await page.getByRole("button", { name: "Approve" }).dblclick();
-  await expectTitle(page, "Approved. It is not switched on yet.");
+  await expectTitle(page, "Approved");
+  assert.ok(await page.getByText("It runs only when you press Run now, or every day if you switch that on below.").isVisible());
+  assert.equal(await page.getByText(/It is not switched on yet/i).count(), 0);
+  assert.equal(await page.getByText(/until you switch it on/i).count(), 0);
   assert.equal(be.state.posts.filter((p) => p.path.endsWith("/decision")).length, 1);
   await shot(page, "happy-8-approved");
-  step("approve says honestly that it is not switched on yet");
+  step("approve shows Approved title and updated schedule/manual text");
   assert.deepEqual(problems, []);
   await ctx.close();
 }
@@ -791,7 +930,7 @@ async function postReturnAndStaleGet(browser, be) {
   // Decision returns the whole draft and updates immediately even when follow-up GET fails.
   be.state.failNextGet.add(id);
   await page.getByRole("button", { name: "Approve" }).click();
-  await expectTitle(page, "Approved. It is not switched on yet.");
+  await expectTitle(page, "Approved");
   await until(async () => (await page.getByText("We lost contact with TeachOnce").count()) > 0, "lost contact after decision");
   // Wait for polling to continue even though status is "approved" (not drafting/testing) and clear the banner.
   await until(async () => (await page.getByText("We lost contact with TeachOnce").count()) === 0, "polling cleared lost contact banner", 6000);
@@ -891,6 +1030,17 @@ async function changeFlow(browser, be) {
   assert.ok(await page.getByText("Now: 5").isVisible());
   assert.ok(await page.getByText("Now: Yes").isVisible());
   assert.ok(await page.getByText("Now: Inbox").isVisible());
+  // Part A.2: "Now: ..." sits directly under the question label/legend, before the input/radio/select.
+  const nowOrderOk = await page.evaluate(() => {
+    const nows = [...document.querySelectorAll("p")].filter((p) => p.textContent.trim().startsWith("Now:"));
+    if (nows.length !== 4) return false;
+    return nows.every((p) => {
+      const prev = p.previousElementSibling;
+      const next = p.nextElementSibling;
+      return !!prev && (prev.tagName === "LABEL" || prev.tagName === "LEGEND") && !!next;
+    });
+  });
+  assert.ok(nowOrderOk, "Now: ... must appear directly under each question text, not above it");
   assert.equal(await page.getByLabel(/Which Excel file/).inputValue(), "Acme invoices.xlsx");
   await noJargon(page);
   await shot(page, "change-2-questions");
@@ -916,11 +1066,14 @@ async function changeFlow(browser, be) {
   await expectTitle(page, "The trial worked");
   assert.ok(await page.getByText("Your current workflow stays as it is until you approve this one.").isVisible());
   await page.getByRole("button", { name: "Approve" }).click();
-  await expectTitle(page, "Approved. It is not switched on yet.");
+  await expectTitle(page, "Approved");
   assert.equal(await page.getByText("Your current workflow stays as it is until you approve this one.").count(), 0);
   assert.ok(await page.getByRole("link", { name: "Back to your current workflow" }).isVisible());
+  await until(async () => (await page.getByRole("heading", { name: "Run it" }).isVisible()) && (await page.getByRole("heading", { name: "Your accounts" }).isVisible()), "run sections on approved replacement");
+  assert.ok(await page.getByRole("heading", { name: "Every day at" }).isVisible());
+  assert.ok(await page.getByRole("heading", { name: "Last runs" }).isVisible());
   await shot(page, "change-4-approved");
-  step("replacement draft shows back link and banner until approved");
+  step("replacement draft shows back link, banner until approved, and run/schedule sections after approval");
 
   assert.deepEqual(problems, []);
   await ctx.close();
@@ -972,9 +1125,225 @@ async function changeErrorsAndFailed(browser, be) {
 
   // Approved draft also shows Change something.
   await page.goto(`${WEB}/library?recording=rec-change-approved`);
-  await expectTitle(page, "Approved. It is not switched on yet.");
+  await expectTitle(page, "Approved");
   assert.ok(await page.getByRole("heading", { name: "Change something" }).isVisible());
   step("approved draft shows Change something section");
+
+  // Part A.1: Failed replacement draft with canRetryTrial true offers Try again (primary) next to Back to your workflow.
+  await page.goto(`${WEB}/library?recording=rec-change-fail`);
+  await expectTitle(page, "The trial worked");
+  const prevId = draftIdFromUrl(page);
+  await page.getByLabel("What would you like to change?").fill("Please fail-change-retry this");
+  await page.getByRole("button", { name: "Show me the change" }).click();
+  await expectTitle(page, "This didn't work");
+  const retryBtn = page.getByRole("button", { name: "Try again" });
+  const backBtn = page.getByRole("button", { name: "Back to your workflow" });
+  assert.ok(await retryBtn.isVisible());
+  assert.ok(await backBtn.isVisible());
+  assert.equal(await page.getByRole("button", { name: "Go to library" }).count(), 0);
+  const t0 = be.state.trialPosts;
+  await retryBtn.click();
+  await until(() => be.state.trialPosts === t0 + 1, "Try again on failed replacement started trial");
+  await expectTitle(page, "Trying your workflow");
+  await expectTitle(page, "The trial worked");
+  assert.notEqual(draftIdFromUrl(page), prevId);
+  step("failed replacement draft with canRetryTrial true offers Try again and Back to your workflow");
+
+  assert.deepEqual(problems, []);
+  await ctx.close();
+}
+
+async function runAndScheduleFlow(browser, be) {
+  console.log("approved draft: run it, schedule, last runs, your accounts");
+  be.state.failMode = {};
+  be.state.connections = [
+    { app: "gmail", status: "connected" },
+    { app: "excel", status: "not_checked" },
+  ];
+  const { ctx, page, problems } = await newPage(browser);
+  await page.goto(`${WEB}/library?recording=rec-run-ok`);
+  await expectTitle(page, "Approved");
+
+  // All four sections appear below the approved message.
+  await until(async () => (await page.getByText("No runs yet.").count()) > 0, "last runs empty state");
+  assert.ok(await page.getByRole("heading", { name: "Run it" }).isVisible());
+  assert.ok(await page.getByRole("heading", { name: "Every day at" }).isVisible());
+  assert.ok(await page.getByRole("heading", { name: "Last runs" }).isVisible());
+  assert.ok(await page.getByRole("heading", { name: "Your accounts" }).isVisible());
+  assert.ok(await page.getByText("This adds rows to your Excel file, marks the emails as handled and sends you a summary email.").isVisible());
+  assert.ok(await page.getByText("Runs only while TeachOnce is switched on on this computer.").isVisible());
+  assert.ok(await page.getByText("Connected").isVisible());
+  assert.ok(await page.getByText("Not checked yet").isVisible());
+  await noJargon(page);
+  await shot(page, "run-1-approved-idle");
+
+  // Schedule: off by default, toggle on, change time, save, shows Next run.
+  const toggle = page.getByRole("switch");
+  assert.equal(await toggle.isChecked(), false, "schedule switch should be off by default");
+  const expectedTz = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+  assert.ok(await page.getByText(expectedTz).isVisible(), "browser timezone should be shown");
+  await toggle.check();
+  await until(async () => (await page.getByText("Not saved yet").count()) > 0, "Not saved yet shown on edit");
+  await page.locator('input[type="time"]').fill("08:30");
+  await page.getByRole("button", { name: "Save" }).click();
+  await until(async () => (await page.getByText("Schedule saved.").count()) > 0, "schedule saved note");
+  assert.equal(await page.getByText("Not saved yet").count(), 0, "Not saved yet should hide after save");
+  assert.ok(await page.getByText("Next run:").isVisible());
+  assert.equal(be.state.schedulePuts, 1);
+
+  // Changing time or switch hides old Next run and shows Not saved yet.
+  await page.locator('input[type="time"]').fill("09:15");
+  await until(async () => (await page.getByText("Not saved yet").count()) > 0, "Not saved yet after time change");
+  assert.equal(await page.getByText("Next run:").count(), 0, "old Next run must hide while unsaved");
+  await page.locator('input[type="time"]').fill("08:30");
+  await until(async () => (await page.getByText("Not saved yet").count()) === 0, "Not saved yet clears when reverted");
+  assert.ok(await page.getByText("Next run:").isVisible(), "Next run returns when reverted to saved values");
+  step("schedule starts off, shows browser timezone, saves and shows Next run, marks unsaved changes");
+
+  // Run it: inline confirmation, focus management, Escape cancels.
+  await page.getByRole("button", { name: "Run now" }).click();
+  await until(async () => (await page.getByText("Run now for real?").count()) > 0, "inline confirmation");
+  await until(
+    () => page.evaluate(() => document.activeElement?.textContent?.trim() === "Cancel"),
+    "focus moved to Cancel in inline confirmation",
+    3000,
+  );
+  await shot(page, "run-2-confirm");
+  await page.keyboard.press("Escape");
+  await until(async () => (await page.getByText("Run now for real?").count()) === 0, "confirmation closed by Escape");
+  await until(
+    () => page.evaluate(() => document.activeElement?.textContent?.trim() === "Run now"),
+    "focus returned to Run now after cancel",
+    3000,
+  );
+  step("Run now opens inline confirmation with focus handling and Escape cancels");
+
+  // Confirm and double click: only one POST, polls until done, updates Last runs.
+  const r0 = be.state.runPosts;
+  await page.getByRole("button", { name: "Run now" }).click();
+  await page.getByRole("button", { name: "Yes, run it" }).dblclick();
+  await until(async () => (await page.getByText("Running your workflow now.").count()) > 0, "running state");
+  assert.equal(be.state.runPosts, r0 + 1, "double click sent two run requests");
+  await shot(page, "run-3-running");
+  await until(async () => (await page.getByText("Run finished: 4 emails added, 1 skipped.").count()) > 0, "run finished note", 10_000);
+  await until(async () => (await page.getByText(/4 emails added, 1 skipped/).count()) >= 2, "last runs updated with finished run", 6000);
+  // Wait a moment and confirm the finished run never flips back to running.
+  await sleep(300);
+  assert.equal(await page.getByText("Running your workflow now.").count(), 0, "finished run must not restart running state");
+  assert.equal(await page.locator('section[aria-labelledby="run-it-h"] [class*="spinner"]').count(), 0, "spinner must be gone after run finishes");
+  assert.ok(await page.getByRole("button", { name: "Run now" }).isEnabled(), "Run now must be enabled after run finishes");
+  await noJargon(page);
+  await shot(page, "run-4-done");
+  step("double click sends one run request, polls while running, updates Last runs, spinner gone and Run now enabled");
+
+  assert.deepEqual(problems, []);
+  await ctx.close();
+}
+
+async function runErrorsAndIsolation(browser, be) {
+  console.log("approved draft: 503, 404 hide, section error isolation, account statuses, failed run");
+  const { ctx, page, problems } = await newPage(browser);
+
+  // 503 run_not_configured: plain message, no code shown.
+  be.state.failMode = { runPostStatus: 503, runPostCode: "run_not_configured" };
+  be.state.connections = [
+    { app: "gmail", status: "not_connected" },
+    { app: "excel", status: "reconnect" },
+  ];
+  await page.goto(`${WEB}/library?recording=rec-run-ok`);
+  await expectTitle(page, "Approved");
+  await until(async () => (await page.getByText("Not connected").count()) > 0, "not connected status");
+  assert.ok(await page.getByText("Sign in again").isVisible());
+  assert.ok((await page.getByText("Ask the person who set up TeachOnce to connect this account.").count()) >= 1);
+  await shot(page, "run-8-accounts-states");
+
+  await page.getByRole("button", { name: "Run now" }).click();
+  await page.getByRole("button", { name: "Yes, run it" }).click();
+  await until(async () => (await page.getByText("Running is not set up on TeachOnce yet. Nothing was run.").count()) > 0, "503 plain message");
+  assert.equal(await page.getByText(/run_not_configured/i).count(), 0, "error code must not be shown");
+  await shot(page, "run-5-503");
+  step("503 run_not_configured shows plain not-set-up message without code; accounts show Not connected and Sign in again");
+
+  // Other 503 on run start and schedule save shows storage message.
+  be.state.failMode = { runPostStatus: 503, runPostCode: "storage_unavailable", schedulePutStatus: 503, schedulePutCode: "storage_unavailable" };
+  await page.getByRole("button", { name: "Run now" }).click();
+  await page.getByRole("button", { name: "Yes, run it" }).click();
+  await until(async () => (await page.getByText("TeachOnce cannot reach its storage right now. Please try again in a moment.").count()) >= 1, "503 storage message on run");
+  await page.getByRole("button", { name: "Save" }).click();
+  await until(async () => (await page.getByText("TeachOnce cannot reach its storage right now. Please try again in a moment.").count()) >= 2, "503 storage message on schedule");
+  step("other 503 on run start and schedule save shows storage message");
+
+  // 404 on schedule & connections hides those sections quietly while Run it and Last runs stay.
+  be.state.failMode = { scheduleGetStatus: 404, connectionsStatus: 404 };
+  await page.reload();
+  await expectTitle(page, "Approved");
+  await until(async () => (await page.getByRole("heading", { name: "Last runs" }).isVisible()), "last runs visible with 404s");
+  await sleep(300);
+  assert.equal(await page.getByRole("heading", { name: "Every day at" }).count(), 0, "404 schedule should be hidden");
+  assert.equal(await page.getByRole("heading", { name: "Your accounts" }).count(), 0, "404 connections should be hidden");
+  assert.ok(await page.getByRole("heading", { name: "Run it" }).isVisible());
+  await shot(page, "run-6-404-hidden");
+  step("404 hides schedule and accounts sections quietly without hiding others");
+
+  // 500 on runs list isolates error to Last runs only.
+  be.state.failMode = { runsListStatus: 500 };
+  be.state.connections = [
+    { app: "gmail", status: "connected" },
+    { app: "excel", status: "connected" },
+  ];
+  await page.reload();
+  await expectTitle(page, "Approved");
+  await until(async () => (await page.getByText("Could not load past runs right now.").count()) > 0, "last runs error state");
+  assert.ok(await page.getByRole("heading", { name: "Every day at" }).isVisible());
+  assert.ok(await page.getByRole("heading", { name: "Your accounts" }).isVisible());
+  await shot(page, "run-7-section-error");
+  step("error in Last runs stays isolated and other sections still render");
+
+  // Failed run shows plain error message in Run it and Last runs.
+  be.state.failMode = {};
+  await page.goto(`${WEB}/library?recording=rec-run-fail`);
+  await expectTitle(page, "Approved");
+  await until(async () => (await page.getByText("No runs yet.").count()) > 0, "empty runs on rec-run-fail");
+  await page.getByRole("button", { name: "Run now" }).click();
+  await page.getByRole("button", { name: "Yes, run it" }).click();
+  await until(async () => (await page.getByText("Could not write to your Excel file.").count()) >= 1, "failed run message", 10_000);
+  await until(async () => (await page.getByText("Could not write to your Excel file.").count()) >= 2, "failed run in Last runs", 6000);
+  await noJargon(page);
+  step("failed run shows plain error message in Run it and Last runs");
+
+  // run_outcome_unknown / needsReview flow: blocks next run, persists on reload, 409 message, acknowledge unblocks.
+  be.state.failMode = {};
+  await page.goto(`${WEB}/library?recording=rec-run-unknown`);
+  await expectTitle(page, "Approved");
+  await until(async () => (await page.getByText("No runs yet.").count()) > 0, "empty runs on rec-run-unknown");
+  await page.getByRole("button", { name: "Run now" }).click();
+  await page.getByRole("button", { name: "Yes, run it" }).click();
+  await until(async () => (await page.getByText("Rows may already be in your file. Please check it first.").count()) > 0, "outcome unknown warning", 10_000);
+  assert.ok((await page.getByText("We could not tell if the last run finished.").count()) >= 1);
+  assert.equal(await page.getByText(/0 emails added/i).count(), 0, "never show 0 emails added when counts is null");
+  assert.equal(await page.getByRole("button", { name: "Run now" }).count(), 0, "Run now must be blocked during review");
+  assert.ok(await page.getByRole("button", { name: "I checked my file, allow the next run" }).isVisible());
+
+  // Reload: still blocked from runs list needsReview: true.
+  await page.reload();
+  await expectTitle(page, "Approved");
+  await until(async () => (await page.getByText("Rows may already be in your file. Please check it first.").count()) > 0, "outcome unknown persists after reload");
+  assert.equal(await page.getByText(/0 emails added/i).count(), 0, "never show 0 emails added after reload");
+  assert.equal(await page.getByRole("button", { name: "Run now" }).count(), 0, "Run now stays blocked after reload");
+
+  // Acknowledge 409 shows calm waiting message.
+  be.state.failMode = { ackStatus: 409 };
+  await page.getByRole("button", { name: "I checked my file, allow the next run" }).click();
+  await until(async () => (await page.getByText("TeachOnce is still making sure the last run has stopped. Try again in a few minutes.").count()) > 0, "acknowledge 409 message");
+
+  // Acknowledge 200 clears block and Run now works again.
+  be.state.failMode = {};
+  await page.getByRole("button", { name: "I checked my file, allow the next run" }).click();
+  await until(async () => (await page.getByRole("button", { name: "Run now" }).count()) > 0, "Run now returns after acknowledge");
+  assert.ok(await page.getByRole("button", { name: "Run now" }).isEnabled());
+  assert.equal(await page.getByText("Rows may already be in your file. Please check it first.").count(), 0);
+  await noJargon(page);
+  step("run_outcome_unknown blocks next run, persists on reload, handles 409, never shows 0 emails added, and unblocks after acknowledge");
 
   assert.deepEqual(problems, []);
   await ctx.close();
@@ -1000,6 +1369,8 @@ async function main() {
     await testedErrorAndRetryFailed(browser, be);
     await changeFlow(browser, be);
     await changeErrorsAndFailed(browser, be);
+    await runAndScheduleFlow(browser, be);
+    await runErrorsAndIsolation(browser, be);
     await conflict(browser, be);
     await failedTrial(browser, be);
     await failedDraft(browser, be);

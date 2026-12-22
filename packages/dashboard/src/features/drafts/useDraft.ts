@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError, getDraft, type Draft, type DraftStatusResponse } from "./api";
+import { usePoll } from "./usePoll";
 
 function isFullDraft(value: unknown): value is Draft {
   return (
@@ -30,8 +31,6 @@ export type DraftView =
   | { kind: "ok"; draft: Draft };
 
 export type ActionResult = "ok" | "busy" | "conflict" | "offline" | "rejected" | "failed";
-
-const POLL_MS = 2000;
 
 /**
  * Loads one draft and keeps it fresh while the back end is working on it
@@ -81,18 +80,10 @@ export function useDraft(draftId: string) {
 
   const status = view.kind === "ok" ? view.draft.status : null;
   const working = status === "drafting" || status === "testing" || lostContact;
-  useEffect(() => {
-    if (!working) return;
-    const tick = () => {
-      if (!document.hidden) void load();
-    };
-    const timer = window.setInterval(tick, POLL_MS);
-    document.addEventListener("visibilitychange", tick);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", tick);
-    };
-  }, [working, load]);
+  const pollTick = useCallback(() => {
+    void load();
+  }, [load]);
+  usePoll(working, pollTick);
 
   /** Runs one button action. A second call while one is running does nothing. */
   const run = useCallback(

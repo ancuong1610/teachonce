@@ -328,6 +328,67 @@
   gap: var(--space-4);
 }
 
+.inlineConfirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--color-surface-subtle);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-control);
+}
+
+.confirmText {
+  font: var(--type-body-medium);
+  color: var(--color-text-primary);
+}
+
+.scheduleForm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.scheduleRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.timeField {
+  display: flex;
+  align-items: center;
+}
+
+.timeInput {
+  width: auto;
+  min-width: 120px;
+}
+
+.timezone {
+  font: var(--type-caption);
+  color: var(--color-text-secondary);
+}
+
+.accountRow {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-surface-default);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-control);
+}
+
+.accountMain {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
 .choices {
   margin: 0;
   padding: 0;

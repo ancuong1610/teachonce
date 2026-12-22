@@ -244,12 +244,19 @@ function Question({ q, index, value, error, disabled, onChange }: QProps) {
     "data-error": error ? "true" : undefined,
   } as const;
 
+  const nowEl = nowText ? (
+    <p id={nowId} className={styles.currentAnswer}>
+      Now: {nowText}
+    </p>
+  ) : null;
+
   let control;
   if (q.answerType === "boolean") {
     const focusTarget = sug === "no" ? "no" : "yes";
     control = (
       <fieldset className={styles.choices} aria-invalid={error ? true : undefined} aria-describedby={describedBy} disabled={disabled}>
         <legend className={fieldStyles.label}>{label}</legend>
+        {nowEl}
         {(["yes", "no"] as const).map((v) => (
           <label key={v} className={styles.choice}>
             <input
@@ -272,6 +279,7 @@ function Question({ q, index, value, error, disabled, onChange }: QProps) {
     control = (
       <fieldset className={styles.choices} aria-invalid={error ? true : undefined} aria-describedby={describedBy} disabled={disabled}>
         <legend className={fieldStyles.label}>{label}</legend>
+        {nowEl}
         {options.map((o) => {
           const key = optionKey(o);
           return (
@@ -295,6 +303,7 @@ function Question({ q, index, value, error, disabled, onChange }: QProps) {
         <label className={fieldStyles.label} htmlFor={id}>
           {label}
         </label>
+        {nowEl}
         <div className={fieldStyles.selectWrap}>
           <select
             ref={controlRef as React.RefObject<HTMLSelectElement | null>}
@@ -324,6 +333,7 @@ function Question({ q, index, value, error, disabled, onChange }: QProps) {
         <label className={fieldStyles.label} htmlFor={id}>
           {label}
         </label>
+        {nowEl}
         <input
           ref={controlRef as React.RefObject<HTMLInputElement | null>}
           id={id}
@@ -341,11 +351,6 @@ function Question({ q, index, value, error, disabled, onChange }: QProps) {
 
   return (
     <div className={styles.question} data-invalid={error ? "true" : undefined}>
-      {nowText && (
-        <p id={nowId} className={styles.currentAnswer}>
-          Now: {nowText}
-        </p>
-      )}
       {control}
       {error && (
         <p id={errorId} className={`${fieldStyles.helper} ${fieldStyles.helperError}`}>
