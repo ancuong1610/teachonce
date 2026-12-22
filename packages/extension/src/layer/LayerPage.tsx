@@ -236,9 +236,11 @@ export function LayerPage() {
   );
 
   const discardAndClose = async () => {
-    const before = captionBeforeRef.current[activeCapture?.id ?? ""];
-    if (session && activeCapture && before !== undefined) {
-      await saveCaptureCaption(session.id, activeCapture.id, before).catch(() => undefined);
+    /* Every picture described in this layer, not only the one on screen. */
+    for (const [captureId, before] of Object.entries(captionBeforeRef.current)) {
+      if (session) {
+        await saveCaptureCaption(session.id, captureId, before).catch(() => undefined);
+      }
     }
     await closeLayer();
   };
