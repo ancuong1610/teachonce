@@ -588,6 +588,8 @@ def plan_gmail_to_excel(
     policy: PlanningPolicySnapshot,
     spreadsheet: Literal["excel", "sheets"] = "excel",
 ) -> WorkflowDraft:
+    if not packet.actions:
+        raise IntentNotSupported("nothing_recorded")
     gmail, target = recorded_sites(packet, spreadsheet=spreadsheet)
     if not (gmail and target):
         raise IntentNotSupported(
