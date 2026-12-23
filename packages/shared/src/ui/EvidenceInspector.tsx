@@ -364,7 +364,7 @@ export function EvidenceInspector({
         <footer className={styles.footer}>
           <p className={styles.instruction}>
             {editing
-              ? "Drag over anything private to hide it."
+              ? "Drag a box over anything private, then press Preview."
               : "This is what gets saved. Nothing under a box leaves this computer."}
           </p>
           <div className={styles.actions}>

@@ -709,7 +709,8 @@ export function Overlay() {
       {/* Context Hint — shown only while recording and not hidden. */}
       {live && hiddenLoaded && !hidden && !counting && (
         <div className="to-context-hint">
-          Recording across tabs · Sensitive fields are redacted
+          <strong>Recording. Do your task as usual.</strong>
+          Press New step at each new part, then Stop. Sensitive fields are hidden.
         </div>
       )}
 

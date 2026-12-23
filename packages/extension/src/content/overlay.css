@@ -49,6 +49,7 @@
 .to-countdown,
 .to-countdown *,
 .to-context-hint,
+.to-context-hint *,
 .to-toast,
 .to-toast * {
   box-sizing: border-box;
@@ -281,9 +282,9 @@
   flex: none;
   border-left: 1px solid var(--divider);
   border-right: 1px solid var(--divider);
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 19px;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 20px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   color: var(--text);
@@ -302,12 +303,12 @@
   padding: 0 8px;
   height: 40px;
   flex: none;
-  border: 1px solid transparent;
+  border: 1px solid var(--divider);
   border-radius: 10px;
-  background: transparent;
+  background: #ffffff;
   color: var(--text);
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 600;
   line-height: 17px;
   white-space: nowrap;
   cursor: pointer;
@@ -324,7 +325,7 @@
 
 .to-action > svg { color: currentColor; }
 
-.to-action:hover:not(:disabled) { background: rgba(17, 17, 20, 0.06); }
+.to-action:hover:not(:disabled) { background: #eef1f4; border-color: #aeb5bc; }
 
 .to-action:active:not(:disabled) {
   transform: translateY(1px);
@@ -333,6 +334,8 @@
 
 /* Idle 27:2 — both actions sit at 50 % and are unavailable. */
 .to-action:disabled {
+  background: transparent;
+  border-color: transparent;
   opacity: 0.5;
   color: var(--text-disabled);
   cursor: default;
@@ -729,15 +732,24 @@
   left: 24px;
   bottom: 24px;
   z-index: 2147483647;
-  padding: 12px 14px;
+  max-width: 340px;
+  padding: 12px 16px;
   border: 1px solid #dde2ea;
-  border-radius: 11px;
-  background: #f7f8fa;
-  font-size: 11px;
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: 0 8px 24px rgba(20, 26, 41, 0.14);
+  font-size: 12px;
   font-weight: 400;
-  line-height: 16px;
-  color: #667085;
+  line-height: 18px;
+  color: #5c6470;
   box-sizing: border-box;
+}
+
+.to-context-hint strong {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 13px;
+  color: #202328;
 }
 
 @media (prefers-reduced-transparency: reduce) {

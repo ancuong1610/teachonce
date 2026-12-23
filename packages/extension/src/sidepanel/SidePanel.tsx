@@ -9,7 +9,6 @@ import {
   TextAreaField,
   type CaptureMarker,
   type ExtensionMessage,
-  type LivePhase,
   type RecorderState,
   type SendState,
 } from "@teachonce/shared";
@@ -69,7 +68,6 @@ export function SidePanel() {
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [persistedSendState, setPersistedSendState] =
@@ -80,6 +78,12 @@ export function SidePanel() {
   const [moveNote, setMoveNote] = useState("");
   const [hintOpen, setHintOpen] = useState(false);
   const editToggleRef = useRef<HTMLButtonElement>(null);
+  const confirmRef = useRef<HTMLElement>(null);
+
+  /* The confirmation opens at the end of a long list; bring it into view. */
+  useEffect(() => {
+    if (confirmOpen) confirmRef.current?.scrollIntoView({ block: "nearest" });
+  }, [confirmOpen]);
 
   useEffect(() => {
     void chrome.storage.local
@@ -160,14 +164,6 @@ export function SidePanel() {
     return () => window.clearInterval(id);
   }, [recording]);
 
-  useEffect(() => {
-    setSelectedId((cur) => {
-      if (cur && state.phases.some((p) => p.id === cur)) return cur;
-      const live = state.status !== "idle";
-      return (live ? state.activePhaseId : null) ?? state.phases[0]?.id ?? null;
-    });
-  }, [state.phases, state.activePhaseId, state.status]);
-
   // Collapse confirmation block when transitioning into recording, sent, failed, or discarded.
   useEffect(() => {
     if (recording || review.isSent || review.isFailed || review.discarded) {
@@ -201,8 +197,8 @@ export function SidePanel() {
       ? `Re-recording Step ${rePhase?.index ?? 1}`
       : "Recording your task";
     const description = counting
-      ? "Repeat only this step. Earlier and later steps stay unchanged."
-      : "Steps appear here as you work. Stop when the task is finished.";
+      ? "Do only this step again. The other steps stay as they are."
+      : "Do the task as you normally would. Your steps show up here.";
 
     return (
       <div className="sp">
@@ -214,24 +210,42 @@ export function SidePanel() {
               <Icon name="info" size={13} /> {error}
             </p>
           )}
-          <ul className="sp__list">
+          {!counting && (
+            <div className="sp__tip" role="note">
+              <p>
+                Moving on to the next part? Press <strong>New step</strong> in the toolbar
+                on the page. Press <strong>Stop</strong> when you have finished.
+              </p>
+              <p>No toolbar? Look for the small dark tab at the bottom of the page.</p>
+            </div>
+          )}
+          <ol className="sp__list">
             {state.phases.map((p) => {
               const isReRecording = counting && p.id === state.activePhaseId;
               return (
-                <LivePhaseCard
+                <li
                   key={p.id}
-                  phase={p}
-                  selected={!counting && p.id === selectedId}
-                  reRecording={isReRecording}
-                  dimmed={counting && !isReRecording}
-                  onSelect={() => setSelectedId(p.id)}
-                  onRename={(t) =>
-                    void send({ type: "TEACHONCE_RENAME_PHASE", id: p.id, title: t })
-                  }
-                />
+                  className="sp__step"
+                  data-tone={isReRecording ? "re-recording" : undefined}
+                  data-dim={(counting && !isReRecording) || undefined}
+                >
+                  <span className="sp__index">{p.index}</span>
+                  <div className="sp__card">
+                    <StepTitle
+                      index={p.index}
+                      title={p.title}
+                      onRename={(t) =>
+                        void send({ type: "TEACHONCE_RENAME_PHASE", id: p.id, title: t })
+                      }
+                    />
+                    <span className="sp__cardMeta">
+                      {fmt(p.durationMs)} · {plural(p.captureCount, "screenshot")}
+                    </span>
+                  </div>
+                </li>
               );
             })}
-          </ul>
+          </ol>
         </div>
 
         <footer className="sp__foot">
@@ -295,15 +309,21 @@ export function SidePanel() {
                 : "Ready to test in TeachOnce."}
             </p>
           </div>
+          <p className="sp__tip">
+            Next: open the workflow library to check what TeachOnce understood and try it
+            safely.
+          </p>
         </div>
+
         <footer className="sp__foot">
           <Button
             variant="primary"
+            size="lg"
             onClick={() => void chrome.tabs.create({ url: handoffUrl })}
           >
             Open workflow library
           </Button>
-          <Button variant="secondary" onClick={handleRecordNewTask}>
+          <Button variant="secondary" size="lg" onClick={handleRecordNewTask}>
             Record another task
           </Button>
         </footer>
@@ -318,7 +338,7 @@ export function SidePanel() {
         <Header
           phaseCount={0}
           title="Record a task"
-          description="Name the task, then start. A toolbar appears at the top of the page and every marker lands here as a step."
+          description="Do the task once while TeachOnce watches. It learns the steps from you."
         />
 
         <div className="sp__body sp__body--form">
@@ -329,7 +349,7 @@ export function SidePanel() {
             </div>
           )}
           <label className="sp__label" htmlFor="wf">
-            Task name
+            Workflow name
           </label>
           <input
             id="wf"
@@ -344,8 +364,18 @@ export function SidePanel() {
               <Icon name="info" size={13} /> {error ?? notice}
             </p>
           )}
-          <p className="sp__note">
-            Passwords are never captured. Sensitive fields are masked before anything is stored.
+          <h2 className="sp__sectionTitle">How it works</h2>
+          <ol className="sp__how">
+            <li>Press <strong>Start recording</strong>. A toolbar appears on the page.</li>
+            <li>Do your task. Press <strong>New step</strong> when you move to the next part.</li>
+            <li>Press <strong>Stop</strong>, check what was recorded, then send it.</li>
+          </ol>
+          <p className="sp__note sp__privacy">
+            <Icon name="lock" size={14} />
+            <span>
+              Passwords are never captured. Sensitive fields are masked before anything is
+              stored.
+            </span>
           </p>
         </div>
 
@@ -459,7 +489,7 @@ export function SidePanel() {
       <Header
         phaseCount={session.phases.length}
         title="Check before sending"
-        description="Nothing has been sent yet. Click any screenshot to hide private details over the page."
+        description="Nothing has been sent yet. Name it, check the steps, then send."
       />
 
       <div className="sp__body sp__body--review">
@@ -477,19 +507,25 @@ export function SidePanel() {
 
         <section className="sp__reviewSection" aria-label="Task details">
           <label htmlFor="review-workflow-name" className="sp__label">
-            Task name
+            Workflow name
           </label>
-          <input
-            id="review-workflow-name"
-            className="sp__input"
-            type="text"
-            placeholder="Name this task"
-            value={review.workflowName}
-            onChange={(e) => review.setWorkflowName(e.target.value)}
-            disabled={review.isBusy}
-          />
+          <div className="sp__nameField">
+            <input
+              id="review-workflow-name"
+              className="sp__input sp__input--name"
+              type="text"
+              placeholder="Name this workflow"
+              value={review.workflowName}
+              onChange={(e) => review.setWorkflowName(e.target.value)}
+              disabled={review.isBusy}
+            />
+            <Icon name="pencil" size={15} />
+          </div>
+          {["", "Untitled task"].includes(review.workflowName.trim()) && (
+            <p className="sp__note sp__nameHint">Give it a name you will recognise later.</p>
+          )}
           <TextAreaField
-            label="What should TeachOnce automate?"
+            label="What should TeachOnce do for you?"
             hint="Optional note sent with your recording."
             placeholder="e.g. Copy new invoice emails into the monthly tracking sheet."
             value={review.taskDescription}
@@ -499,19 +535,22 @@ export function SidePanel() {
           />
         </section>
 
-        <div className="sp__countsRow">
-          <span>
-            {plural(session.phases.length, "step")} ·{" "}
-            {plural(review.keptCaptures.length, "screenshot")}
-            {review.totalMasks > 0
-              ? ` · ${plural(review.totalMasks, "redaction")}`
-              : ""}
-          </span>
-          {hosts.length > 0 && (
-            <span className="sp__sites" data-testid="included-sites">
-              Sites: {hosts.join(", ")}
+        <div className="sp__stepsHead">
+          <h2 className="sp__sectionTitle">Your steps</h2>
+          <div className="sp__countsRow">
+            <span>
+              {plural(session.phases.length, "step")} ·{" "}
+              {plural(review.keptCaptures.length, "screenshot")}
+              {review.totalMasks > 0
+                ? ` · ${review.totalMasks} hidden ${review.totalMasks === 1 ? "area" : "areas"}`
+                : ""}
             </span>
-          )}
+            {hosts.length > 0 && (
+              <span className="sp__sites" data-testid="included-sites">
+                Sites: {hosts.join(", ")}
+              </span>
+            )}
+          </div>
         </div>
 
         {review.keptCaptures.length === 0 && (
@@ -525,13 +564,11 @@ export function SidePanel() {
         )}
 
         {hintOpen && (
-          <div className="sp__banner" data-tone="neutral" role="note">
-            <Icon name="info" size={13} />
-            <span>
-              + adds a step and − deletes one. Drag screenshots between steps,
-              or tick several with the pencil. What you did around them moves
-              along.
-            </span>
+          <div className="sp__tip" role="note">
+            <p>
+              Click a step name to change it. Click a picture to hide private details, or
+              drag it to another step.
+            </p>
             <button
               type="button"
               className="sp__act"
@@ -577,14 +614,12 @@ export function SidePanel() {
             <button
               ref={editToggleRef}
               type="button"
-              className="sp__iconBtn"
-              aria-label="Select screenshots to move"
+              className="sp__act"
               aria-pressed={editing}
-              title={editing ? "Done selecting" : "Select screenshots to move"}
               disabled={review.isBusy}
               onClick={() => setEditMode(!editing)}
             >
-              <Icon name={editing ? "check" : "pencil"} size={14} />
+              {editing ? "Done moving" : "Move several pictures"}
             </button>
           </div>
         )}
@@ -700,15 +735,22 @@ export function SidePanel() {
         )}
 
         {confirmOpen && (
-          <section className="sp__confirm" aria-label="Confirm before sending">
+          <section ref={confirmRef} className="sp__confirm" aria-label="Confirm before sending">
             <h3 className="sp__confirmTitle">Ready to send?</h3>
+            <p className="sp__confirmText">This is what gets sent:</p>
+            <ul className="sp__sendList">
+              <li>
+                {plural(session.phases.length, "step")} and{" "}
+                {plural(review.keptCaptures.length, "screenshot")}, with your hidden areas
+                blacked out for good
+              </li>
+              <li>What you clicked and typed into (not what you typed)</li>
+              <li>Website addresses</li>
+              <li>Your workflow name, note and picture descriptions</li>
+            </ul>
             <p className="sp__confirmText">
-              Sent: {plural(session.phases.length, "step")},{" "}
-              {plural(review.keptCaptures.length, "screenshot")} (with your
-              redactions burned in), what you clicked and typed into (not what
-              you typed), website addresses, your task name, note and picture descriptions. Text on
-              pages is removed, but screenshots can still show what is not
-              covered by a box.
+              Text on pages is removed, but screenshots can still show what is not covered
+              by a box.
             </p>
             <p className="sp__consent">
               TeachOnce and its AI will receive the cleaned recording.
@@ -823,84 +865,58 @@ function Header({
   );
 }
 
-function LivePhaseCard({
-  phase,
-  selected,
-  reRecording,
-  dimmed,
-  onSelect,
+/** A step name that visibly is a field: click it, type, press Enter. */
+function StepTitle({
+  index,
+  title,
+  disabled,
   onRename,
 }: {
-  phase: LivePhase;
-  selected: boolean;
-  reRecording: boolean;
-  dimmed: boolean;
-  onSelect: () => void;
+  index: number;
+  title: string;
+  disabled?: boolean;
   onRename: (title: string) => void;
 }) {
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(phase.title);
-  useEffect(() => setDraft(phase.title), [phase.title]);
+  const [draft, setDraft] = useState(title);
+  useEffect(() => setDraft(title), [title]);
 
-  return (
-    <li
-      className="sp__card"
-      data-selected={selected || undefined}
-      data-tone={reRecording ? "re-recording" : "default"}
-      data-dim={dimmed || undefined}
-    >
+  if (!editing) {
+    return (
       <button
         type="button"
-        className="sp__cardSummary"
-        onClick={onSelect}
-        aria-pressed={selected}
+        className="sp__titleField"
+        aria-label={`Rename step ${index}: ${title}`}
+        title="Change the step name"
+        disabled={disabled}
+        onClick={() => setEditing(true)}
       >
-        <span className="sp__index">{phase.index}</span>
-        <span className="sp__thumb">
-          <span className="sp__thumbWindow" aria-hidden="true" />
-        </span>
-        <span className="sp__copy">
-          {editing ? (
-            <input
-              className="sp__rename"
-              autoFocus
-              value={draft}
-              onClick={(e) => e.stopPropagation()}
-              onChange={(e) => setDraft(e.target.value)}
-              onBlur={() => {
-                setEditing(false);
-                if (draft.trim() && draft !== phase.title) onRename(draft.trim());
-              }}
-              onKeyDown={(e) => {
-                e.stopPropagation();
-                if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-                if (e.key === "Escape") {
-                  setDraft(phase.title);
-                  setEditing(false);
-                }
-              }}
-            />
-          ) : (
-            <span className="sp__cardTitle">{phase.title}</span>
-          )}
-          <span className="sp__cardMeta">
-            {fmt(phase.durationMs)} · {plural(phase.captureCount, "screenshot")}
-          </span>
-        </span>
+        <span className="sp__cardTitle">{title}</span>
+        <Icon name="pencil" size={14} />
       </button>
-
-      {selected && (
-        <div className="sp__actions">
-          <button
-            type="button"
-            className="sp__act"
-            onClick={() => setEditing(true)}
-          >
-            Rename
-          </button>
-        </div>
-      )}
-    </li>
+    );
+  }
+  return (
+    <input
+      className="sp__rename"
+      aria-label={`Rename step ${index}`}
+      autoFocus
+      value={draft}
+      onFocus={(e) => e.target.select()}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => {
+        setEditing(false);
+        if (draft.trim() && draft.trim() !== title) onRename(draft.trim());
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          setDraft(title);
+          setEditing(false);
+        }
+      }}
+    />
   );
 }
 
@@ -949,16 +965,13 @@ function ReviewStepCard({
   onRemoveCapture: (captureId: string) => void;
   onRemoveLabel: (label: string) => void;
 }) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(title);
-  useEffect(() => setDraft(title), [title]);
   const [over, setOver] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const neighbour = index === 1 ? 2 : index - 1;
 
   return (
     <li
-      className="sp__card sp__reviewCard"
+      className="sp__step"
       data-phase-id={phaseId}
       data-over={over || undefined}
       onDragOver={(e) => {
@@ -976,68 +989,10 @@ function ReviewStepCard({
         if (data && !busy) onMoveCaptures(data.split("\n"), index - 1);
       }}
     >
-      <div className="sp__reviewStepHead">
-        <span className="sp__index">{index}</span>
-        <div className="sp__copy">
-          {editing ? (
-            <input
-              className="sp__rename"
-              aria-label={`Rename step ${index}`}
-              autoFocus
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onBlur={() => {
-                setEditing(false);
-                if (draft.trim() && draft.trim() !== title) {
-                  onRename(draft.trim());
-                }
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-                if (e.key === "Escape") {
-                  e.stopPropagation();
-                  setDraft(title);
-                  setEditing(false);
-                }
-              }}
-            />
-          ) : (
-            <span className="sp__cardTitle">{title}</span>
-          )}
-          <span className="sp__cardMeta">{plural(captures.length, "screenshot")}</span>
-        </div>
-        <button
-          type="button"
-          className="sp__act"
-          disabled={busy}
-          onClick={() => setEditing(true)}
-        >
-          Rename
-        </button>
-        <button
-          type="button"
-          className="sp__iconBtn"
-          aria-label={`Add a step below step ${index}`}
-          title="Add a step below"
-          disabled={busy}
-          onClick={onAddStep}
-        >
-          <Icon name="plus" size={14} />
-        </button>
-        {stepCount > 1 && (
-          <button
-            type="button"
-            className="sp__iconBtn"
-            aria-label={`Delete step ${index}`}
-            aria-expanded={hasContent ? deleting : undefined}
-            title="Delete this step"
-            disabled={busy}
-            onClick={() => (hasContent ? setDeleting(!deleting) : onRemoveStep())}
-          >
-            <Icon name="minus" size={14} />
-          </button>
-        )}
-      </div>
+      <span className="sp__index">{index}</span>
+      <div className="sp__card">
+      <StepTitle index={index} title={title} disabled={busy} onRename={onRename} />
+      <span className="sp__cardMeta">{plural(captures.length, "screenshot")}</span>
 
       {deleting && stepCount > 1 && (
         <div className="sp__stepTools" role="group" aria-label={`Delete step ${index}`}>
@@ -1117,8 +1072,8 @@ function ReviewStepCard({
                 </div>
                 <div className="sp__gridMeta">
                   <span className="sp__gridCaption">
-                    #{ci + 1}
-                    {maskCount > 0 ? ` · ${maskCount} box${maskCount === 1 ? "" : "es"}` : ""}
+                    Picture {ci + 1}
+                    {maskCount > 0 ? ` · ${maskCount} hidden` : ""}
                   </span>
                   <button
                     type="button"
@@ -1138,12 +1093,8 @@ function ReviewStepCard({
 
       {labels.length > 0 && (
         <div className="sp__stepLabels">
-          <p className="sp__labelsTitle">
-            Button names that will be sent from this step
-          </p>
-          <p className="sp__labelsNote">
-            Removing a name applies to the whole recording.
-          </p>
+          <p className="sp__labelsTitle">Button names sent with this step</p>
+          <p className="sp__labelsNote">Press × to leave a name out of every step.</p>
           <ul className="sp__labelChips">
             {labels.map((label) => (
               <li key={label} className="sp__chip">
@@ -1162,6 +1113,31 @@ function ReviewStepCard({
           </ul>
         </div>
       )}
+
+      <div className="sp__stepFoot">
+        <button
+          type="button"
+          className="sp__textBtn"
+          aria-label={`Add step below step ${index}`}
+          disabled={busy}
+          onClick={onAddStep}
+        >
+          <Icon name="plus" size={13} /> Add step below
+        </button>
+        {stepCount > 1 && (
+          <button
+            type="button"
+            className="sp__textBtn"
+            aria-label={`Delete step ${index}`}
+            aria-expanded={hasContent ? deleting : undefined}
+            disabled={busy}
+            onClick={() => (hasContent ? setDeleting(!deleting) : onRemoveStep())}
+          >
+            <Icon name="minus" size={13} /> Delete step
+          </button>
+        )}
+      </div>
+      </div>
     </li>
   );
 }

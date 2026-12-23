@@ -1,11 +1,13 @@
 /* Phase Review Sidebar — Figma 36:237.
  *
- * Design width is 420 with a 20px radius and a drop shadow, because the frame
- * is drawn floating on a page. Chrome owns the real side-panel frame: it sets
- * the width, the edges and the close control. Reproducing the radius, the
- * shadow or a close button here would be the same mistake as the fake window
- * chrome removed earlier, so the panel is full-bleed and fluid. Every internal
- * measurement is the Figma one; 380 wide content falls out of 420 - 2x20.
+ * Chrome owns the side-panel frame (width, edges, close), so the panel is
+ * full-bleed and fluid. Colour comes from tokens.css.
+ *
+ * Type scale, four sizes only: 22 title, 15 section and step names, 13 body,
+ * 12 meta. Nothing smaller: this is read by people, not scanned by developers.
+ *
+ * The one signature element is the step thread: numbers joined by a line,
+ * because the steps are the order TeachOnce will repeat.
  */
 
 html,
@@ -16,6 +18,7 @@ body {
   background: var(--color-surface-default);
   color: var(--color-text-primary);
   font-size: 13px;
+  line-height: 19px;
 }
 
 *,
@@ -28,22 +31,18 @@ body {
   display: flex;
   flex-direction: column;
   height: 100vh;
-  background: rgba(255, 255, 255, 0.94);
+  background: var(--color-surface-default);
 }
 
-/* ---------- Fixed Header 36:108 — h128 ---------- */
+/* ---------- header ---------- */
 
 .sp__head {
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  min-height: 128px;
-  padding: 18px 20px 14px;
-  background: rgba(255, 255, 255, 0.78);
-  /* Figma blur 12; its background-blur radius runs about twice the CSS one. */
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
+  gap: 4px;
+  padding: 14px 20px 16px;
+  border-bottom: 1px solid var(--color-border-divider);
 }
 
 .sp__brandRow {
@@ -51,359 +50,746 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  height: 24px;
+  min-height: 24px;
+  margin-bottom: 6px;
 }
 
 .sp__brand {
   font-size: 12px;
   font-weight: 600;
-  line-height: 17px;
-  color: var(--color-text-primary);
-}
-
-.sp__brandRight {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
+  color: var(--color-text-status);
 }
 
 .sp__count {
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 16px;
+  font-size: 12px;
   color: var(--color-text-status);
 }
 
 .sp__title {
   margin: 0;
-  font-size: 20px;
-  font-weight: 600;
-  line-height: 26px;
-  color: var(--color-text-primary);
+  font-size: 22px;
+  font-weight: 650;
+  line-height: 28px;
+  letter-spacing: -0.2px;
+  text-wrap: balance;
 }
 
 .sp__desc {
   margin: 0;
-  min-height: 36px;
-  font-size: 12px;
-  font-weight: 400;
-  line-height: 18px;
-  color: var(--color-text-meta);
-}
-
-/* Overlay switch — an addition, see the comment in SidePanel.tsx. */
-.sp__switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0;
-  border: 0;
-  background: none;
-  cursor: pointer;
-  font: inherit;
   color: var(--color-text-status);
 }
 
-.sp__switchTrack {
-  position: relative;
-  width: 28px;
-  height: 16px;
-  border-radius: 999px;
-  background: var(--color-border-strong);
-  transition: background var(--motion-fast) ease;
-}
-
-.sp__switchThumb {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--color-surface-default);
-  transition: transform var(--motion-fast) ease;
-}
-
-.sp__switch[data-on] .sp__switchTrack {
-  background: var(--color-success);
-}
-.sp__switch[data-on] .sp__switchThumb {
-  transform: translateX(12px);
-}
-
-.sp__switchLabel {
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 16px;
-}
-
-.sp__switch:focus-visible {
-  outline: none;
-  box-shadow: var(--effect-focus-ring);
-  border-radius: 6px;
-}
-
-/* ---------- Scrollable Phase List 36:114 ---------- */
+/* ---------- scrolling body ---------- */
 
 .sp__body {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: 16px 20px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* Children keep their height; the body scrolls instead of squashing them. */
+.sp__body > * {
+  flex: none;
 }
 
 .sp__body--form {
+  gap: 8px;
+}
+
+.sp__reviewSection {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.sp__reviewSection > div + div {
+  margin-top: 8px;
+}
+
+.sp__sectionTitle {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 21px;
+}
+
+/* ---------- fields ---------- */
+
+.sp__label {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sp__input {
+  width: 100%;
+  height: 44px;
+  flex: none;
+  padding: 0 12px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-default);
+  font: 400 14px/20px var(--font-sans);
+  color: var(--color-text-primary);
+}
+
+.sp__input:focus-visible {
+  outline: none;
+  border-color: var(--color-action-primary);
+  box-shadow: var(--effect-focus-ring);
+}
+
+.sp__input--name {
+  padding-right: 38px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.sp__nameField {
+  position: relative;
+}
+
+.sp__nameHint {
+  font-size: 12px;
+}
+
+.sp__nameField > svg {
+  position: absolute;
+  top: 50%;
+  right: 14px;
+  transform: translateY(-50%);
+  color: var(--color-text-status);
+  pointer-events: none;
+}
+
+/* ---------- start screen ---------- */
+
+.sp__body--form .sp__sectionTitle {
+  margin-top: 20px;
+}
+
+.sp__how {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: how;
+}
+
+.sp__how li {
+  position: relative;
+  min-height: 24px;
+  padding: 2px 0 14px 38px;
+  counter-increment: how;
+}
+
+.sp__how li::before {
+  content: counter(how);
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-surface-default);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.sp__how li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 12.5px;
+  top: 26px;
+  bottom: 0;
+  width: 1px;
+  background: var(--color-border-strong);
+}
+
+.sp__note {
+  margin: 0;
+  color: var(--color-text-status);
+}
+
+.sp__privacy {
+  display: flex;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border-divider);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.sp__privacy > svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.sp__error {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  color: var(--color-danger);
+}
+
+.sp__error > svg {
+  flex: none;
+  margin-top: 3px;
+}
+
+/* ---------- tips: help where someone would be stuck ---------- */
+
+.sp__tip {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--color-surface-subtle);
+  color: var(--color-text-primary);
+}
+
+.sp__tip p {
+  margin: 0;
+}
+
+/* ---------- the step thread ---------- */
+
+.sp__stepsHead {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-border-divider);
+}
+
+.sp__countsRow {
+  display: flex;
+  flex-direction: column;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--color-text-status);
+}
+
+.sp__sites {
+  overflow-wrap: anywhere;
 }
 
 .sp__list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-/* ---------- Phase Card 33:94 ---------- */
-
-.sp__card {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-height: 92px;
-  padding: 12px;
-  border: 1px solid var(--color-border-card);
-  border-radius: 14px;
-  background: rgba(250, 250, 251, 0.94);
-  transition:
-    opacity var(--motion-standard) ease,
-    border-color var(--motion-fast) ease,
-    background var(--motion-fast) ease;
+.sp__step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  column-gap: 10px;
+  padding-bottom: 12px;
+  transition: opacity var(--motion-standard) ease;
 }
 
-/* Selected 33:62 — a 1.5px ink border, not a tint. The extra 0.5px is absorbed
-   by the padding so the card does not shift when it is picked. */
-.sp__card[data-selected] {
-  min-height: 142px;
-  padding: 11.5px;
-  border: 1.5px solid var(--color-action-primary);
-  background: rgba(255, 255, 255, 0.94);
+.sp__step:last-child {
+  padding-bottom: 0;
 }
 
-/* Re-recording 33:85 */
-.sp__card[data-tone="re-recording"] {
-  border-color: #ff8a8f;
-  background: rgba(255, 248, 248, 0.94);
+.sp__step:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: 12.5px;
+  top: 38px;
+  bottom: 0;
+  width: 1px;
+  background: var(--color-border-strong);
 }
 
-/* 149:1009 — untouched rows drop to 60 % while one phase is re-recorded. They
-   stay in place: evidence state never reorders phases. */
-.sp__card[data-dim] {
+.sp__step[data-dim] {
   opacity: 0.6;
 }
 
-.sp__cardSummary {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 58px;
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  color: inherit;
-}
-
-.sp__cardSummary:focus-visible {
-  outline: none;
-  box-shadow: var(--effect-focus-ring);
-  border-radius: 10px;
-}
-
-/* Phase Index 33:55 — 28px pill. Tone is the second axis: Completed 33:76 goes
-   green, Re-recording 33:85 goes red. */
 .sp__index {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: none;
-  width: 28px;
-  height: 28px;
-  border-radius: 999px;
-  background: #f1f2f4;
-  color: var(--color-text-status);
+  width: 26px;
+  height: 26px;
+  margin-top: 11px;
+  border-radius: 50%;
+  background: var(--color-action-primary);
+  color: var(--color-text-inverse);
   font-size: 12px;
   font-weight: 600;
-  line-height: 17px;
 }
 
-.sp__card[data-tone="completed"] .sp__index {
-  background: #eaf9f1;
-  color: var(--color-success-text);
+.sp__step[data-tone="re-recording"] .sp__index {
+  background: var(--color-record-text);
 }
 
-.sp__card[data-tone="re-recording"] .sp__index {
-  background: var(--color-record-surface);
-  color: var(--color-record-text);
-}
-
-/* Evidence Thumbnail 33:57 — 64x44. This is the plain frame inside the card,
-   not component set 35:95, which is a different 160x100 thing. */
-.sp__thumb {
-  position: relative;
-  flex: none;
-  width: 64px;
-  height: 44px;
-  overflow: hidden;
-  border: 1px solid var(--color-border-subtle);
-  border-radius: 8px;
-  background: linear-gradient(to right, #edf2fa, #d1dbeb);
-}
-
-.sp__thumb img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-/* Thumbnail Window 33:58 — 48x28 at (7,7). */
-.sp__thumbWindow {
-  position: absolute;
-  top: 7px;
-  left: 7px;
-  width: 48px;
-  height: 28px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.74);
-}
-
-.sp__copy {
+.sp__card {
   display: flex;
-  flex: 1 1 0;
-  min-width: 0;
   flex-direction: column;
-  gap: 3px;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--color-border-card);
+  border-radius: 14px;
+  background: var(--color-surface-default);
 }
 
-.sp__cardTitle {
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 18px;
-  color: var(--color-text-primary);
-  overflow-wrap: anywhere;
+.sp__step[data-tone="re-recording"] .sp__card {
+  border-color: var(--color-record);
+  background: #fff8f8;
+}
+
+.sp__step[data-over] .sp__card {
+  outline: 2px dashed var(--color-action-primary);
+  outline-offset: 2px;
 }
 
 .sp__cardMeta {
-  font-size: 11px;
-  font-weight: 400;
-  line-height: 16px;
-  color: var(--color-text-meta);
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--color-text-status);
 }
 
+/* A step name looks like a field before anyone touches it. */
+.sp__titleField,
 .sp__rename {
   width: 100%;
-  padding: 1px 6px;
-  border: 1px solid var(--color-action-primary);
-  border-radius: 7px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-control);
   background: var(--color-surface-default);
-  font: 600 13px/18px var(--font-sans);
+  font: 600 15px/21px var(--font-sans);
   color: var(--color-text-primary);
+  text-align: left;
 }
 
+.sp__titleField {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: text;
+  transition: border-color var(--motion-fast) ease;
+}
+
+.sp__titleField > svg {
+  flex: none;
+  color: var(--color-text-status);
+}
+
+.sp__titleField:hover:not(:disabled) {
+  border-color: var(--color-action-primary);
+}
+
+.sp__titleField:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.sp__cardTitle {
+  overflow-wrap: anywhere;
+}
+
+.sp__titleField:focus-visible,
 .sp__rename:focus-visible {
   outline: none;
+  border-color: var(--color-action-primary);
   box-shadow: var(--effect-focus-ring);
 }
 
-/* Actions 33:71 — h36, gap 8. */
-.sp__actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 36px;
-}
+/* ---------- small buttons ---------- */
 
 .sp__act {
-  padding: 7px 12px;
-  border: 1px solid var(--color-border-subtle);
+  min-height: 32px;
+  padding: 6px 12px;
+  border: 1px solid var(--color-border-default);
   border-radius: 9px;
   background: var(--color-surface-default);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 17px;
+  font: 500 12px/18px var(--font-sans);
   color: var(--color-text-primary);
   cursor: pointer;
-  transition:
-    background var(--motion-fast) ease,
-    border-color var(--motion-fast) ease;
+  transition: background var(--motion-fast) ease;
 }
 
-.sp__act--alt {
-  background: #f4f5f7;
-}
-
-.sp__act:hover {
+.sp__act:hover:not(:disabled),
+.sp__act[aria-pressed="true"] {
   background: var(--color-action-pressed);
 }
 
-.sp__act:active {
-  background: var(--color-action-pressed);
-  border-color: var(--color-border-strong);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.12);
+.sp__textBtn,
+.sp__deleteLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: 500 12px/18px var(--font-sans);
+  color: var(--color-text-status);
+  cursor: pointer;
 }
 
-.sp__act:focus-visible {
+.sp__textBtn:hover:not(:disabled) {
+  color: var(--color-text-primary);
+}
+
+.sp__deleteLink {
+  text-decoration: underline;
+}
+
+.sp__deleteLink:hover:not(:disabled) {
+  color: var(--color-danger);
+}
+
+.sp__act:disabled,
+.sp__textBtn:disabled,
+.sp__deleteLink:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.sp__act:focus-visible,
+.sp__textBtn:focus-visible,
+.sp__deleteLink:focus-visible,
+.sp__gridRemove:focus-visible,
+.sp__chipRemove:focus-visible {
   outline: none;
   box-shadow: var(--effect-focus-ring);
+  border-radius: 6px;
 }
 
-/* Outcome notice — 147:383 (error) and 148:407 (success). It sits in the list
-   under the last card, so it scrolls with the phases it refers to. */
-.sp__banner {
+.sp__stepFoot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--color-border-divider);
+}
+
+.sp__stepTools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* ---------- moving pictures ---------- */
+
+.sp__moveBar {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
-  padding: 11px 12px;
+  margin-bottom: -6px;
+}
+
+.sp__moveBar[data-editing] {
+  position: sticky;
+  top: -20px;
+  z-index: 2;
+  padding: 8px 10px;
+  border: 1px solid var(--color-action-primary);
+  border-radius: 12px;
+  background: var(--color-surface-default);
+}
+
+.sp__moveCount {
+  margin-right: auto;
+  font-size: 12px;
+  color: var(--color-text-status);
+}
+
+.sp__moveSelect {
+  min-height: 32px;
+  font: inherit;
+  font-size: 12px;
+}
+
+.sp__moveNote:empty {
+  position: absolute;
+}
+
+/* ---------- pictures ---------- */
+
+.sp__thumbGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.sp__gridItem {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sp__gridItem img {
+  -webkit-user-drag: none;
+}
+
+.sp__gridFrame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border-radius: 8px;
+}
+
+.sp__gridFrame > button {
+  width: 100%;
+  height: 100%;
+}
+
+.sp__gridTick {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 1;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  cursor: pointer;
+}
+
+.sp__gridItem[data-ticked] .sp__gridFrame {
+  outline: 2px solid var(--color-action-primary);
+}
+
+.sp__gridMeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--color-text-status);
+}
+
+.sp__gridCaption {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.sp__gridRemove {
+  flex: none;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.sp__gridRemove:hover:not(:disabled) {
+  color: var(--color-danger);
+}
+
+.sp__gridRemove:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* ---------- button names ---------- */
+
+.sp__stepLabels,
+.sp__otherLabels {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-border-divider);
+}
+
+.sp__otherLabels {
+  padding: 12px 14px;
+  border: 1px solid var(--color-border-card);
+  border-radius: 14px;
+}
+
+.sp__labelsTitle {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.sp__labelsNote {
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-text-status);
+}
+
+.sp__labelChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sp__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 4px 2px 10px;
+  border-radius: 999px;
+  background: var(--color-surface-subtle);
+  font-size: 12px;
+}
+
+.sp__chipText {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.sp__chipRemove {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  font-size: 15px;
+  line-height: 1;
+  color: var(--color-text-status);
+  cursor: pointer;
+}
+
+.sp__chipRemove:hover:not(:disabled) {
+  background: var(--color-action-pressed);
+  color: var(--color-danger);
+}
+
+/* ---------- notices ---------- */
+
+.sp__banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px 14px;
   border: 1px solid transparent;
   border-radius: 12px;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 17px;
+  background: var(--color-surface-subtle);
+}
+
+.sp__banner > svg {
+  flex: none;
+  margin-top: 3px;
 }
 
 .sp__banner[data-tone="error"] {
   border-color: #ffc9cc;
   background: var(--color-record-surface);
-  color: var(--color-record-text);
+  color: var(--color-danger);
 }
 
 .sp__banner[data-tone="success"] {
   border-color: #b8ebd1;
-  background: #eaf9f1;
+  background: var(--color-success-surface);
   color: var(--color-success-text);
 }
 
-/* ---------- Fixed Footer 36:120 — h100 ---------- */
+/* ---------- confirm and sent ---------- */
+
+.sp__confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border: 2px solid var(--color-action-primary);
+  border-radius: 14px;
+}
+
+.sp__confirmTitle {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.sp__confirmText,
+.sp__consent {
+  margin: 0;
+}
+
+.sp__sendList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding-left: 18px;
+}
+
+.sp__consent {
+  font-weight: 600;
+}
+
+.sp__confirmActions,
+.sp__failedActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.sp__sentCard {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid #b8ebd1;
+  border-radius: 14px;
+  background: var(--color-success-surface);
+}
+
+.sp__sentTitle {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 24px;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- footer ---------- */
 
 .sp__foot {
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  min-height: 100px;
-  padding: 12px 20px 14px;
+  gap: 8px;
+  padding: 10px 20px 16px;
   border-top: 1px solid var(--color-border-divider);
-  background: rgba(255, 255, 255, 0.86);
-  /* Figma blur 12; its background-blur radius runs about twice the CSS one. */
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
+  background: var(--color-surface-default);
 }
 
 .sp__summary {
@@ -411,20 +797,20 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 18px;
-  font-size: 11px;
-  line-height: 16px;
+  min-height: 24px;
+  font-size: 12px;
+  line-height: 17px;
 }
 
 .sp__summaryLeft {
-  color: var(--color-text-meta);
+  color: var(--color-text-status);
 }
 
 .sp__status {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .sp__status[data-tone="neutral"] {
@@ -433,14 +819,11 @@ body {
 .sp__status[data-tone="good"] {
   color: var(--color-success-text);
 }
-/* 195:5 — Failed is not colour alone: the status carries an icon and the note
-   below the action says what went wrong. */
+/* 195:5 — Failed is not colour alone: the status carries an icon. */
 .sp__status[data-tone="bad"] {
   color: var(--color-danger);
 }
 
-/* Send Progress 285:2599 — 380x4 at 20,40 inside the footer, which is exactly
-   where the summary row and the 10px gap put it. */
 .sp__progress {
   height: 4px;
   border-radius: 999px;
@@ -466,22 +849,19 @@ body {
   }
 }
 
-/* Send Action 36:127 — h42, radius 11. */
 .sp__send {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
   width: 100%;
-  height: 42px;
+  height: 44px;
   flex: none;
   border: 0;
   border-radius: 11px;
   background: var(--color-action-primary);
   color: var(--color-text-inverse);
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 18px;
+  font: 600 14px/20px var(--font-sans);
   cursor: pointer;
   transition:
     background var(--motion-fast) ease,
@@ -494,7 +874,6 @@ body {
 
 .sp__send:active:not(:disabled) {
   background: #0c0e10;
-  box-shadow: inset 0 1.5px 3px rgba(0, 0, 0, 0.55);
 }
 
 .sp__send:focus-visible {
@@ -502,87 +881,21 @@ body {
   box-shadow: var(--effect-focus-ring);
 }
 
-/* Reviewing 36:53 — the action is present but unavailable, at 42 %. */
 .sp__send:disabled {
   opacity: 0.42;
   cursor: default;
 }
 
-/* Sending 36:172 — a lighter fill at 68 %, still clearly a button. */
 .sp__send[data-busy] {
   background: #59606a;
   opacity: 0.68;
 }
 
-/* ---------- start screen ---------- */
-
-.sp__label {
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 16px;
-  color: var(--color-text-status);
-}
-
-.sp__input {
-  height: 36px;
-  padding: 0 12px;
-  border: 1px solid var(--color-border-default);
-  border-radius: 10px;
-  background: var(--color-surface-default);
-  font: 400 13px/18px var(--font-sans);
-  color: var(--color-text-primary);
-}
-
-.sp__input:focus-visible {
-  outline: none;
-  border-color: var(--color-action-primary);
-  box-shadow: var(--effect-focus-ring);
-}
-
-.sp__note {
-  margin: 0;
-  font-size: 11px;
-  line-height: 16px;
-  color: var(--color-text-meta);
-}
-
-.sp__error {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  font-size: 11px;
-  line-height: 16px;
-  color: var(--color-danger);
-}
-
-/* ---------- 195:5 fallbacks ---------- */
-
-@media (prefers-reduced-transparency: reduce) {
-  .sp,
-  .sp__head,
-  .sp__foot {
-    background: var(--color-surface-default);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-  .sp__card {
-    background: #fafafb;
-  }
-  .sp__card[data-selected] {
-    background: var(--color-surface-default);
-  }
-  .sp__card[data-tone="re-recording"] {
-    background: #fff8f8;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .sp__card,
+  .sp__step,
   .sp__act,
-  .sp__send,
-  .sp__switchTrack,
-  .sp__switchThumb {
+  .sp__titleField,
+  .sp__send {
     transition-duration: 1ms;
   }
   .sp__progressBar {
@@ -591,326 +904,3 @@ body {
     opacity: 0.5;
   }
 }
-
-/* Saved redaction mask 150:1411 — sits over the thumbnail once a redaction has
-   been written into the evidence. Opaque on purpose: it represents the file,
-   not a preview of one. */
-.sp__thumbMask {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 32px;
-  height: 10px;
-  transform: translate(-50%, -50%);
-  border-radius: 2px;
-  background: #14171c;
-}
-
-/* Redacted evidence label 150:1412 */
-.sp__redacted {
-  position: absolute;
-  top: 10px;
-  right: 12px;
-  font-size: 9px;
-  font-weight: 500;
-  line-height: 11px;
-  color: #292e36;
-}
-
-/* Reviewing 36:53 — says what unlocks the disabled action, so the state is not
-   a dead end. */
-.sp__footHint {
-  margin: 0;
-  font-size: 11px;
-  line-height: 16px;
-  color: var(--color-text-meta);
-}
-
-/* ---------- Review control centre ---------- */
-
-.sp__body--review {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.sp__reviewSection {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.sp__countsRow {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  font-size: 11px;
-  color: var(--color-text-meta);
-}
-
-.sp__sites {
-  overflow-wrap: anywhere;
-}
-
-.sp__reviewCard {
-  gap: 10px;
-}
-
-.sp__reviewStepHead {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.sp__thumbGrid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.sp__gridItem {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-
-.sp__gridFrame {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 16 / 10;
-  overflow: hidden;
-  border-radius: 8px;
-}
-
-.sp__gridFrame > button {
-  width: 100%;
-  height: 100%;
-}
-
-.sp__gridMeta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  font-size: 11px;
-  color: var(--color-text-meta);
-}
-
-.sp__gridCaption {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.sp__gridRemove {
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  font-size: 11px;
-  color: var(--color-text-meta);
-  cursor: pointer;
-  text-decoration: underline;
-}
-
-.sp__gridRemove:hover:not(:disabled) {
-  color: var(--color-danger);
-}
-
-.sp__gridRemove:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.sp__stepLabels,
-.sp__otherLabels {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding-top: 8px;
-  border-top: 1px solid var(--color-border-divider);
-}
-
-.sp__otherLabels {
-  padding: 10px 12px;
-  border: 1px solid var(--color-border-card);
-  border-radius: 12px;
-  background: rgba(250, 250, 251, 0.94);
-}
-
-.sp__labelsTitle {
-  margin: 0;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--color-text-primary);
-}
-
-.sp__labelsNote {
-  margin: 0;
-  font-size: 11px;
-  color: var(--color-text-meta);
-}
-
-.sp__labelChips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 4px 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.sp__chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 100%;
-  padding: 3px 6px 3px 8px;
-  border: 1px solid var(--color-border-subtle);
-  border-radius: 999px;
-  background: var(--color-surface-default);
-  font-size: 11px;
-  color: var(--color-text-primary);
-}
-
-.sp__chipText {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.sp__chipRemove {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  font-size: 13px;
-  line-height: 1;
-  color: var(--color-text-meta);
-  cursor: pointer;
-}
-
-.sp__chipRemove:hover:not(:disabled) {
-  background: var(--color-action-pressed);
-  color: var(--color-danger);
-}
-
-.sp__confirm {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px;
-  border: 1.5px solid var(--color-action-primary);
-  border-radius: 12px;
-  background: var(--color-surface-default);
-}
-
-.sp__confirmTitle {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--color-text-primary);
-}
-
-.sp__confirmText,
-.sp__consent {
-  margin: 0;
-  font-size: 11px;
-  line-height: 16px;
-  color: var(--color-text-meta);
-}
-
-.sp__consent {
-  font-weight: 500;
-  color: var(--color-text-primary);
-}
-
-.sp__confirmActions,
-.sp__failedActions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.sp__deleteLink {
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  font-size: 11px;
-  color: var(--color-text-meta);
-  cursor: pointer;
-  text-decoration: underline;
-}
-
-.sp__deleteLink:hover:not(:disabled) {
-  color: var(--color-danger);
-}
-
-.sp__deleteLink:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.sp__sentCard {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 14px;
-  border: 1px solid #b8ebd1;
-  border-radius: 12px;
-  background: #eaf9f1;
-}
-
-.sp__sentTitle {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--color-text-primary);
-}
-
-.sp__reviewCard[data-over] { outline: 2px dashed currentColor; outline-offset: 2px; }
-.sp__gridItem img { -webkit-user-drag: none; }
-.sp__iconBtn {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  padding: 0;
-  border: 1px solid var(--color-border-subtle);
-  border-radius: 8px;
-  background: var(--color-surface-default);
-  color: var(--color-text-primary);
-  cursor: pointer;
-}
-.sp__iconBtn:hover:not(:disabled),
-.sp__iconBtn[aria-pressed="true"] { background: var(--color-action-pressed); }
-.sp__iconBtn:focus-visible { outline: none; box-shadow: var(--effect-focus-ring); }
-.sp__iconBtn:disabled { opacity: 0.5; cursor: default; }
-.sp__moveBar { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
-.sp__moveBar[data-editing] {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  padding: 6px 8px;
-  border: 1px solid var(--color-border-card);
-  border-radius: 10px;
-  background: var(--color-surface-default);
-}
-.sp__moveCount { margin-right: auto; font-size: 11px; color: var(--color-text-meta); }
-.sp__moveSelect { font: inherit; font-size: 11px; }
-.sp__gridTick { position: absolute; top: 6px; left: 6px; z-index: 1; width: 18px; height: 18px; margin: 0; cursor: pointer; }
-.sp__gridItem[data-ticked] .sp__gridFrame { outline: 2px solid var(--color-action-primary); }
-.sp__moveNote:empty { position: absolute; }
-.sp__stepTools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-.sp__banner > svg, .sp__banner > button { flex: none; white-space: nowrap; }
