@@ -99,20 +99,6 @@ describe("runSendFlow", () => {
     expect(states[1]).toEqual(result);
   });
 
-  it("adds the draft id to the library link when the back end returns one", async () => {
-    const openTab = vi.fn(async () => undefined);
-    await runSendFlow({
-      expectedSessionId: "sess-99",
-      getCleanedSession: async () => sampleSession,
-      clearSessionsAfterUpload: async () => undefined,
-      saveState: async () => undefined,
-      upload: async () => ({ ok: true, recordingId: "rec-7", draftId: "d 1" }),
-      openTab,
-      dashboardUrl: "http://localhost:5173",
-    });
-    expect(openTab).toHaveBeenCalledWith("http://localhost:5173/library?recording=rec-7&draft=d%201");
-  });
-
   it("refuses upload when expectedSessionId does not match cleaned session id", async () => {
     const states: SendState[] = [];
     const upload = vi.fn(async () => ({ ok: true as const, recordingId: "unused" }));

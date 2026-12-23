@@ -729,6 +729,7 @@
 
 .to-context-hint {
   position: fixed;
+  pointer-events: none;
   left: 24px;
   bottom: 24px;
   z-index: 2147483647;

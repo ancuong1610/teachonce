@@ -29,9 +29,8 @@ export interface SendFlowDeps {
  * 3. Verify `cleaned.review?.approved === true` (refuse unapproved).
  * 4. Persist `sending` state with `sessionId`.
  * 5. Upload to the back end.
- * 6. On success: delete raw & cleaned sessions, open the workflow library with
- *    `?recording=<recordingId>` (plus `&draft=<draftId>` when the back end
- *    already made one), and persist `sent`.
+ * 6. On success: delete raw & cleaned sessions, open dashboard with
+ *    `?recording=<recordingId>` only, and persist `sent`.
  * 7. On failure: do NOT download automatically; persist `failed` with reason
  *    and keep raw & cleaned recordings available for retry or manual download.
  */
@@ -101,9 +100,7 @@ export async function runSendFlow(deps: SendFlowDeps): Promise<SendState> {
   }
 
   if (uploaded.ok) {
-    const handoffUrl = `${deps.dashboardUrl.replace(/\/+$/, "")}/library?recording=${encodeURIComponent(uploaded.recordingId)}${
-      uploaded.draftId ? `&draft=${encodeURIComponent(uploaded.draftId)}` : ""
-    }`;
+    const handoffUrl = `${deps.dashboardUrl.replace(/\/+$/, "")}/library?recording=${encodeURIComponent(uploaded.recordingId)}`;
     try {
       await deps.clearSessionsAfterUpload(session.id);
     } catch {

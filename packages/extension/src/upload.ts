@@ -22,7 +22,7 @@ export function hasApprovedReview(session: RecordedSession | undefined): boolean
 }
 
 export type UploadResult =
-  | { ok: true; recordingId: string; draftId?: string }
+  | { ok: true; recordingId: string }
   | {
       ok: false;
       reason: UploadFailureReason;
@@ -164,12 +164,7 @@ export async function uploadRecording({
       };
     }
 
-    const draftId = (body as { draftId?: unknown }).draftId;
-    return {
-      ok: true,
-      recordingId,
-      ...(typeof draftId === "string" && draftId ? { draftId } : {}),
-    };
+    return { ok: true, recordingId };
   } finally {
     clearTimeout(timer);
   }
