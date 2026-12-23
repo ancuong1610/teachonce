@@ -10,8 +10,10 @@ import styles from "./Drafts.module.css";
 import { acknowledgeRun, getRun, startRun, type RunRecord } from "./runsApi";
 import { usePoll } from "./usePoll";
 
-const RUN_SENTENCE =
+const RUN_SENTENCE_EXCEL =
   "This adds rows to your Excel file, marks the emails as handled and sends you a summary email.";
+const RUN_SENTENCE_SHEETS =
+  "This adds rows to your Google Sheet, marks the emails as handled and sends you a summary email.";
 
 function formatCounts(run: RunRecord): string {
   if (!run.counts) return "Run finished.";
@@ -25,6 +27,7 @@ function formatCounts(run: RunRecord): string {
 export interface RunItSectionProps {
   draftId: string;
   revision: number;
+  spreadsheetApp?: "excel" | "sheets";
   activeRunId?: string | null;
   needsReviewRun?: RunRecord | null;
   onRunStarted?: () => void;
@@ -36,6 +39,7 @@ export interface RunItSectionProps {
 export function RunItSection({
   draftId,
   revision,
+  spreadsheetApp = "excel",
   activeRunId = null,
   needsReviewRun = null,
   onRunStarted,
@@ -252,7 +256,9 @@ export function RunItSection({
         Run it
       </h2>
       <Surface padding="lg" className={styles.card}>
-        <p className={styles.body}>{RUN_SENTENCE}</p>
+        <p className={styles.body}>
+          {spreadsheetApp === "sheets" ? RUN_SENTENCE_SHEETS : RUN_SENTENCE_EXCEL}
+        </p>
         {problem && (
           <p role="alert" className={styles.problem}>
             <Icon name="info" size={16} />

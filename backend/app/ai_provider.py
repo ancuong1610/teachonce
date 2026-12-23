@@ -34,6 +34,11 @@ from app.trial_runner import (
 )
 
 DEFAULT_TASK = "gmail-to-excel"
+SHEETS_TASK = "gmail-invoices-to-sheets"
+
+
+def default_task() -> str:
+    return SHEETS_TASK if settings.spreadsheet == "sheets" else DEFAULT_TASK
 
 PROVIDER_ERROR_CODE = "provider_error"
 PROVIDER_ERROR_MESSAGE = "Draft processing failed. Please try again."
@@ -180,22 +185,36 @@ _DISABLED_STEP_SUMMARY = "Happens after you approve."
 
 _TRIAL_NO_EMAILS_MESSAGE = "No matching emails were found. Nothing was written."
 _TRIAL_SUCCESS_MESSAGE = "Trial finished. Check the test workbook to confirm the added rows."
+_TRIAL_SUCCESS_MESSAGE_SHEETS = (
+    "Trial finished. Check the test Google Sheet to confirm the added rows."
+)
 _TRIAL_AUTH_EXPIRED_MESSAGE = "Sign-in expired. Reconnect your account and try again."
 _TRIAL_NOT_FOUND_MESSAGE = "The test workbook or worksheet could not be found."
+_TRIAL_NOT_FOUND_MESSAGE_SHEETS = "The test Google Sheet or tab could not be found."
 _TRIAL_TIMEOUT_MESSAGE = "Some rows may have been written. Check the test file."
 _TRIAL_UNCONFIRMED_MESSAGE = "We could not confirm the trial. Check the test file."
 _TRIAL_FAILED_MESSAGE = "The trial could not finish. Check the test file before trying again."
 
 
 def _read_trial_settings() -> dict[str, str]:
-    values = {
-        "container": settings.trial_container_name.strip(),
-        "gmailCredentialId": settings.trial_gmail_credential_id.strip(),
-        "excelCredentialId": settings.trial_excel_credential_id.strip(),
-        "workbookId": settings.trial_workbook_id.strip(),
-        "worksheetId": settings.trial_worksheet_id.strip(),
-        "labelId": settings.trial_label_id.strip(),
-    }
+    if settings.spreadsheet == "sheets":
+        values = {
+            "container": settings.trial_container_name.strip(),
+            "gmailCredentialId": settings.trial_gmail_credential_id.strip(),
+            "sheetsCredentialId": settings.trial_sheets_credential_id.strip(),
+            "spreadsheetId": settings.trial_spreadsheet_id.strip(),
+            "sheetName": settings.trial_sheet_name.strip(),
+            "labelId": settings.trial_label_id.strip(),
+        }
+    else:
+        values = {
+            "container": settings.trial_container_name.strip(),
+            "gmailCredentialId": settings.trial_gmail_credential_id.strip(),
+            "excelCredentialId": settings.trial_excel_credential_id.strip(),
+            "workbookId": settings.trial_workbook_id.strip(),
+            "worksheetId": settings.trial_worksheet_id.strip(),
+            "labelId": settings.trial_label_id.strip(),
+        }
     if any(not value for value in values.values()):
         raise TrialNotConfiguredError("Trial settings are incomplete.")
     return values
@@ -216,7 +235,10 @@ def _step_capabilities(ai_result: Any) -> dict[str, str]:
 def _map_execution_to_trial_result(
     ai_result: Any,
     execution: TrialExecutionResult,
+    *,
+    spreadsheet: str = "excel",
 ) -> TrialResult:
+    is_sheets = spreadsheet == "sheets"
     finished_at = datetime.now(UTC).isoformat()
     capabilities = _step_capabilities(ai_result)
     steps: list[TrialStep] = []
@@ -254,6 +276,14 @@ def _map_execution_to_trial_result(
                         summary="Added rows to the test workbook.",
                     )
                 )
+            elif cap == "google_sheets.append_rows":
+                steps.append(
+                    TrialStep(
+                        id=step.id,
+                        status="succeeded",
+                        summary="Added rows to the test Google Sheet.",
+                    )
+                )
             else:
                 steps.append(TrialStep(id=step.id, status="succeeded", summary="Done."))
         return TrialResult(
@@ -261,7 +291,7 @@ def _map_execution_to_trial_result(
             finishedAt=finished_at,
             steps=steps,
             rowsWritten=max(0, execution.rows_written),
-            message=_TRIAL_SUCCESS_MESSAGE,
+            message=_TRIAL_SUCCESS_MESSAGE_SHEETS if is_sheets else _TRIAL_SUCCESS_MESSAGE,
         )
 
     if execution.status == "timeout":
@@ -284,7 +314,7 @@ def _map_execution_to_trial_result(
     if execution.error_category == "auth_expired":
         message = _TRIAL_AUTH_EXPIRED_MESSAGE
     elif execution.error_category == "not_found":
-        message = _TRIAL_NOT_FOUND_MESSAGE
+        message = _TRIAL_NOT_FOUND_MESSAGE_SHEETS if is_sheets else _TRIAL_NOT_FOUND_MESSAGE
     elif execution.unconfirmed:
         message = _TRIAL_UNCONFIRMED_MESSAGE
     else:
@@ -295,6 +325,8 @@ def _map_execution_to_trial_result(
         if execution.failed_node_type == "gmail"
         else "microsoft_excel.append_rows"
         if execution.failed_node_type == "excel"
+        else "google_sheets.append_rows"
+        if execution.failed_node_type == "sheets"
         else None
     )
     seen_failure = False
@@ -364,7 +396,7 @@ class AiDraftProvider:
     def __init__(
         self,
         *,
-        task: str = DEFAULT_TASK,
+        task: str | None = None,
         dependencies: Any | None = None,
         trial_runner: CommandRunner | None = None,
     ) -> None:
@@ -375,7 +407,7 @@ class AiDraftProvider:
     def _deps(self, drafting: Any) -> Any:
         if self._dependencies is not None:
             return self._dependencies
-        return _get_dependencies(drafting, self._task)
+        return _get_dependencies(drafting, self._task or default_task())
 
     def create_draft(self, packet: dict[str, Any], *, draft_id: str) -> DraftResult:
         drafting = _import_drafting()
@@ -445,19 +477,30 @@ class AiDraftProvider:
         deps = self._deps(drafting)
         restored = self._restore_ai_draft(drafting, state)
 
+        mode = settings.spreadsheet
+        is_sheets = mode == "sheets"
         draft_id = str(restored.workflow_draft.draft_id)
         confirm_payload = {
             "confirmed": bool(confirmation.get("confirmed")),
             "actorId": confirmation.get("actorId") or "teachonce-user",
             "confirmedAt": confirmation.get("confirmedAt") or datetime.now(UTC).isoformat(),
         }
-        setup_ids = {
-            "gmailCredentialId": trial_cfg["gmailCredentialId"],
-            "excelCredentialId": trial_cfg["excelCredentialId"],
-            "workbookId": trial_cfg["workbookId"],
-            "worksheetId": trial_cfg["worksheetId"],
-            "labelId": trial_cfg["labelId"],
-        }
+        if is_sheets:
+            setup_ids = {
+                "gmailCredentialId": trial_cfg["gmailCredentialId"],
+                "sheetsCredentialId": trial_cfg["sheetsCredentialId"],
+                "spreadsheetId": trial_cfg["spreadsheetId"],
+                "sheetName": trial_cfg["sheetName"],
+                "labelId": trial_cfg["labelId"],
+            }
+        else:
+            setup_ids = {
+                "gmailCredentialId": trial_cfg["gmailCredentialId"],
+                "excelCredentialId": trial_cfg["excelCredentialId"],
+                "workbookId": trial_cfg["workbookId"],
+                "worksheetId": trial_cfg["worksheetId"],
+                "labelId": trial_cfg["labelId"],
+            }
         try:
             validate_container_name(trial_cfg["container"])
             compiled = drafting.build_trial_workflow(
@@ -472,23 +515,37 @@ class AiDraftProvider:
                 workflow_id=trial_workflow_id(draft_id),
                 timezone=settings.trial_timezone,
             )
-            execution = run_trial_workflow(
-                prepared,
-                container=trial_cfg["container"],
-                draft_id=draft_id,
-                expected_workbook_id=trial_cfg["workbookId"],
-                expected_worksheet_id=trial_cfg["worksheetId"],
-                expected_gmail_credential_id=trial_cfg["gmailCredentialId"],
-                expected_excel_credential_id=trial_cfg["excelCredentialId"],
-                timeout_seconds=settings.trial_timeout_seconds,
-                runner=self._trial_runner,
-            )
+            if is_sheets:
+                execution = run_trial_workflow(
+                    prepared,
+                    container=trial_cfg["container"],
+                    draft_id=draft_id,
+                    spreadsheet="sheets",
+                    expected_spreadsheet_id=trial_cfg["spreadsheetId"],
+                    expected_sheet_name=trial_cfg["sheetName"],
+                    expected_gmail_credential_id=trial_cfg["gmailCredentialId"],
+                    expected_sheets_credential_id=trial_cfg["sheetsCredentialId"],
+                    timeout_seconds=settings.trial_timeout_seconds,
+                    runner=self._trial_runner,
+                )
+            else:
+                execution = run_trial_workflow(
+                    prepared,
+                    container=trial_cfg["container"],
+                    draft_id=draft_id,
+                    expected_workbook_id=trial_cfg["workbookId"],
+                    expected_worksheet_id=trial_cfg["worksheetId"],
+                    expected_gmail_credential_id=trial_cfg["gmailCredentialId"],
+                    expected_excel_credential_id=trial_cfg["excelCredentialId"],
+                    timeout_seconds=settings.trial_timeout_seconds,
+                    runner=self._trial_runner,
+                )
         except TrialSafetyError:
             execution = TrialExecutionResult(status="failed", error_category="other")
         except drafting.DraftingError as exc:
             raise _map_drafting_error(exc) from None
 
-        trial_result = _map_execution_to_trial_result(restored, execution)
+        trial_result = _map_execution_to_trial_result(restored, execution, spreadsheet=mode)
         verified = {}
         if execution.status == "succeeded" and not execution.unconfirmed:
             if execution.gmail_count is not None:
@@ -496,9 +553,14 @@ class AiDraftProvider:
                     "gmail", trial_cfg["container"], trial_cfg["gmailCredentialId"],
                 )
             if execution.rows_written > 0:
-                verified["excel"] = connection_evidence(
-                    "excel", trial_cfg["container"], trial_cfg["excelCredentialId"],
-                )
+                if is_sheets:
+                    verified["sheets"] = connection_evidence(
+                        "sheets", trial_cfg["container"], trial_cfg["sheetsCredentialId"],
+                    )
+                else:
+                    verified["excel"] = connection_evidence(
+                        "excel", trial_cfg["container"], trial_cfg["excelCredentialId"],
+                    )
         return ProviderTrialResult(
             trialResult=trial_result, state=dict(state), verifiedConnections=verified,
         )

@@ -11,6 +11,7 @@ APPLICATIONS = {
     "mail.google.com",
     "gmail.google.com",
     "docs.google.com",
+    "sheets.google.com",
     "excel.cloud.microsoft",
     "excel.office.com",
     "office.live.com",

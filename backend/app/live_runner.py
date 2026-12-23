@@ -24,15 +24,20 @@ from app.trial_runner import (
     _EXCEL_CREDENTIAL_TYPE,
     _GMAIL_CREDENTIAL_TYPE,
     _MANUAL_TRIGGER_TYPE,
+    _SHEETS_CREDENTIAL_TYPE,
     _TIMEOUT_EXIT_CODES,
     _count_node_output_items,
     _extract_json_payload,
+    _has_allowed_sheets_params,
+    _has_auto_map_columns,
     _has_execute_failure_marker,
     _is_excel_append_node,
     _is_gmail_mark_node,
     _is_gmail_search_node,
     _is_gmail_send_node,
     _is_id_locator,
+    _is_name_locator,
+    _is_sheets_append_node,
     _node_error_objects,
     execute_workflow_in_container,
     validate_container_name,
@@ -58,6 +63,9 @@ _ALLOWED_SEARCH_PARAM_KEYS = frozenset({"resource", "operation", "filters", "lim
 _ALLOWED_MAP_PARAM_KEYS = frozenset({"mode", "includeOtherFields", "assignments"})
 _ALLOWED_EXCEL_APPEND_PARAM_KEYS = frozenset(
     {"resource", "operation", "dataMode", "workbook", "worksheet"}
+)
+_ALLOWED_SHEETS_APPEND_PARAM_KEYS = frozenset(
+    {"resource", "operation", "documentId", "sheetName", "columns", "options"}
 )
 _ALLOWED_LABEL_PARAM_KEYS = frozenset({"resource", "operation", "messageId", "labelIds"})
 _ALLOWED_SEND_PARAM_KEYS = frozenset(
@@ -91,7 +99,7 @@ class LiveExecutionResult:
     found: int = 0
     written: int = 0
     skipped: int = 0
-    verified_apps: tuple[Literal["gmail", "excel"], ...] = ()
+    verified_apps: tuple[Literal["gmail", "excel", "sheets"], ...] = ()
     error_code: Literal["run_busy", "run_failed", "run_outcome_unknown"] | None = None
 
 
@@ -284,12 +292,16 @@ def prepare_live_workflow(
 def validate_live_workflow(
     workflow: Mapping[str, Any],
     *,
-    expected_workbook_id: str,
-    expected_worksheet_id: str,
+    expected_workbook_id: str = "",
+    expected_worksheet_id: str = "",
     expected_gmail_credential_id: str,
-    expected_excel_credential_id: str,
+    expected_excel_credential_id: str = "",
     expected_label_id: str,
     expected_send_to: str,
+    spreadsheet: Literal["excel", "sheets"] = "excel",
+    expected_spreadsheet_id: str = "",
+    expected_sheet_name: str = "",
+    expected_sheets_credential_id: str = "",
 ) -> None:
     """Enforce the strict live-run allowlist immediately before n8n import."""
     if not isinstance(workflow, Mapping):
@@ -313,6 +325,7 @@ def validate_live_workflow(
 
     roles: dict[str, Mapping[str, Any]] = {}
     seen_names: set[str] = set()
+    target_role = "sheets" if spreadsheet == "sheets" else "excel"
 
     for node in nodes:
         if not isinstance(node, Mapping):
@@ -360,7 +373,7 @@ def validate_live_workflow(
             _validate_common_node_flags(node, check_retry=False)
             _validate_exact_credential(node, cred_type=None, expected_id=None)
             _validate_param_keys(params, _ALLOWED_MAP_PARAM_KEYS, "disallowed_map_parameter")
-        elif _is_excel_append_node(node):
+        elif spreadsheet == "excel" and _is_excel_append_node(node):
             role = "excel"
             _validate_node_keys(node, _CREDENTIAL_NODE_KEYS)
             _validate_common_node_flags(node, check_retry=True)
@@ -376,6 +389,28 @@ def validate_live_workflow(
                 raise LiveSafetyError("workbook_mismatch")
             if not _is_id_locator(params.get("worksheet"), expected_worksheet_id):
                 raise LiveSafetyError("worksheet_mismatch")
+        elif spreadsheet == "sheets" and _is_sheets_append_node(node):
+            role = "sheets"
+            _validate_node_keys(node, _CREDENTIAL_NODE_KEYS)
+            _validate_common_node_flags(node, check_retry=True)
+            _validate_exact_credential(
+                node,
+                cred_type=_SHEETS_CREDENTIAL_TYPE,
+                expected_id=expected_sheets_credential_id,
+            )
+            _validate_param_keys(
+                params, _ALLOWED_SHEETS_APPEND_PARAM_KEYS, "disallowed_sheets_parameter"
+            )
+            if not _has_allowed_sheets_params(params):
+                raise LiveSafetyError("disallowed_sheets_parameter")
+            if not _is_id_locator(
+                params.get("documentId"), expected_spreadsheet_id, exact_keys=True
+            ):
+                raise LiveSafetyError("spreadsheet_mismatch")
+            if not _is_name_locator(params.get("sheetName"), expected_sheet_name):
+                raise LiveSafetyError("sheet_name_mismatch")
+            if not _has_auto_map_columns(params):
+                raise LiveSafetyError("disallowed_sheets_parameter")
         elif _is_gmail_mark_node(node):
             role = "label"
             _validate_node_keys(node, _CREDENTIAL_NODE_KEYS)
@@ -412,7 +447,7 @@ def validate_live_workflow(
             raise LiveSafetyError("duplicate_node_role")
         roles[role] = node
 
-    if set(roles) != {"trigger", "search", "map", "excel", "label", "send"}:
+    if set(roles) != {"trigger", "search", "map", target_role, "label", "send"}:
         raise LiveSafetyError("missing_node_role")
 
     expected_edges = {
@@ -421,18 +456,24 @@ def validate_live_workflow(
             str(roles["map"]["name"]),
             str(roles["label"]["name"]),
         },
-        str(roles["map"]["name"]): {str(roles["excel"]["name"])},
+        str(roles["map"]["name"]): {str(roles[target_role]["name"])},
         str(roles["label"]["name"]): {str(roles["send"]["name"])},
     }
     _validate_exact_connections(workflow.get("connections"), expected_edges)
 
-    # n8n v1 executes the upper branch first, so map/Excel must sit strictly above label/send.
+    # n8n v1 executes the upper branch first, so map/spreadsheet must sit strictly above label/send.
     if _node_y_position(roles["map"]) >= _node_y_position(roles["label"]):
         raise LiveSafetyError("invalid_branch_order")
 
 
-def _find_role_names(workflow: Mapping[str, Any]) -> dict[str, str]:
+def _find_role_names(
+    workflow: Mapping[str, Any],
+    *,
+    spreadsheet: Literal["excel", "sheets"] = "excel",
+) -> dict[str, str]:
     names: dict[str, str] = {}
+    is_target = _is_sheets_append_node if spreadsheet == "sheets" else _is_excel_append_node
+    target_role = "sheets" if spreadsheet == "sheets" else "excel"
     for node in workflow.get("nodes", []):
         if not isinstance(node, Mapping) or not isinstance(node.get("name"), str):
             continue
@@ -443,8 +484,8 @@ def _find_role_names(workflow: Mapping[str, Any]) -> dict[str, str]:
             names["search"] = name
         elif node.get("type") == _SET_TYPE:
             names["map"] = name
-        elif _is_excel_append_node(node):
-            names["excel"] = name
+        elif is_target(node):
+            names[target_role] = name
         elif _is_gmail_mark_node(node):
             names["label"] = name
         elif _is_gmail_send_node(node):
@@ -468,8 +509,11 @@ def _single_run_output_count(run_data: Mapping[str, Any], node_name: str) -> int
 def parse_live_execution_result(
     workflow: Mapping[str, Any],
     docker_result: DockerExecutionResult,
+    *,
+    spreadsheet: Literal["excel", "sheets"] = "excel",
 ) -> LiveExecutionResult:
     """Interpret a live docker execution strictly: never guess success."""
+    target_role: Literal["excel", "sheets"] = "sheets" if spreadsheet == "sheets" else "excel"
     if docker_result.status == "lock_busy":
         return LiveExecutionResult(status="failed", error_code="run_busy")
     if docker_result.stage in ("setup", "import"):
@@ -490,10 +534,10 @@ def parse_live_execution_result(
     )
     logged_failure = _has_execute_failure_marker(stdout, stderr)
 
-    roles = _find_role_names(workflow)
+    roles = _find_role_names(workflow, spreadsheet=spreadsheet)
     search_name = roles.get("search", "")
     map_name = roles.get("map", "")
-    excel_name = roles.get("excel", "")
+    target_name = roles.get(target_role, "")
     label_name = roles.get("label", "")
     send_name = roles.get("send", "")
     trigger_name = roles.get("trigger", "")
@@ -512,7 +556,7 @@ def parse_live_execution_result(
         return LiveExecutionResult(status="unknown", error_code="run_outcome_unknown")
 
     found = _count_node_output_items(run_data, search_name) or 0
-    written = _count_node_output_items(run_data, excel_name) or 0
+    written = _count_node_output_items(run_data, target_name) or 0
     skipped = max(0, found - written)
     unknown = LiveExecutionResult(
         status="unknown", found=found, written=written, skipped=skipped,
@@ -582,7 +626,7 @@ def parse_live_execution_result(
         and search_count > 0
         and set(run_data) == set(roles.values())
         and _single_run_output_count(run_data, map_name) == search_count
-        and _single_run_output_count(run_data, excel_name) == search_count
+        and _single_run_output_count(run_data, target_name) == search_count
         and _single_run_output_count(run_data, label_name) == search_count
         and _single_run_output_count(run_data, send_name) == 1
     ):
@@ -591,7 +635,7 @@ def parse_live_execution_result(
             found=search_count,
             written=search_count,
             skipped=0,
-            verified_apps=("gmail", "excel"),
+            verified_apps=("gmail", target_role),
         )
 
     return unknown
@@ -601,12 +645,16 @@ def run_live_workflow(
     workflow: Mapping[str, Any],
     *,
     container: str,
-    expected_workbook_id: str,
-    expected_worksheet_id: str,
+    expected_workbook_id: str = "",
+    expected_worksheet_id: str = "",
     expected_gmail_credential_id: str,
-    expected_excel_credential_id: str,
+    expected_excel_credential_id: str = "",
     expected_label_id: str,
     expected_send_to: str,
+    spreadsheet: Literal["excel", "sheets"] = "excel",
+    expected_spreadsheet_id: str = "",
+    expected_sheet_name: str = "",
+    expected_sheets_credential_id: str = "",
     timeout_seconds: int = 300,
     lock_timeout_seconds: float | None = LIVE_LOCK_WAIT_SECONDS,
     runner: CommandRunner | None = None,
@@ -624,6 +672,10 @@ def run_live_workflow(
         expected_excel_credential_id=expected_excel_credential_id,
         expected_label_id=expected_label_id,
         expected_send_to=expected_send_to,
+        spreadsheet=spreadsheet,
+        expected_spreadsheet_id=expected_spreadsheet_id,
+        expected_sheet_name=expected_sheet_name,
+        expected_sheets_credential_id=expected_sheets_credential_id,
     )
     docker_result = execute_workflow_in_container(
         workflow,
@@ -634,7 +686,7 @@ def run_live_workflow(
         lock_timeout_seconds=lock_timeout_seconds,
         temp_prefix="teachonce-live",
     )
-    return parse_live_execution_result(workflow, docker_result)
+    return parse_live_execution_result(workflow, docker_result, spreadsheet=spreadsheet)
 
 
 def build_notification_workflow(

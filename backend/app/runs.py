@@ -19,9 +19,9 @@ from pymongo import DESCENDING, ReturnDocument, WriteConcern
 from pymongo.errors import DuplicateKeyError, PyMongoError
 
 from app.ai_provider import (
-    DEFAULT_TASK,
     _get_dependencies,
     _import_drafting,
+    default_task,
     extract_confirmed_send_to,
     restore_ai_draft,
 )
@@ -65,6 +65,21 @@ RUN_ERRORS = {
     "draft_changed": "The draft approval changed before the run could start.",
     "schedule_changed": "The schedule changed before the run could start.",
 }
+_RUN_ERRORS_SHEETS = {
+    **RUN_ERRORS,
+    "run_failed": "The run failed. Check the Google Sheet and mail before trying again.",
+    "run_outcome_unknown": (
+        "The run outcome could not be confirmed. Check the Google Sheet, mail and executor "
+        "before starting another run."
+    ),
+}
+
+
+def _run_error_message(code: str | None) -> str | None:
+    if code is None:
+        return None
+    table = _RUN_ERRORS_SHEETS if settings.spreadsheet == "sheets" else RUN_ERRORS
+    return table.get(code)
 ACKNOWLEDGE_MARGIN_MS = CONTAINER_KILL_GRACE_SECONDS * 1000
 COMPILE_BUDGET_SECONDS = 120
 _RUN_DEADLINE_AT_MS: ContextVar[int | None] = ContextVar("_RUN_DEADLINE_AT_MS", default=None)
@@ -111,14 +126,23 @@ class RunOutcome(ProviderStrictModel):
 class LiveRunSettings:
     container: str
     gmail_credential_id: str
-    excel_credential_id: str
-    workbook_id: str
-    worksheet_id: str
-    label_id: str
-    timeout_seconds: int
+    excel_credential_id: str = ""
+    workbook_id: str = ""
+    worksheet_id: str = ""
+    label_id: str = ""
+    timeout_seconds: int = 300
+    spreadsheet: Literal["excel", "sheets"] = "excel"
+    sheets_credential_id: str = ""
+    spreadsheet_id: str = ""
+    sheet_name: str = ""
 
     def evidence_for(self, app: ConnectionApp) -> str:
-        credential_id = self.gmail_credential_id if app == "gmail" else self.excel_credential_id
+        if app == "gmail":
+            credential_id = self.gmail_credential_id
+        elif app == "sheets":
+            credential_id = self.sheets_credential_id
+        else:
+            credential_id = self.excel_credential_id
         return connection_evidence(app, self.container, credential_id)
 
 
@@ -133,6 +157,28 @@ class LiveRunNotConfiguredError(RuntimeError):
 
 
 def _live_settings() -> LiveRunSettings:
+    if settings.spreadsheet == "sheets":
+        setup = LiveRunSettings(
+            container=settings.live_run_container_name.strip(),
+            gmail_credential_id=settings.live_run_gmail_credential_id.strip(),
+            label_id=settings.live_run_label_id.strip(),
+            timeout_seconds=settings.live_run_timeout_seconds,
+            spreadsheet="sheets",
+            sheets_credential_id=settings.live_run_sheets_credential_id.strip(),
+            spreadsheet_id=settings.live_run_spreadsheet_id.strip(),
+            sheet_name=settings.live_run_sheet_name.strip(),
+        )
+        if not settings.live_run_enabled or not all((
+            setup.container,
+            setup.gmail_credential_id,
+            setup.sheets_credential_id,
+            setup.spreadsheet_id,
+            setup.sheet_name,
+            setup.label_id,
+        )):
+            raise LiveRunNotConfiguredError()
+        return setup
+
     setup = LiveRunSettings(
         container=settings.live_run_container_name.strip(),
         gmail_credential_id=settings.live_run_gmail_credential_id.strip(),
@@ -141,6 +187,7 @@ def _live_settings() -> LiveRunSettings:
         worksheet_id=settings.live_run_worksheet_id.strip(),
         label_id=settings.live_run_label_id.strip(),
         timeout_seconds=settings.live_run_timeout_seconds,
+        spreadsheet="excel",
     )
     if not settings.live_run_enabled or not all((
         setup.container,
@@ -160,13 +207,22 @@ def _build_run_executor(
     drafting: Any,
     deps: Any,
 ) -> RunRunner:
-    setup_ids = {
-        "gmailCredentialId": setup.gmail_credential_id,
-        "excelCredentialId": setup.excel_credential_id,
-        "workbookId": setup.workbook_id,
-        "worksheetId": setup.worksheet_id,
-        "labelId": setup.label_id,
-    }
+    if setup.spreadsheet == "sheets":
+        setup_ids = {
+            "gmailCredentialId": setup.gmail_credential_id,
+            "sheetsCredentialId": setup.sheets_credential_id,
+            "spreadsheetId": setup.spreadsheet_id,
+            "sheetName": setup.sheet_name,
+            "labelId": setup.label_id,
+        }
+    else:
+        setup_ids = {
+            "gmailCredentialId": setup.gmail_credential_id,
+            "excelCredentialId": setup.excel_credential_id,
+            "workbookId": setup.workbook_id,
+            "worksheetId": setup.worksheet_id,
+            "labelId": setup.label_id,
+        }
 
     def execute(
         *,
@@ -209,18 +265,33 @@ def _build_run_executor(
             )
             if effective_deadline_ms is not None and effective_deadline_ms - _now_ms() < required_ms:
                 return RunOutcome(status="failed", error_code="run_failed")
-            result = run_live_workflow(
-                prepared,
-                container=setup.container,
-                expected_workbook_id=setup.workbook_id,
-                expected_worksheet_id=setup.worksheet_id,
-                expected_gmail_credential_id=setup.gmail_credential_id,
-                expected_excel_credential_id=setup.excel_credential_id,
-                expected_label_id=setup.label_id,
-                expected_send_to=send_to,
-                timeout_seconds=setup.timeout_seconds,
-                lock_timeout_seconds=LIVE_LOCK_WAIT_SECONDS,
-            )
+            if setup.spreadsheet == "sheets":
+                result = run_live_workflow(
+                    prepared,
+                    container=setup.container,
+                    spreadsheet="sheets",
+                    expected_spreadsheet_id=setup.spreadsheet_id,
+                    expected_sheet_name=setup.sheet_name,
+                    expected_gmail_credential_id=setup.gmail_credential_id,
+                    expected_sheets_credential_id=setup.sheets_credential_id,
+                    expected_label_id=setup.label_id,
+                    expected_send_to=send_to,
+                    timeout_seconds=setup.timeout_seconds,
+                    lock_timeout_seconds=LIVE_LOCK_WAIT_SECONDS,
+                )
+            else:
+                result = run_live_workflow(
+                    prepared,
+                    container=setup.container,
+                    expected_workbook_id=setup.workbook_id,
+                    expected_worksheet_id=setup.worksheet_id,
+                    expected_gmail_credential_id=setup.gmail_credential_id,
+                    expected_excel_credential_id=setup.excel_credential_id,
+                    expected_label_id=setup.label_id,
+                    expected_send_to=send_to,
+                    timeout_seconds=setup.timeout_seconds,
+                    lock_timeout_seconds=LIVE_LOCK_WAIT_SECONDS,
+                )
         except (DraftProviderError, TrialSafetyError):
             return RunOutcome(status="failed", error_code="run_failed")
         except drafting.DraftingError:
@@ -243,7 +314,7 @@ def get_run_runner(setup: LiveRunSettings) -> RunRunner:
     try:
         validate_container_name(setup.container)
         drafting = _import_drafting()
-        deps = _get_dependencies(drafting, DEFAULT_TASK)
+        deps = _get_dependencies(drafting, default_task())
     except (TrialSafetyError, ProviderNotConfiguredError, DraftProviderError):
         raise LiveRunNotConfiguredError() from None
     return _build_run_executor(setup, drafting, deps)
@@ -297,7 +368,7 @@ def _serialize_run(run: dict) -> dict:
     error_message = (
         run["errorMessage"]
         if code == "run_skipped" and isinstance(run.get("errorMessage"), str)
-        else RUN_ERRORS.get(code)
+        else _run_error_message(code)
     )
     payload: dict[str, Any] = {
         "runId": run["_id"],
@@ -694,10 +765,16 @@ def list_runs(draft_id: str, limit: Annotated[int, Query(ge=1, le=100)] = 10):
 def connections():
     live = settings.live_run_enabled
     container = (settings.live_run_container_name if live else settings.trial_container_name).strip()
-    app_refs: dict[ConnectionApp, str] = {
-        "gmail": settings.live_run_gmail_credential_id if live else settings.trial_gmail_credential_id,
-        "excel": settings.live_run_excel_credential_id if live else settings.trial_excel_credential_id,
-    }
+    if settings.spreadsheet == "sheets":
+        app_refs: dict[ConnectionApp, str] = {
+            "gmail": settings.live_run_gmail_credential_id if live else settings.trial_gmail_credential_id,
+            "sheets": settings.live_run_sheets_credential_id if live else settings.trial_sheets_credential_id,
+        }
+    else:
+        app_refs = {
+            "gmail": settings.live_run_gmail_credential_id if live else settings.trial_gmail_credential_id,
+            "excel": settings.live_run_excel_credential_id if live else settings.trial_excel_credential_id,
+        }
 
     statuses = []
     try:
