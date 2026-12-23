@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import type { CensorRegion } from "../types";
+import { MAX_CAPTION_LENGTH, type CensorRegion } from "../types";
 
 import { Button } from "./Button";
 import { useFocusTrap } from "./useFocusTrap";
@@ -20,7 +20,10 @@ export interface EvidenceInspectorProps {
   index: number;
   total: number;
   regions: CensorRegion[];
-  /** Kept for backwards compatibility; edits stay local until Save. */
+  /** What this picture means; editable when `onCaptionChange` is given. */
+  caption?: string;
+  onCaptionChange?: (caption: string) => void;
+  /** Called after each finished edit, so the caller can save before Save is pressed. */
   onRegionsChange?: (regions: CensorRegion[]) => void;
   mode: InspectorMode;
   onModeChange: (mode: InspectorMode) => void;
@@ -75,6 +78,9 @@ export function EvidenceInspector({
   index,
   total,
   regions,
+  caption = "",
+  onCaptionChange,
+  onRegionsChange,
   mode,
   onModeChange,
   onPrev,
@@ -96,6 +102,13 @@ export function EvidenceInspector({
   const dragRef = useRef<Drag | null>(null);
   const draftRef = useRef<CensorRegion | null>(null);
   draftRef.current = draft;
+  const regionsRef = useRef(localRegions);
+  regionsRef.current = localRegions;
+
+  const commit = (next: CensorRegion[]) => {
+    setLocalRegions(next);
+    onRegionsChange?.(next);
+  };
 
   /* Reset local edits if the caller switches captures without unmounting. */
   const prevKeyRef = useRef<string | undefined>(captureId ?? src);
@@ -190,10 +203,10 @@ export function EvidenceInspector({
       currentDraft.w > MIN_FRACTION &&
       currentDraft.h > MIN_FRACTION
     ) {
-      setLocalRegions((prev) => [
-        ...prev,
-        { ...currentDraft, id: `r${Date.now().toString(36)}${prev.length}` },
-      ]);
+      const prev = regionsRef.current;
+      commit([...prev, { ...currentDraft, id: `r${Date.now().toString(36)}${prev.length}` }]);
+    } else if (drag?.kind === "resize") {
+      onRegionsChange?.(regionsRef.current);
     }
     setDraft(null);
   };
@@ -238,8 +251,21 @@ export function EvidenceInspector({
         <header className={styles.header}>
           <div className={styles.heading}>
             <h2 id={titleId} className={styles.title}>
-              Review captured evidence
+              {editing ? "Black out private details" : "This is what will be sent"}
             </h2>
+            {onCaptionChange && (
+              <label className={styles.caption}>
+                <span aria-hidden="true">✎</span>
+                <input
+                  className={styles.captionInput}
+                  aria-label="What this picture shows"
+                  placeholder="What does this picture show? (optional)"
+                  value={caption}
+                  maxLength={MAX_CAPTION_LENGTH}
+                  onChange={(e) => onCaptionChange(e.target.value)}
+                />
+              </label>
+            )}
             <p className={styles.subtitle}>
               {context} · Image {index} of {total}
             </p>
@@ -268,8 +294,6 @@ export function EvidenceInspector({
               ›
             </button>
           </div>
-
-          <p className={styles.mode}>{editing ? "Censor mode" : "Preview censorship"}</p>
 
           <button
             type="button"
@@ -346,15 +370,15 @@ export function EvidenceInspector({
         <footer className={styles.footer}>
           <p className={styles.instruction}>
             {editing
-              ? "Drag to censor sensitive information before saving."
-              : "This is what gets saved. Nothing under a mask leaves this machine."}
+              ? "Drag a box over names, amounts or anything else TeachOnce should not see. Then press Save."
+              : "Whatever is under a black box never leaves this computer."}
           </p>
           <div className={styles.actions}>
             <Button
               type="button"
               variant="secondary"
               disabled={!editing || localRegions.length === 0}
-              onClick={() => setLocalRegions((prev) => prev.slice(0, -1))}
+              onClick={() => commit(localRegions.slice(0, -1))}
             >
               Undo
             </Button>
@@ -362,7 +386,7 @@ export function EvidenceInspector({
               type="button"
               variant="secondary"
               disabled={!editing || localRegions.length === 0}
-              onClick={() => setLocalRegions([])}
+              onClick={() => commit([])}
             >
               Reset
             </Button>
@@ -371,12 +395,13 @@ export function EvidenceInspector({
             </Button>
             <Button
               type="button"
-              variant="primary"
-              onClick={() =>
-                editing ? onModeChange("preview") : onSave(localRegions)
-              }
+              variant="secondary"
+              onClick={() => onModeChange(editing ? "preview" : "editing")}
             >
-              {editing ? "Preview" : "Save"}
+              {editing ? "Preview" : "Edit boxes"}
+            </Button>
+            <Button type="button" variant="primary" onClick={() => onSave(localRegions)}>
+              Save
             </Button>
           </div>
         </footer>

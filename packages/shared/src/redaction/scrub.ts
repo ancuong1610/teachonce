@@ -852,6 +852,95 @@ export async function computeMultiStreamMaskDrops(
   return { droppedControlsByStream, droppedPagesByStream };
 }
 
+export interface LabelsByPhase {
+  /** Deduplicated visible button names grouped by phase id, in order of appearance. */
+  byPhaseId: Record<string, string[]>;
+  /** Visible button names that could not be tied to any phase. */
+  otherLabels: string[];
+}
+
+/**
+ * Attributes visible labels from an already-filtered multi-stream event list
+ * (`extractCleanedMultiStreamRecording` output) to the phase active when each
+ * interaction occurred. Because it reads the filtered output directly, any
+ * label removed by a redaction mask or user removal can never reappear.
+ */
+export function computeLabelsByPhaseFromExtracted(
+  events: unknown[],
+  labels: string[],
+  phases: Array<{ id: string; at: number }>,
+): LabelsByPhase {
+  const byPhaseSets = new Map<string, Set<string>>();
+  for (const p of phases) byPhaseSets.set(p.id, new Set());
+  const otherSet = new Set<string>();
+  const attributed = new Set<string>();
+  const allowed = new Set(labels);
+
+  let activeLabels = new Map<number, string>();
+
+  const findPhaseId = (timestamp: number): string | null => {
+    let bestId: string | null = null;
+    for (const p of phases) {
+      if (p.at <= timestamp) bestId = p.id;
+    }
+    return bestId;
+  };
+
+  for (const ev of events) {
+    if (!isRecord(ev) || !isRecord(ev.data)) continue;
+    const { type, timestamp, data } = ev;
+
+    if (type === RRWEB_EVENT_FULL_SNAPSHOT) {
+      activeLabels = new Map<number, string>();
+      const node = data.node;
+      if (isRecord(node) && Array.isArray(node.childNodes)) {
+        for (const child of node.childNodes) {
+          if (!isRecord(child) || typeof child.id !== "number") continue;
+          const attrs = child.attributes;
+          if (!isRecord(attrs)) continue;
+          const label = attrs["aria-label"];
+          if (typeof label === "string" && label.length > 0 && allowed.has(label)) {
+            activeLabels.set(child.id, label);
+          }
+        }
+      }
+      continue;
+    }
+
+    if (type !== RRWEB_EVENT_INCREMENTAL || typeof timestamp !== "number") continue;
+    const rawId = data.id;
+    if (typeof rawId !== "number" || rawId === OUTSIDE_CONTROL_ID) continue;
+    const label = activeLabels.get(rawId);
+    if (!label) continue;
+
+    attributed.add(label);
+    const phaseId = findPhaseId(timestamp);
+    if (phaseId) {
+      let set = byPhaseSets.get(phaseId);
+      if (!set) {
+        set = new Set();
+        byPhaseSets.set(phaseId, set);
+      }
+      set.add(label);
+    } else {
+      otherSet.add(label);
+    }
+  }
+
+  // Edge case: any label present in the cleaned label list but not tied to an event.
+  for (const label of labels) {
+    if (!attributed.has(label)) {
+      otherSet.add(label);
+    }
+  }
+
+  const byPhaseId: Record<string, string[]> = {};
+  for (const [id, set] of byPhaseSets) {
+    byPhaseId[id] = [...set];
+  }
+  return { byPhaseId, otherLabels: [...otherSet] };
+}
+
 /**
  * Cleans a multi-stream recording into the standard `RecordedSession` upload format.
  */

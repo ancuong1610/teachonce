@@ -190,6 +190,8 @@ export interface CaptureMarker {
   phaseId: string;
   /** data-URI thumbnail (redacted). */
   thumb: string;
+  /** The user's own words on what this picture means in its step. */
+  caption?: string;
 }
 
 /** A rectangular redaction region stored as fractions (0..1) of the image. */
@@ -204,6 +206,7 @@ export interface CensorRegion {
 
 /** Maximum allowed length for `SessionReview.taskDescription`. */
 export const MAX_TASK_DESCRIPTION_LENGTH = 1000;
+export const MAX_CAPTION_LENGTH = 200;
 
 /** User review confirmation agreed with the back end. */
 export interface SessionReview {
@@ -250,6 +253,8 @@ export type SendState =
       sessionId: string;
       handoffUrl: string;
       outcome: { kind: "uploaded"; recordingId: string };
+      /** The library tab could not be opened, so nothing has made the draft yet. */
+      libraryNotOpened?: boolean;
     }
   | {
       phase: "failed";
@@ -274,6 +279,7 @@ export type ExtensionMessage =
   | { type: "TEACHONCE_STOP" }
   | { type: "TEACHONCE_PHASE_CUT" }
   | { type: "TEACHONCE_CAPTURE" }
+  | { type: "TEACHONCE_AUTO_CAPTURE_HINT"; trigger: "click" | "enter" }
   | { type: "TEACHONCE_RENAME_PHASE"; id: string; title: string }
   | { type: "TEACHONCE_UPLOAD_SESSION"; sessionId: string }
   | { type: "TEACHONCE_QUERY_STATE" }

@@ -1,0 +1,72 @@
+/* Phase Timeline 51:239 in small: green when done, outlined when it is the
+   person's turn, grey when still ahead. */
+.stages {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  max-width: 420px;
+}
+
+.stage {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font: var(--type-label);
+  color: var(--color-text-meta);
+}
+
+.stage:not(:last-child) {
+  flex: 1;
+}
+
+.stage:not(:last-child)::after {
+  content: "";
+  flex: 1;
+  height: 2px;
+  min-width: var(--space-3);
+  border-radius: 1px;
+  background: var(--color-border-default);
+}
+
+.stage[data-state="done"]::after {
+  background: var(--color-success);
+}
+
+.mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid var(--color-border-default);
+  background: var(--color-surface-default);
+}
+
+.stage[data-state="done"] .mark {
+  border-color: var(--color-success-text);
+  background: var(--color-success-text);
+  color: var(--color-text-inverse);
+}
+
+.stage[data-state="current"] {
+  color: var(--color-text-primary);
+}
+
+.stage[data-state="current"] .mark {
+  border: 2px solid var(--color-action-primary);
+  color: var(--color-text-primary);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

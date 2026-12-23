@@ -13,12 +13,15 @@ import {
   BACKEND_URL,
   CLEANED_SESSION_STORAGE_KEY,
   DASHBOARD_URL,
-  ENABLED_STORAGE_KEY,
   NOTICE_STORAGE_KEY,
+  REVIEW_LAYER_IFRAME_ID,
   SAVED_SESSION_ID_KEY,
   SEND_STATE_STORAGE_KEY,
   STATE_STORAGE_KEY,
+  removedCapturesStorageKey,
+  reviewDraftStorageKey,
 } from "./config";
+import { removeAllReviewLayers } from "./layer/controller";
 import {
   MAX_RECORDING_DURATION_MS,
   addCapture,
@@ -41,7 +44,12 @@ import { errorMessage, uploadRecording } from "./upload";
 const OFFSCREEN_PATH = "src/offscreen/index.html";
 const RECORDABLE = /^https?:/i;
 const STOP_FLUSH_TIMEOUT_MS = 3_000;
+export const STOP_CAPTURE_TIMEOUT_MS = 1_500;
+export const STOP_PANEL_SETTLE_MS = 300;
 const DURATION_ALARM_NAME = "teachonce-duration-limit";
+export const AUTO_CAPTURE_DELAY_MS = 800;
+export const AUTO_CAPTURE_MIN_INTERVAL_MS = 1_200;
+export const MAX_AUTO_CAPTURES = 40;
 
 const IDLE_STATE: RecorderState = {
   status: "idle",
@@ -65,6 +73,25 @@ const uid = () =>
 /** Known (tabId, frameId) pairs that participated in each active recording. */
 const knownFrames = new Map<string, Map<string, { tabId: number; frameId: number }>>();
 
+/** Per-recording auto-capture throttling, cap, and pending timer. */
+const lastAutoCaptureAt = new Map<string, number>();
+const autoCaptureCounts = new Map<string, number>();
+const pendingAutoTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function clearAutoCaptureTimer(recordingId: string): void {
+  const timer = pendingAutoTimers.get(recordingId);
+  if (timer !== undefined) {
+    clearTimeout(timer);
+    pendingAutoTimers.delete(recordingId);
+  }
+}
+
+function clearAutoCaptureState(recordingId: string): void {
+  clearAutoCaptureTimer(recordingId);
+  lastAutoCaptureAt.delete(recordingId);
+  autoCaptureCounts.delete(recordingId);
+}
+
 /** Guard against overlapping start, stop, discard, or send flows. */
 let lifecycleQueue: Promise<unknown> = Promise.resolve();
 let stopPendingCount = 0;
@@ -73,6 +100,18 @@ let sendInFlight: Promise<SendState> | null = null;
 function withLifecycleLock<T>(fn: () => Promise<T>): Promise<T> {
   const run = lifecycleQueue.then(fn, fn);
   lifecycleQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+/** Serialize all screenshot captures (auto + manual + shot) so overlay visibility never races. */
+let captureQueue: Promise<unknown> = Promise.resolve();
+
+function withCaptureLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = captureQueue.then(fn, fn);
+  captureQueue = run.then(
     () => undefined,
     () => undefined,
   );
@@ -220,11 +259,6 @@ async function recoverOnStartup(): Promise<void> {
 const startupReady: Promise<void> = recoverOnStartup();
 
 chrome.runtime.onInstalled.addListener(() => {
-  void chrome.storage.local.get(ENABLED_STORAGE_KEY).then((v) => {
-    if (v[ENABLED_STORAGE_KEY] === undefined) {
-      void chrome.storage.local.set({ [ENABLED_STORAGE_KEY]: true });
-    }
-  });
   void chrome.sidePanel
     ?.setPanelBehavior?.({ openPanelOnActionClick: true })
     .catch(() => undefined);
@@ -354,6 +388,23 @@ async function startRecording(
       return { ok: true, recordingId: existing.id };
     }
 
+    // Remove any open review layer before starting/taking the first screenshot.
+    await removeAllReviewLayers().catch(() => undefined);
+
+    // Clear any leftover review draft from an older session when starting fresh.
+    try {
+      const store = await chrome.storage.local.get(SAVED_SESSION_ID_KEY);
+      const prevSavedId = store[SAVED_SESSION_ID_KEY] as string | undefined;
+      if (prevSavedId) {
+        await chrome.storage.local.remove([
+          reviewDraftStorageKey(prevSavedId),
+          removedCapturesStorageKey(prevSavedId),
+        ]);
+      }
+    } catch {
+      /* ignore */
+    }
+
     const startedAt = Date.now();
     const recordingId = uid();
     const rec: StoredRecording = {
@@ -390,12 +441,15 @@ async function startRecording(
       startedAt,
     });
 
+    void takeAutoCapture(recordingId);
+
     return { ok: true, recordingId };
   });
 }
 
 async function stopRecording(
   stopReason?: "duration_limit" | "size_limit",
+  opts?: { waitForPanelSettle?: boolean },
 ): Promise<{ ok: boolean; error?: string; recordingId?: string }> {
   stopPendingCount += 1;
   try {
@@ -406,13 +460,41 @@ async function stopRecording(
         return { ok: false, error: "No recording is running." };
       }
 
+      clearAutoCaptureTimer(active.id);
       stopDurationWatch();
+
+      // When Stop opened the side panel, wait briefly so the page layout
+      // settles before taking the final pre-stop screenshot.
+      if (opts?.waitForPanelSettle) {
+        await new Promise<void>((resolve) =>
+          setTimeout(resolve, STOP_PANEL_SETTLE_MS),
+        );
+      }
+
+      // Best-effort auto screenshot just before stop finalises, capped at STOP_CAPTURE_TIMEOUT_MS.
+      let preStopExpired = false;
+      let preStopTimer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        takeAutoCapture(active.id, undefined, undefined, {
+          ignoreStopPending: true,
+          isExpired: () => preStopExpired,
+        }),
+        new Promise<void>((resolve) => {
+          preStopTimer = setTimeout(() => {
+            preStopExpired = true;
+            resolve();
+          }, STOP_CAPTURE_TIMEOUT_MS);
+        }),
+      ]);
+      if (preStopTimer !== undefined) clearTimeout(preStopTimer);
+
       const endedAt = Date.now();
 
       // Ask every known frame of every tab to flush its final batch and reply.
       // Wait at most 3 seconds.
       const unansweredFrames = await stopFramesAndWait(active.id);
       knownFrames.delete(active.id);
+      clearAutoCaptureState(active.id);
 
       // Mark stopped after flush wait so final batches are accepted.
       const updated = await updateRecording(active.id, (rec) => {
@@ -478,7 +560,7 @@ async function handlePhaseCut(): Promise<{ ok: boolean; error?: string }> {
   const marker: PhaseMarker = {
     id: uid(),
     at,
-    title: `Phase ${active.phases.length + 1}`,
+    title: `Step ${active.phases.length + 1}`,
   };
   const updated = await updateRecording(active.id, (rec) => {
     rec.phases.push(marker);
@@ -492,6 +574,7 @@ async function handlePhaseCut(): Promise<{ ok: boolean; error?: string }> {
   if (!updated) return { ok: false, error: "No recording is running." };
 
   await mirrorState(await buildStateFromRecording(updated));
+  void takeAutoCapture(updated.id);
   return { ok: true };
 }
 
@@ -516,6 +599,142 @@ async function handleRenamePhase(
   return { ok: true };
 }
 
+async function tabHasVisiblePasswordField(tabId: number): Promise<boolean> {
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId, allFrames: true },
+      func: () => {
+        const selector = [
+          'input[type="password"]',
+          'input[autocomplete*="passw" i]',
+          'input[name*="passw" i]',
+          'input[id*="passw" i]',
+          'input[autocomplete*="one-time-code" i]',
+        ].join(",");
+        const adIframePattern =
+          /(doubleclick|googlesyndication|google-analytics|googletagmanager|adservice|adsystem|amazon-adsystem|facebook\.com\/tr|analytics|\/ads?\b|[?&]ads?=)/i;
+
+        const isVisible = (el: HTMLElement, minW = 1, minH = 1): boolean => {
+          const style = window.getComputedStyle(el);
+          if (style.display === "none" || style.visibility === "hidden") return false;
+          if (parseFloat(style.opacity || "1") === 0) return false;
+          const rect = el.getBoundingClientRect();
+          return rect.width >= minW && rect.height >= minH;
+        };
+
+        let opaqueVisibleIframes = 0;
+        const visitedRoots = new Set<Document | ShadowRoot>();
+
+        const scanRoot = (root: Document | ShadowRoot): boolean => {
+          if (visitedRoots.has(root)) return false;
+          visitedRoots.add(root);
+
+          const inputs = root.querySelectorAll(selector);
+          for (const el of inputs) {
+            if (el instanceof HTMLElement && isVisible(el)) return true;
+          }
+
+          const all = root.querySelectorAll("*");
+          for (const el of all) {
+            if (el instanceof HTMLElement && el.shadowRoot) {
+              if (scanRoot(el.shadowRoot)) return true;
+            }
+            if (el.tagName === "IFRAME" && el instanceof HTMLIFrameElement) {
+              if (!isVisible(el, 150, 100)) continue;
+              let accessibleDoc: Document | null = null;
+              try {
+                accessibleDoc = el.contentDocument;
+              } catch {
+                accessibleDoc = null;
+              }
+              if (accessibleDoc) {
+                if (scanRoot(accessibleDoc)) return true;
+              } else {
+                const src = el.getAttribute("src") ?? "";
+                if (!adIframePattern.test(src)) {
+                  opaqueVisibleIframes += 1;
+                }
+              }
+            }
+          }
+          return false;
+        };
+
+        const hasPassword = scanRoot(document);
+        return { hasPassword, opaqueVisibleIframes };
+      },
+    });
+    if (!Array.isArray(results) || results.length === 0) return true;
+
+    let totalOpaqueVisibleIframes = 0;
+    for (const r of results) {
+      // Fail closed if any frame returned no result.
+      if (!r || r.result === undefined || r.result === null) return true;
+      if (typeof r.result === "boolean") {
+        if (r.result) return true;
+        continue;
+      }
+      if (typeof r.result === "object") {
+        const res = r.result as { hasPassword?: unknown; opaqueVisibleIframes?: unknown };
+        if (Boolean(res.hasPassword)) return true;
+        if (typeof res.opaqueVisibleIframes === "number" && res.opaqueVisibleIframes > 0) {
+          totalOpaqueVisibleIframes += res.opaqueVisibleIframes;
+        }
+        continue;
+      }
+      return true;
+    }
+
+    // If a visible non-ad cross-origin iframe could not be checked (no frame result returned for it), fail closed.
+    if (results.length < 1 + totalOpaqueVisibleIframes) {
+      return true;
+    }
+    return false;
+  } catch {
+    // Fail closed: skip capture if the password-field check fails.
+    return true;
+  }
+}
+
+async function setOverlayVisibility(tabId: number, visible: boolean): Promise<void> {
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId, allFrames: false },
+      func: async (vis: boolean, layerId: string) => {
+        const host = document.getElementById("teachonce-overlay-host");
+        if (host) {
+          host.style.setProperty("visibility", vis ? "visible" : "hidden", "important");
+          host.style.setProperty("opacity", vis ? "1" : "0", "important");
+        }
+        const layer = document.getElementById(layerId);
+        if (layer) {
+          layer.style.setProperty("visibility", vis ? "visible" : "hidden", "important");
+        }
+        if (!vis) {
+          await new Promise<void>((resolve) => {
+            let settled = false;
+            const done = () => {
+              if (settled) return;
+              settled = true;
+              resolve();
+            };
+            const timer = setTimeout(done, 100);
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() => {
+                clearTimeout(timer);
+                done();
+              }),
+            );
+          });
+        }
+      },
+      args: [visible, REVIEW_LAYER_IFRAME_ID],
+    });
+  } catch {
+    /* ignore */
+  }
+}
+
 async function captureVisibleForTab(
   tabId: number,
   windowId: number,
@@ -524,19 +743,100 @@ async function captureVisibleForTab(
   if (!tab.active) {
     throw new Error("The recorded tab is not in front — bring it back to capture this step.");
   }
+  if (tab.windowId !== windowId) {
+    throw new Error("The recorded tab moved to a different window — bring it back and capture again.");
+  }
   const win = await chrome.windows.get(windowId);
   if (win.focused === false) {
     throw new Error("The recorded window is not focused — click it and capture again.");
   }
   const dataUrl = await chrome.tabs.captureVisibleTab(windowId, { format: "jpeg", quality: 55 });
+  const afterTab = await chrome.tabs.get(tabId);
+  if (!afterTab.active || afterTab.windowId !== windowId) {
+    throw new Error("The recorded tab changed while capturing — screenshot discarded.");
+  }
+  const w = typeof afterTab.width === "number" && afterTab.width > 0 ? afterTab.width : tab.width;
+  const h = typeof afterTab.height === "number" && afterTab.height > 0 ? afterTab.height : tab.height;
   const viewport =
-    typeof tab.width === "number" &&
-    tab.width > 0 &&
-    typeof tab.height === "number" &&
-    tab.height > 0
-      ? { width: tab.width, height: tab.height }
+    typeof w === "number" && w > 0 && typeof h === "number" && h > 0
+      ? { width: w, height: h }
       : null;
   return { dataUrl, viewport };
+}
+
+async function takeAutoCapture(
+  recordingId: string,
+  tabIdArg?: number,
+  windowIdArg?: number,
+  opts?: { ignoreStopPending?: boolean; isExpired?: () => boolean },
+): Promise<boolean> {
+  return withCaptureLock(async () => {
+    try {
+      const ignoreStop = Boolean(opts?.ignoreStopPending);
+      const isExpired = opts?.isExpired ?? (() => false);
+      if (isExpired() || (!ignoreStop && stopPendingCount > 0)) return false;
+      const active = await getActiveRecording();
+      if (!active || active.id !== recordingId) return false;
+
+      const count = autoCaptureCounts.get(recordingId) ?? 0;
+      if (count >= MAX_AUTO_CAPTURES) return false;
+
+      const now = Date.now();
+      const lastAt = lastAutoCaptureAt.get(recordingId) ?? 0;
+      if (now - lastAt < AUTO_CAPTURE_MIN_INTERVAL_MS) return false;
+
+      let tabId = tabIdArg;
+      let windowId = windowIdArg;
+      if (tabId == null || windowId == null) {
+        const tab = await findActiveTab();
+        if (!tab?.id || tab.windowId == null) return false;
+        tabId = tab.id;
+        windowId = tab.windowId;
+      }
+
+      if (await tabHasVisiblePasswordField(tabId)) return false;
+
+      if (isExpired() || (!ignoreStop && stopPendingCount > 0)) return false;
+      const stillActive = await getActiveRecording();
+      if (!stillActive || stillActive.id !== recordingId) return false;
+
+      lastAutoCaptureAt.set(recordingId, Date.now());
+      await setOverlayVisibility(tabId, false);
+      try {
+        const { dataUrl, viewport } = await captureVisibleForTab(tabId, windowId);
+        if (isExpired() || (!ignoreStop && stopPendingCount > 0)) return false;
+        const beforeSave = await getActiveRecording();
+        if (!beforeSave || beforeSave.id !== recordingId) return false;
+        await saveCapture(beforeSave, tabId, dataUrl, viewport);
+        autoCaptureCounts.set(recordingId, (autoCaptureCounts.get(recordingId) ?? 0) + 1);
+        return true;
+      } finally {
+        await setOverlayVisibility(tabId, true);
+      }
+    } catch {
+      // Auto screenshots fail silently.
+      return false;
+    }
+  });
+}
+
+async function scheduleAutoCaptureHint(senderTab?: chrome.tabs.Tab): Promise<void> {
+  if (stopPendingCount > 0) return;
+  const active = await getActiveRecording();
+  if (!active || stopPendingCount > 0) return;
+  const recId = active.id;
+
+  if ((autoCaptureCounts.get(recId) ?? 0) >= MAX_AUTO_CAPTURES) return;
+  if (pendingAutoTimers.has(recId)) return;
+  if (Date.now() - (lastAutoCaptureAt.get(recId) ?? 0) < AUTO_CAPTURE_MIN_INTERVAL_MS) return;
+
+  const tabId = senderTab?.id;
+  const windowId = senderTab?.windowId;
+  const timer = setTimeout(() => {
+    pendingAutoTimers.delete(recId);
+    void takeAutoCapture(recId, tabId, windowId);
+  }, AUTO_CAPTURE_DELAY_MS);
+  pendingAutoTimers.set(recId, timer);
 }
 
 async function saveCapture(
@@ -580,21 +880,40 @@ async function saveCapture(
 async function handleCapture(
   senderTab?: chrome.tabs.Tab,
 ): Promise<{ ok: boolean; error?: string; captureId?: string }> {
-  const active = await getActiveRecording();
-  if (!active) return { ok: false, error: "No recording is running." };
+  return withCaptureLock(async () => {
+    if (stopPendingCount > 0) {
+      return { ok: false, error: "Recording is stopping." };
+    }
+    const active = await getActiveRecording();
+    if (!active) return { ok: false, error: "No recording is running." };
 
-  const tab = await findActiveTab(senderTab);
-  if (!tab?.id || tab.windowId == null) {
-    return { ok: false, error: "No tab to capture." };
-  }
+    const tab = await findActiveTab(senderTab);
+    if (!tab?.id || tab.windowId == null) {
+      return { ok: false, error: "No tab to capture." };
+    }
 
-  try {
-    const { dataUrl, viewport } = await captureVisibleForTab(tab.id, tab.windowId);
-    const captureId = await saveCapture(active, tab.id, dataUrl, viewport);
-    return { ok: true, captureId };
-  } catch (e) {
-    return { ok: false, error: errorMessage(e) };
-  }
+    if (await tabHasVisiblePasswordField(tab.id)) {
+      return { ok: false, error: "Screenshot skipped because a password field is visible." };
+    }
+
+    await setOverlayVisibility(tab.id, false);
+    try {
+      const { dataUrl, viewport } = await captureVisibleForTab(tab.id, tab.windowId);
+      if (stopPendingCount > 0) {
+        return { ok: false, error: "Recording stopped while capturing." };
+      }
+      const beforeSave = await getActiveRecording();
+      if (!beforeSave || beforeSave.id !== active.id) {
+        return { ok: false, error: "Recording stopped while capturing." };
+      }
+      const captureId = await saveCapture(beforeSave, tab.id, dataUrl, viewport);
+      return { ok: true, captureId };
+    } catch (e) {
+      return { ok: false, error: errorMessage(e) };
+    } finally {
+      await setOverlayVisibility(tab.id, true);
+    }
+  });
 }
 
 async function discardRecording(sessionId: string): Promise<{ ok: boolean; error?: string }> {
@@ -613,10 +932,15 @@ async function discardRecording(sessionId: string): Promise<{ ok: boolean; error
     await deleteRecording(sessionId);
 
     const cleaned = store[CLEANED_SESSION_STORAGE_KEY] as RecordedSession | undefined;
-    const toRemove = [SAVED_SESSION_ID_KEY];
+    const toRemove = [
+      SAVED_SESSION_ID_KEY,
+      removedCapturesStorageKey(sessionId),
+      reviewDraftStorageKey(sessionId),
+    ];
     if (!cleaned || cleaned.id === sessionId) {
       toRemove.push(CLEANED_SESSION_STORAGE_KEY);
     }
+    await removeAllReviewLayers().catch(() => undefined);
     await chrome.storage.local.remove(toRemove);
     await chrome.storage.local.remove(NOTICE_STORAGE_KEY);
     await chrome.storage.local.set({
@@ -643,13 +967,17 @@ function startSendFlow(expectedSessionId: string): Promise<SendState> {
       ]);
       const savedId = store[SAVED_SESSION_ID_KEY] as string | undefined;
       const cleaned = store[CLEANED_SESSION_STORAGE_KEY] as RecordedSession | undefined;
-      const toRemove: string[] = [];
+      const toRemove: string[] = [
+        removedCapturesStorageKey(uploadedSessionId),
+        reviewDraftStorageKey(uploadedSessionId),
+      ];
       if (!cleaned || cleaned.id === uploadedSessionId) {
         toRemove.push(CLEANED_SESSION_STORAGE_KEY);
       }
       if (!savedId || savedId === uploadedSessionId) {
         toRemove.push(SAVED_SESSION_ID_KEY);
       }
+      await removeAllReviewLayers().catch(() => undefined);
       if (toRemove.length > 0) {
         await chrome.storage.local.remove(toRemove);
       }
@@ -690,9 +1018,30 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
     }
 
     case "TEACHONCE_STOP": {
+      // Must call chrome.sidePanel.open SYNCHRONOUSLY as a direct method call
+      // before any await/then so the user gesture from clicking Stop in the
+      // page toolbar is preserved.
+      let openedPanel = false;
+      if (
+        sender.tab &&
+        typeof sender.tab.windowId === "number" &&
+        typeof chrome.sidePanel?.open === "function"
+      ) {
+        try {
+          const pending = chrome.sidePanel.open({ windowId: sender.tab.windowId });
+          openedPanel = true;
+          void Promise.resolve(pending).catch(() => undefined);
+        } catch {
+          openedPanel = false;
+        }
+      }
       startupReady
-        .then(() => stopRecording())
-        .then(sendResponse, (e: unknown) => sendResponse({ ok: false, error: errorMessage(e) }));
+        .then(() =>
+          stopRecording(undefined, { waitForPanelSettle: openedPanel }),
+        )
+        .then(sendResponse, (e: unknown) =>
+          sendResponse({ ok: false, error: errorMessage(e) }),
+        );
       return true;
     }
 
@@ -708,6 +1057,13 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
         .then(() => handleCapture(sender.tab))
         .then(sendResponse, (e: unknown) => sendResponse({ ok: false, error: errorMessage(e) }));
       return true;
+    }
+
+    case "TEACHONCE_AUTO_CAPTURE_HINT": {
+      startupReady
+        .then(() => scheduleAutoCaptureHint(sender.tab))
+        .catch(() => undefined);
+      return false;
     }
 
     case "TEACHONCE_RENAME_PHASE": {
@@ -819,12 +1175,36 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
       }
       (async () => {
         await startupReady;
-        const active = await getActiveRecording();
-        const { dataUrl, viewport } = await captureVisibleForTab(tabId, windowId);
-        if (active) {
-          await saveCapture(active, tabId, dataUrl, viewport);
-        }
-        return { dataUrl };
+        return withCaptureLock(async () => {
+          if (stopPendingCount > 0) {
+            return { dataUrl: null, error: "Recording is stopping." };
+          }
+          const active = await getActiveRecording();
+          if (!active) {
+            return { dataUrl: null, error: "No recording is running." };
+          }
+          if (await tabHasVisiblePasswordField(tabId)) {
+            return {
+              dataUrl: null,
+              error: "Screenshot skipped because a password field is visible.",
+            };
+          }
+          await setOverlayVisibility(tabId, false);
+          try {
+            const { dataUrl, viewport } = await captureVisibleForTab(tabId, windowId);
+            if (stopPendingCount > 0) {
+              return { dataUrl: null, error: "Recording stopped while capturing." };
+            }
+            const beforeSave = await getActiveRecording();
+            if (!beforeSave || beforeSave.id !== active.id) {
+              return { dataUrl: null, error: "Recording stopped while capturing." };
+            }
+            await saveCapture(beforeSave, tabId, dataUrl, viewport);
+            return { dataUrl };
+          } finally {
+            await setOverlayVisibility(tabId, true);
+          }
+        });
       })().then(sendResponse, (e: unknown) =>
         sendResponse({ dataUrl: null, error: errorMessage(e) }),
       );

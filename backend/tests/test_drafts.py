@@ -35,6 +35,41 @@ class FakeDraftsCollection:
         with self._lock:
             self._docs[doc["draftId"]] = copy.deepcopy(doc)
 
+    def find(self, query: dict, projection: dict | None = None):
+        with self._lock:
+            results = []
+            for doc in self._docs.values():
+                matched = True
+                for k, v in query.items():
+                    actual = doc.get(k)
+                    if isinstance(v, dict) and "$nin" in v:
+                        if actual in v["$nin"]:
+                            matched = False
+                            break
+                    elif actual != v:
+                        matched = False
+                        break
+                if matched:
+                    if projection is None:
+                        results.append(copy.deepcopy(doc))
+                    else:
+                        projected = {}
+                        if projection.get("_id", 1) and "_id" in doc:
+                            projected["_id"] = copy.deepcopy(doc["_id"])
+                        for path, inc in projection.items():
+                            if not inc or path == "_id":
+                                continue
+                            parts = path.split(".")
+                            if len(parts) == 1:
+                                if path in doc:
+                                    projected[path] = copy.deepcopy(doc[path])
+                            elif len(parts) == 2:
+                                parent = doc.get(parts[0])
+                                if isinstance(parent, dict) and parts[1] in parent:
+                                    projected.setdefault(parts[0], {})[parts[1]] = copy.deepcopy(parent[parts[1]])
+                        results.append(projected)
+            return results
+
     def find_one(self, query: dict):
         with self._lock:
             doc = self._docs.get(query.get("draftId"))
@@ -748,3 +783,193 @@ def test_can_retry_trial_flag(status, failed_from, expected):
         "questions": [], "trialResult": None, "error": None, "failedFrom": failed_from,
     }
     assert _serialize_draft(doc)["canRetryTrial"] is expected
+
+
+def test_list_drafts_filters_sorts_expires_and_hides_secrets(env, monkeypatch):
+    from datetime import UTC, datetime
+
+    from bson import ObjectId
+
+    collection, _, client = env
+    fixed_now_ms = int(datetime(2026, 12, 22, 12, 0, 0, tzinfo=UTC).timestamp() * 1000)
+    monkeypatch.setattr("app.drafts._now_ms", lambda: fixed_now_ms)
+    stale_started_at = int(datetime(2026, 12, 21, 11, 45, 0, tzinfo=UTC).timestamp() * 1000)
+
+    def seed(draft_id: str, status: str, **extra):
+        doc = {
+            "draftId": draft_id,
+            "recordingId": RECORDING_ID,
+            "replacesDraftId": None,
+            "replacedByDraftId": None,
+            "revision": 1,
+            "status": status,
+            "goal": f"Goal {draft_id}",
+            "steps": [{"id": "s1", "label": "Read emails", "effect": "read", "app": "gmail"}],
+            "questions": [{"id": "q1", "text": "secret q"}],
+            "trialResult": None,
+            "error": None,
+            "state": {"secret": "must-not-leak"},
+            "failedFrom": None,
+            "startedAt": None,
+        }
+        doc.update(extra)
+        collection.insert_one(doc)
+
+    # Excluded statuses
+    seed("d_rejected", "rejected", createdAt="2026-12-22T10:00:00+00:00")
+    seed("d_replaced", "replaced", createdAt="2026-12-22T11:00:00+00:00")
+
+    # Older doc using Mongo _id generation_time only
+    oid_time = datetime(2026, 12, 20, 9, 0, 0, tzinfo=UTC)
+    seed("d_oid", "ready", _id=ObjectId.from_datetime(oid_time))
+
+    # Older doc using startedAt ms fallback (stale drafting -> gets expired)
+    seed("d_stale", "drafting", startedAt=stale_started_at)
+
+    # Newest approved doc + pending change draft referencing it
+    seed("d_approved", "approved", createdAt="2026-12-22T08:00:00Z")
+    seed(
+        "d_change",
+        "needs_answers",
+        replacesDraftId="d_approved",
+        createdAt="2026-12-22T10:00:00+01:00",
+    )
+
+    resp = client.get("/api/v1/drafts")
+    assert resp.status_code == 200
+    items = resp.json()
+    assert [i["draftId"] for i in items] == ["d_change", "d_approved", "d_stale", "d_oid"]
+
+    for item in items:
+        assert "state" not in item
+        assert "recordingId" not in item
+        assert "questions" not in item
+        assert "error" not in item
+        assert item["createdAt"]
+
+    by_id = {i["draftId"]: i for i in items}
+    assert by_id["d_stale"]["status"] == "failed"
+    assert by_id["d_stale"]["createdAt"] == datetime.fromtimestamp(stale_started_at / 1000, UTC).isoformat()
+    assert by_id["d_change"]["replacesDraftId"] == "d_approved"
+    assert by_id["d_oid"]["createdAt"] == oid_time.isoformat()
+
+
+def test_list_drafts_stores_created_at_and_limits_to_100(env):
+    collection, _, client = env
+    resp = client.post("/api/v1/drafts", json={"recordingId": RECORDING_ID})
+    assert resp.status_code == 202
+    created_id = resp.json()["draftId"]
+    assert isinstance(collection.find_one({"draftId": created_id})["createdAt"], str)
+
+    for i in range(105):
+        collection.insert_one(
+            {
+                "draftId": f"d_{i:03d}",
+                "recordingId": RECORDING_ID,
+                "replacesDraftId": None,
+                "revision": 1,
+                "status": "ready",
+                "goal": f"Task {i}",
+                "steps": [],
+                "questions": [],
+                "trialResult": None,
+                "error": None,
+                "state": {},
+                "startedAt": None,
+                "createdAt": f"2026-01-01T00:{i // 60:02d}:{i % 60:02d}+00:00",
+            }
+        )
+
+    listed = client.get("/api/v1/drafts")
+    assert listed.status_code == 200
+    assert len(listed.json()) == 100
+
+
+def test_list_drafts_returns_503_on_storage_error(env, monkeypatch):
+    _, _, client = env
+    broken = Mock()
+    broken.find.side_effect = PyMongoError("db down")
+    monkeypatch.setattr("app.drafts.drafts_collection", lambda: broken)
+    resp = client.get("/api/v1/drafts")
+    assert resp.status_code == 503
+
+
+OUTDATED = "This workflow was made with an older setup. Record the task again."
+
+
+def _make_outdated(monkeypatch):
+    monkeypatch.setattr("app.drafts._outdated_reason", lambda state: OUTDATED)
+
+
+@pytest.mark.parametrize("read", ["get", "list"])
+def test_outdated_draft_fails_before_asking_questions(env, monkeypatch, read):
+    collection, _, client = env
+    draft_id = client.post("/api/v1/drafts", json={"recordingId": RECORDING_ID}).json()["draftId"]
+    _make_outdated(monkeypatch)
+    if read == "list":
+        assert client.get("/api/v1/drafts").json()[0]["status"] == "failed"
+    draft = client.get(f"/api/v1/drafts/{draft_id}").json()
+    assert draft["status"] == "failed"
+    assert draft["error"] == {"code": "draft_outdated", "message": OUTDATED}
+    assert draft["canRetryTrial"] is False
+
+
+@pytest.mark.parametrize("path,extra", [
+    ("answers", {"answers": [{"questionId": "q_duplicates", "value": "Skip duplicates"}]}),
+    ("trial", {"confirmed": True}),
+])
+def test_outdated_draft_rejects_answers_and_trial(env, monkeypatch, path, extra):
+    collection, _, client = env
+    draft_id = client.post("/api/v1/drafts", json={"recordingId": RECORDING_ID}).json()["draftId"]
+    revision = client.get(f"/api/v1/drafts/{draft_id}").json()["revision"]
+    if path == "trial":
+        collection._docs[draft_id]["status"] = "ready"
+    _make_outdated(monkeypatch)
+    resp = client.post(f"/api/v1/drafts/{draft_id}/{path}", json={"revision": revision, **extra})
+    assert resp.status_code == 409
+    assert collection._docs[draft_id]["error"]["code"] == "draft_outdated"
+
+
+def test_change_of_outdated_approved_draft_fails_at_once(env, monkeypatch):
+    collection, _, client = env
+    draft = _create_ready_draft(client)
+    collection._docs[draft["draftId"]]["status"] = "approved"
+    _make_outdated(monkeypatch)
+    resp = client.post(
+        f"/api/v1/drafts/{draft['draftId']}/changes",
+        json={"revision": draft["revision"], "message": "Also add the date"},
+    )
+    assert resp.status_code == 202
+    change = client.get(f"/api/v1/drafts/{resp.json()['draftId']}").json()
+    assert change["status"] == "failed"
+    assert change["error"]["message"] == OUTDATED
+    assert change["questions"] == []
+    assert collection._docs[draft["draftId"]]["status"] == "approved"
+
+
+def test_outdated_tested_draft_cannot_be_approved(env, monkeypatch):
+    collection, _, client = env
+    draft = _create_ready_draft(client)
+    collection._docs[draft["draftId"]].update(status="tested", trialResult={"status": "succeeded"})
+    _make_outdated(monkeypatch)
+    resp = client.post(
+        f"/api/v1/drafts/{draft['draftId']}/decision",
+        json={"revision": draft["revision"], "decision": "approve"},
+    )
+    assert resp.status_code == 409
+    assert collection._docs[draft["draftId"]]["status"] == "failed"
+
+
+@pytest.mark.parametrize("list_first", [False, True])
+def test_outdated_after_failed_trial_keeps_the_row_warning(env, monkeypatch, list_first):
+    collection, _, client = env
+    draft = _create_ready_draft(client)
+    collection._docs[draft["draftId"]].update(
+        status="failed", failedFrom="testing",
+        error={"code": "interrupted", "message": "Rows may have been written."},
+    )
+    _make_outdated(monkeypatch)
+    if list_first:
+        assert client.get("/api/v1/drafts").json()[0]["status"] == "failed"
+    error = client.get(f"/api/v1/drafts/{draft['draftId']}").json()["error"]
+    assert error["message"] == f"Rows may have been written. {OUTDATED}"

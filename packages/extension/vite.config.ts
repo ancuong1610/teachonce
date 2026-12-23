@@ -20,8 +20,8 @@ export default defineConfig({
         offscreen: fileURLToPath(
           new URL("./src/offscreen/index.html", import.meta.url),
         ),
-        review: fileURLToPath(
-          new URL("./src/review/index.html", import.meta.url),
+        layer: fileURLToPath(
+          new URL("./src/layer/index.html", import.meta.url),
         ),
       },
     },

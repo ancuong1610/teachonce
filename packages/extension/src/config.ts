@@ -22,9 +22,6 @@ export const SEND_STATE_STORAGE_KEY = "teachonce:send-state";
 /** Storage key holding a one-line notice for the side panel (e.g. limit reached). */
 export const NOTICE_STORAGE_KEY = "teachonce:recorder-notice";
 
-/** Storage key holding the on/off switch for the in-page recorder overlay. */
-export const ENABLED_STORAGE_KEY = "teachonce:enabled";
-
 /** Storage key for the workflow the dashboard set up but has not recorded yet. */
 export const PENDING_WORKFLOW_KEY = "teachonce:pending-workflow";
 
@@ -34,3 +31,26 @@ export const PREPARED_MESSAGE = "teachonce:prepared";
 
 /** Storage key for where the toolbar was moved to, one entry per site origin. */
 export const TOOLBAR_POSITION_KEY = "teachonce:toolbar-position";
+
+/** Storage key prefix holding removed screenshot ids per session in review. */
+export const REMOVED_CAPTURES_KEY_PREFIX = "teachonce:removed-captures:";
+
+export function removedCapturesStorageKey(sessionId: string): string {
+  return `${REMOVED_CAPTURES_KEY_PREFIX}${sessionId}`;
+}
+
+/** Storage key prefix holding review edits (name, note, redactions, removed labels) per session. */
+export const REVIEW_DRAFT_KEY_PREFIX = "teachonce:review-draft:";
+
+export function reviewDraftStorageKey(sessionId: string): string {
+  return `${REVIEW_DRAFT_KEY_PREFIX}${sessionId}`;
+}
+
+/** chrome.storage.session key describing which screenshot the injected layer should display. */
+export const ACTIVE_LAYER_SESSION_KEY = "teachonce:active-layer";
+
+/** DOM id for the single injected review layer iframe. */
+export const REVIEW_LAYER_IFRAME_ID = "teachonce-review-layer";
+
+/** Set once the first-time tour has been finished or skipped. */
+export const TOUR_SEEN_STORAGE_KEY = "teachonce:tour-seen";

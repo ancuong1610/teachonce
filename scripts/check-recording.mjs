@@ -276,6 +276,13 @@ try {
     { timeout: 5000 },
   );
 
+  /* The automatic start screenshot lands shortly after "recording". */
+  await gmailPage.waitForTimeout(1000);
+  const capsBeforeFake = await panelPage.evaluate(
+    async (sk) => (await chrome.storage.local.get(sk))[sk]?.captureCount ?? 0,
+    STATE_KEY,
+  );
+
   // Finding 1 check while recording: page dispatching CAPTURE and STOP must change nothing.
   await gmailPage.evaluate(() => {
     window.dispatchEvent(
@@ -291,7 +298,7 @@ try {
     STATE_KEY,
   );
   assert.equal(afterFakeStopCap?.status, "recording", "Page teachonce:control STOP must be ignored");
-  assert.equal(afterFakeStopCap?.captureCount ?? 0, 0, "Page teachonce:control CAPTURE must be ignored");
+  assert.equal(afterFakeStopCap?.captureCount ?? 0, capsBeforeFake, "Page teachonce:control CAPTURE must be ignored");
 
   // 1. In Gmail tab: search, open mail (hash navigation), click Archive.
   await gmailPage.click("#search");
@@ -421,16 +428,13 @@ try {
     `Untouched tab origin (${untouchedSrv.origin}) must NOT be kept`,
   );
 
-  // Check side panel shows "Sites included:" with host name.
+  // Check side panel shows "Sites:" with host name.
   await panelPage.waitForSelector('[data-testid="included-sites"]', { timeout: 5000 });
   const sitesText = await panelPage.locator('[data-testid="included-sites"]').textContent();
-  assert(sitesText.includes("Sites included:") && sitesText.includes("127.0.0.1"), `Unexpected sites text: ${sitesText}`);
+  assert(sitesText.includes("Sites:") && sitesText.includes("127.0.0.1"), `Unexpected sites text: ${sitesText}`);
 
-  // 7. Open Review page, verify FRAME_COVERED_BTN is shown before masking, mask it, verify it disappears.
-  const reviewPage = await ctx.newPage();
-  await reviewPage.goto(
-    `chrome-extension://${extId}/src/review/index.html?session=${encodeURIComponent(savedId)}`,
-  );
+  // 7. Side panel is the control centre after stop: verify FRAME_COVERED_BTN is shown per step before masking, mask it via layer, verify it disappears.
+  const reviewPage = panelPage;
   await reviewPage.waitForSelector("text=Nothing has been sent yet.");
   await reviewPage.waitForSelector(`text=${FRAME_COVERED_BTN}`, { timeout: 5000 });
   await reviewPage.waitForSelector("text=Save", { timeout: 5000 });
@@ -441,22 +445,35 @@ try {
   const secretBtnBox = await frame.locator("#secret-frame-btn").boundingBox();
   assert(secretBtnBox && vp, "Expected bounding box for #secret-frame-btn");
 
-  // Open inspector and draw mask over #secret-frame-btn inside the cross-origin iframe.
-  await reviewPage.locator("button").filter({ hasText: "Open evidence" }).first().click();
-  const stage = reviewPage.getByTestId("evidence-stage");
-  await stage.waitFor({ state: "visible" });
+  // Open layer editor by clicking the first screenshot thumbnail in the panel.
+  await reviewPage.locator('[data-testid^="step-grid-"] button').first().click();
+  const layerCtx =
+    ctx.pages().find((p) => p.url().includes("src/layer/index.html")) ??
+    excelPage.frameLocator("#teachonce-review-layer");
+  /* Headless Chromium keeps a stale hit-test area for a cross-process iframe
+     added to a background tab; a resize refreshes it. */
+  if (!("mouse" in layerCtx)) {
+    await excelPage.bringToFront();
+    const size = excelPage.viewportSize();
+    await excelPage.setViewportSize({ width: size.width + 1, height: size.height });
+    await excelPage.setViewportSize(size);
+  }
+  const stage = layerCtx.getByTestId("evidence-stage");
+  await stage.waitFor({ state: "visible", timeout: 5000 });
   await reviewPage.waitForTimeout(200);
   const stageBox = await stage.boundingBox();
   const fx1 = secretBtnBox.x / vp.width;
   const fy1 = secretBtnBox.y / vp.height;
   const fx2 = (secretBtnBox.x + secretBtnBox.width) / vp.width;
   const fy2 = (secretBtnBox.y + secretBtnBox.height) / vp.height;
-  await reviewPage.mouse.move(stageBox.x + fx1 * stageBox.width, stageBox.y + fy1 * stageBox.height);
-  await reviewPage.mouse.down();
-  await reviewPage.mouse.move(stageBox.x + fx2 * stageBox.width, stageBox.y + fy2 * stageBox.height, { steps: 6 });
-  await reviewPage.mouse.up();
-  await reviewPage.getByRole("button", { name: "Preview", exact: true }).click();
-  await reviewPage.getByRole("button", { name: "Save", exact: true }).click();
+  const layerMouse =
+    "mouse" in layerCtx ? layerCtx.mouse : excelPage.mouse;
+  await layerMouse.move(stageBox.x + fx1 * stageBox.width, stageBox.y + fy1 * stageBox.height);
+  await layerMouse.down();
+  await layerMouse.move(stageBox.x + fx2 * stageBox.width, stageBox.y + fy2 * stageBox.height, { steps: 6 });
+  await layerMouse.up();
+  await layerCtx.getByRole("button", { name: "Preview", exact: true }).click();
+  await layerCtx.getByRole("button", { name: "Save", exact: true }).click();
 
   await reviewPage.waitForFunction(
     (label) => !(document.body.textContent || "").includes(label),
@@ -469,10 +486,11 @@ try {
     { timeout: 5000 },
   ).catch(() => undefined);
 
-  // 8. Send to stand-in server and verify everything.
-  await reviewPage.getByRole("button", { name: "Send" }).click();
+  // 8. Open confirm block, send to stand-in server and verify everything.
+  await reviewPage.getByRole("button", { name: "Review & send" }).click();
+  await reviewPage.getByRole("button", { name: "Send to TeachOnce" }).click();
   await reviewPage.waitForSelector(
-    "text=Your recording was sent to TeachOnce. The copy in this browser was deleted.",
+    "text=Sent. Follow the progress in your workflow library.",
   );
   assert.equal(uploadCount, 1, "Expected exactly 1 upload request");
 

@@ -5,12 +5,14 @@ import {
   aspectRatiosMatch,
   cleanMultiStreamSession,
   cleanRecordedSession,
+  computeLabelsByPhaseFromExtracted,
   computeMaskDrops,
   computeMultiStreamMaskDrops,
   extractCleanedMultiStreamRecording,
   extractCleanedRecording,
   findViewportAtTimestamp,
   hasSnapshotAtOrBefore,
+  type LabelsByPhase,
   type PageRecord,
   type ViewportSize,
 } from "./scrub";
@@ -345,6 +347,37 @@ export async function computeVisibleLabelsMultiStreamInBrowser(
     customEvents,
   });
   return filtered.labels;
+}
+
+export async function computeVisibleLabelsByPhaseMultiStreamInBrowser(
+  session: Pick<RecordedSession, "captures" | "phases">,
+  streams: RecordingStream[],
+  captureMetaById: Record<string, CaptureFrameMetadata>,
+  redactionsByCaptureId: Record<string, CensorRegion[]>,
+  customEvents?: unknown[],
+): Promise<LabelsByPhase> {
+  const initial = extractCleanedMultiStreamRecording(streams, { customEvents });
+  const maskDrops = await computeMultiStreamMaskDrops(
+    session,
+    streams,
+    initial.streams,
+    redactionsByCaptureId,
+    captureMetaById,
+    {
+      getImageSize,
+      inspectMaskedControls: inspectMaskedControlsAtCapture,
+    },
+  );
+  const filtered = extractCleanedMultiStreamRecording(streams, {
+    droppedControlsByStream: maskDrops.droppedControlsByStream,
+    droppedPagesByStream: maskDrops.droppedPagesByStream,
+    customEvents,
+  });
+  return computeLabelsByPhaseFromExtracted(
+    filtered.events,
+    filtered.labels,
+    session.phases,
+  );
 }
 
 export function cleanMultiStreamSessionInBrowser(
