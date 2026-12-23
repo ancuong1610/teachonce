@@ -598,6 +598,58 @@ def _expire_if_interrupted(collection: Any, doc: dict[str, Any]) -> dict[str, An
         raise HTTPException(503, STORAGE_UNAVAILABLE_DETAIL) from None
 
 
+OUTDATED_CODE = "draft_outdated"
+# A draft in one of these waits for the person, so it must not ask for work it cannot use.
+OUTDATABLE_STATUSES = ("needs_answers", "ready", "tested")
+
+
+def _outdated_reason(state: Any) -> str | None:
+    if not isinstance(state, dict):
+        return None
+    check = getattr(get_draft_provider(), "outdated_reason", None)
+    reason = check(state) if check else None
+    return reason if isinstance(reason, str) else None
+
+
+def _retire_if_outdated(collection: Any, doc: dict[str, Any]) -> dict[str, Any]:
+    status = doc["status"]
+    retryable = status == "failed" and doc.get("failedFrom") == "testing"
+    if status not in OUTDATABLE_STATUSES and not retryable:
+        return doc
+    state = doc.get("state")
+    try:
+        if state is None:  # the list reads without state
+            state = _get_draft_or_404(collection, doc["draftId"]).get("state")
+        reason = _outdated_reason(state)
+        if reason is None:
+            return doc
+        # A failed trial may have warned about written rows: keep that warning.
+        if retryable and isinstance(doc.get("error"), dict):
+            reason = f"{doc['error']['message']} {reason}"
+        updated = _cas_update(
+            collection,
+            doc["draftId"],
+            doc["revision"],
+            status,
+            {
+                "status": "failed",
+                "failedFrom": "outdated",
+                "error": {"code": OUTDATED_CODE, "message": reason},
+                "startedAt": None,
+            },
+        )
+        if updated is not None:
+            return updated
+        return _get_draft_or_404(collection, doc["draftId"])
+    except PyMongoError:
+        raise HTTPException(503, STORAGE_UNAVAILABLE_DETAIL) from None
+
+
+def _refuse_if_outdated(collection: Any, doc: dict[str, Any]) -> None:
+    if _retire_if_outdated(collection, doc)["revision"] != doc["revision"]:
+        raise HTTPException(409, WRONG_STATE_DETAIL)
+
+
 def _parse_recording_id(value: str) -> str:
     try:
         return UUID(value).hex
@@ -660,7 +712,7 @@ def list_drafts():
     result_docs = []
     for doc in docs:
         created_at = _created_at_iso(doc)
-        updated = _expire_if_interrupted(collection, doc)
+        updated = _retire_if_outdated(collection, _expire_if_interrupted(collection, doc))
         if not updated.get("createdAt") and created_at:
             updated["createdAt"] = created_at
         if updated.get("status") not in ("rejected", "replaced"):
@@ -673,7 +725,7 @@ def list_drafts():
 def get_draft(draft_id: str):
     collection = drafts_collection()
     doc = _get_draft_or_404(collection, draft_id)
-    doc = _expire_if_interrupted(collection, doc)
+    doc = _retire_if_outdated(collection, _expire_if_interrupted(collection, doc))
     return _serialize_draft(doc)
 
 
@@ -685,6 +737,7 @@ def submit_answers(draft_id: str, body: AnswersRequest, background_tasks: Backgr
         raise HTTPException(409, STALE_REVISION_DETAIL)
     if doc["status"] != "needs_answers":
         raise HTTPException(409, WRONG_STATE_DETAIL)
+    _refuse_if_outdated(collection, doc)
     validated = _validate_answers(doc["questions"], body.answers)
     packet = _load_authorized_packet(doc["recordingId"])
     try:
@@ -731,6 +784,7 @@ def start_trial(draft_id: str, body: TrialRequest, background_tasks: BackgroundT
         raise HTTPException(409, WRONG_STATE_DETAIL)
     if not isinstance(doc.get("state"), dict):
         raise HTTPException(409, WRONG_STATE_DETAIL)
+    _refuse_if_outdated(collection, doc)
     try:
         updated = _cas_update(
             collection,
@@ -926,6 +980,7 @@ def decide_draft(draft_id: str, body: DecisionRequest):
         trial_result = doc.get("trialResult")
         if status != "tested" or not trial_result or trial_result.get("status") != "succeeded":
             raise HTTPException(409, WRONG_STATE_DETAIL)
+        _refuse_if_outdated(collection, doc)
         next_status = "approved"
     else:
         if status not in REJECT_ALLOWED_STATUSES:
@@ -984,6 +1039,7 @@ def propose_draft_change(draft_id: str, body: ChangeRequest, background_tasks: B
     # Re-read and re-check revision and status right before inserting.
     latest = _get_draft_or_404(collection, draft_id)
     _check_changeable_draft(latest, body.revision)
+    outdated = _outdated_reason(latest["state"])
     new_draft_id = uuid4().hex
     new_doc = {
         "draftId": new_draft_id,
@@ -1002,10 +1058,19 @@ def propose_draft_change(draft_id: str, body: ChangeRequest, background_tasks: B
         "startedAt": _now_ms(),
         "createdAt": _now_iso(),
     }
+    if outdated:
+        new_doc.update(
+            status="failed",
+            failedFrom="outdated",
+            error={"code": OUTDATED_CODE, "message": outdated},
+            startedAt=None,
+        )
     try:
         collection.insert_one(new_doc)
     except PyMongoError:
         raise HTTPException(503, STORAGE_UNAVAILABLE_DETAIL) from None
+    if outdated:
+        return {"draftId": new_draft_id, "status": "failed"}
     background_tasks.add_task(
         _run_change_task,
         new_draft_id,

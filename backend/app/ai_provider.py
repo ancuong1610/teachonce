@@ -132,6 +132,9 @@ def _map_drafting_error(exc: Any) -> Exception:
     if code in _NOT_CONFIGURED_CODES:
         return ProviderNotConfiguredError("AI draft provider is not configured.")
     mapped = _DRAFTING_ERROR_MAP.get(code)
+    if code == "UNSUPPORTED_OPERATIONS":
+        # These messages are fixed texts written for the user.
+        mapped = (mapped[0], getattr(exc, "message", "") or mapped[1])
     if mapped is not None:
         return DraftProviderError(mapped[0], mapped[1])
     return DraftProviderError(PROVIDER_ERROR_CODE, PROVIDER_ERROR_MESSAGE)
@@ -408,6 +411,16 @@ class AiDraftProvider:
         if self._dependencies is not None:
             return self._dependencies
         return _get_dependencies(drafting, self._task or default_task())
+
+    def outdated_reason(self, state: dict[str, Any]) -> str | None:
+        """Never guesses: anything that cannot be checked counts as usable."""
+        try:
+            drafting = _import_drafting()
+            return drafting.outdated_reason(
+                restore_ai_draft(drafting, state), self._deps(drafting)
+            )
+        except Exception:
+            return None
 
     def create_draft(self, packet: dict[str, Any], *, draft_id: str) -> DraftResult:
         drafting = _import_drafting()
