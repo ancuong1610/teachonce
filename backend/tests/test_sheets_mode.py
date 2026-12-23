@@ -235,11 +235,10 @@ def test_live_runner_sheets_validation_and_parsing():
         "status": "success",
         "data": {
             "resultData": {
+                # The strict parser needs one successful run of every node, trigger and map included.
                 "runData": {
-                    "Search Gmail": [{"executionStatus": "success", "data": {"main": [[{}]]}}],
-                    "Append Sheet": [{"executionStatus": "success", "data": {"main": [[{}]]}}],
-                    "Mark": [{"executionStatus": "success", "data": {"main": [[{}]]}}],
-                    "Notify": [{"executionStatus": "success", "data": {"main": [[{}]]}}],
+                    n["name"]: [{"executionStatus": "success", "data": {"main": [[{}]]}}]
+                    for n in prepared["nodes"]
                 }
             }
         },
