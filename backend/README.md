@@ -1,5 +1,8 @@
 # TeachOnce backend
 
+For a safe local walkthrough before merging Sprint 2, see
+[the manual check guide](docs/manual-sprint2.md).
+
 Start from the repository root with Docker Compose 2.24 or newer:
 
     docker compose -p teachonce-github up -d --build

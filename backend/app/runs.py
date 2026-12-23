@@ -32,11 +32,12 @@ from app.drafts import STALE_REVISION_DETAIL, StrictRequest, _get_draft_or_404, 
 from app.lineage import lineage_id
 from app.live_runner import (
     LIVE_LOCK_WAIT_SECONDS,
-    MAX_FAILURE_EMAIL_TIMEOUT_SECONDS,
+    MAX_NOTIFICATION_EMAIL_TIMEOUT_SECONDS,
     live_workflow_id,
     prepare_live_workflow,
     run_live_workflow,
     send_failure_email,
+    send_no_new_invoices_email,
 )
 from app.trial_runner import (
     CONTAINER_KILL_GRACE_SECONDS,
@@ -386,6 +387,11 @@ def _serialize_run(run: dict) -> dict:
     return payload
 
 
+def _draft_notice_recipient(state: dict[str, Any]) -> str | None:
+    restored = restore_ai_draft(_import_drafting(), state)
+    return extract_confirmed_send_to(restored)
+
+
 def _maybe_send_failure_email(
     collection,
     run_id: str,
@@ -405,14 +411,12 @@ def _maybe_send_failure_email(
         draft = drafts_collection().find_one({"draftId": draft_id})
         if draft is None or not isinstance(draft.get("state"), dict):
             return
-        drafting = _import_drafting()
-        restored = restore_ai_draft(drafting, draft["state"])
-        send_to = extract_confirmed_send_to(restored)
+        send_to = _draft_notice_recipient(draft["state"])
         if not send_to:
             return
         failure_timeout = min(
             max(setup.timeout_seconds, MIN_TRIAL_TIMEOUT_SECONDS),
-            MAX_FAILURE_EMAIL_TIMEOUT_SECONDS,
+            MAX_NOTIFICATION_EMAIL_TIMEOUT_SECONDS,
         )
         sent = send_failure_email(
             container=setup.container,
@@ -426,6 +430,41 @@ def _maybe_send_failure_email(
             collection.update_one({"_id": run_id}, {"$set": {"failureEmail": "sent"}})
     except Exception:
         logger.warning("Failure email not sent: run_id=%s", run_id)
+
+
+def _maybe_send_no_new_invoices_email(
+    collection,
+    run_id: str,
+    state: dict[str, Any],
+    setup: LiveRunSettings,
+) -> None:
+    """Claim the completion notice durably before any external send attempt."""
+    try:
+        claimed = collection.find_one_and_update(
+            {
+                "_id": run_id,
+                "status": "succeeded",
+                "counts.found": 0,
+                "noNewInvoicesEmail": {"$exists": False},
+            },
+            {"$set": {"noNewInvoicesEmail": "attempted"}},
+        )
+        if claimed is None:
+            return
+        send_to = _draft_notice_recipient(state)
+        if not send_to:
+            return
+        if send_no_new_invoices_email(
+            container=setup.container,
+            gmail_credential_id=setup.gmail_credential_id,
+            send_to=send_to,
+            timezone=settings.trial_timezone,
+            timeout_seconds=setup.timeout_seconds,
+            lock_timeout_seconds=LIVE_LOCK_WAIT_SECONDS,
+        ):
+            collection.update_one({"_id": run_id}, {"$set": {"noNewInvoicesEmail": "sent"}})
+    except Exception:
+        logger.warning("No-new-invoices email could not be confirmed: run_id=%s", run_id)
 
 
 def _dispatch_failure_email_async(
@@ -552,8 +591,11 @@ def _execute_run(
             collection, run_id, error_code=error_code, counts=outcome.counts,
             verified_connections=verified,
         )
-        if finished and error_code is not None:
-            _maybe_send_failure_email(collection, run_id, draft_id, setup)
+        if finished:
+            if error_code is not None:
+                _maybe_send_failure_email(collection, run_id, draft_id, setup)
+            elif outcome.counts == RunCounts() and outcome.verified_apps == ["gmail"]:
+                _maybe_send_no_new_invoices_email(collection, run_id, draft["state"], setup)
     except PyMongoError:
         logger.error("Run storage unavailable: run_id=%s", run_id)
 
