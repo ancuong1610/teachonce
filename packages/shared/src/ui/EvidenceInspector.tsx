@@ -23,7 +23,7 @@ export interface EvidenceInspectorProps {
   /** What this picture means; editable when `onCaptionChange` is given. */
   caption?: string;
   onCaptionChange?: (caption: string) => void;
-  /** Kept for backwards compatibility; edits stay local until Save. */
+  /** Called after each finished edit, so the caller can save before Save is pressed. */
   onRegionsChange?: (regions: CensorRegion[]) => void;
   mode: InspectorMode;
   onModeChange: (mode: InspectorMode) => void;
@@ -80,6 +80,7 @@ export function EvidenceInspector({
   regions,
   caption = "",
   onCaptionChange,
+  onRegionsChange,
   mode,
   onModeChange,
   onPrev,
@@ -101,6 +102,13 @@ export function EvidenceInspector({
   const dragRef = useRef<Drag | null>(null);
   const draftRef = useRef<CensorRegion | null>(null);
   draftRef.current = draft;
+  const regionsRef = useRef(localRegions);
+  regionsRef.current = localRegions;
+
+  const commit = (next: CensorRegion[]) => {
+    setLocalRegions(next);
+    onRegionsChange?.(next);
+  };
 
   /* Reset local edits if the caller switches captures without unmounting. */
   const prevKeyRef = useRef<string | undefined>(captureId ?? src);
@@ -195,10 +203,10 @@ export function EvidenceInspector({
       currentDraft.w > MIN_FRACTION &&
       currentDraft.h > MIN_FRACTION
     ) {
-      setLocalRegions((prev) => [
-        ...prev,
-        { ...currentDraft, id: `r${Date.now().toString(36)}${prev.length}` },
-      ]);
+      const prev = regionsRef.current;
+      commit([...prev, { ...currentDraft, id: `r${Date.now().toString(36)}${prev.length}` }]);
+    } else if (drag?.kind === "resize") {
+      onRegionsChange?.(regionsRef.current);
     }
     setDraft(null);
   };
@@ -370,7 +378,7 @@ export function EvidenceInspector({
               type="button"
               variant="secondary"
               disabled={!editing || localRegions.length === 0}
-              onClick={() => setLocalRegions((prev) => prev.slice(0, -1))}
+              onClick={() => commit(localRegions.slice(0, -1))}
             >
               Undo
             </Button>
@@ -378,7 +386,7 @@ export function EvidenceInspector({
               type="button"
               variant="secondary"
               disabled={!editing || localRegions.length === 0}
-              onClick={() => setLocalRegions([])}
+              onClick={() => commit([])}
             >
               Reset
             </Button>

@@ -685,6 +685,46 @@ try {
   // Screenshot 1: empty mask
   await reviewPage.screenshot({ path: join(SHOTS_DIR, "empty-mask.png"), fullPage: true });
 
+  // A box must survive paging and closing without Save, and Cancel must take it back.
+  const storedBoxes = () =>
+    reviewPage.evaluate(async (sid) => {
+      const key = `teachonce:review-draft:${sid}`;
+      const draft = (await chrome.storage.local.get(key))[key];
+      return Object.values(draft?.redactions ?? {}).flat().length;
+    }, savedId);
+  const openEditor = async () => {
+    await reviewPage.locator('[data-testid^="step-grid-"] button').first().click();
+    await reviewPage.waitForTimeout(500);
+    const page = ctx.pages().find((p) => p.url().includes("src/layer/index.html"));
+    const target = page ?? reviewPage.frameLocator("#teachonce-review-layer");
+    await target.getByTestId("evidence-stage").waitFor({ state: "visible" });
+    await reviewPage.waitForTimeout(250);
+    return { target, mouse: (page ?? reviewPage).mouse };
+  };
+  const press = async (editor, name) => {
+    await editor.target.getByRole("button", { name, exact: true }).click();
+    await reviewPage.waitForTimeout(300);
+  };
+  let editor = await openEditor();
+  const box = await editor.target.getByTestId("evidence-stage").boundingBox();
+  await editor.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.2);
+  await editor.mouse.down();
+  await editor.mouse.move(box.x + box.width * 0.4, box.y + box.height * 0.4, { steps: 4 });
+  await editor.mouse.up();
+  await press(editor, "Next image");
+  await press(editor, "Previous image");
+  assert.equal(await storedBoxes(), 1, "paging must save the box");
+  await press(editor, "Close");
+  assert.equal(await storedBoxes(), 1, "closing must keep the box");
+  editor = await openEditor();
+  await press(editor, "Reset");
+  await press(editor, "Cancel");
+  assert.equal(await storedBoxes(), 1, "Cancel must put the boxes back as they were");
+  editor = await openEditor();
+  await press(editor, "Reset");
+  await press(editor, "Save");
+  assert.equal(await storedBoxes(), 0, "Reset then Save leaves no box");
+
   // Open layer editor on first thumbnail.
   await reviewPage.locator('[data-testid^="step-grid-"] button').first().click();
   await reviewPage.waitForTimeout(300);

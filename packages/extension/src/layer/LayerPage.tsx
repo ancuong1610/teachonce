@@ -43,6 +43,8 @@ export function LayerPage() {
   const sessionIdRef = useRef<string | null>(null);
   /* The description as it was before typing, so Cancel can put it back. */
   const captionBeforeRef = useRef<Record<string, string>>({});
+  /* Boxes are saved as they are drawn; these are what Cancel puts back. */
+  const regionsBeforeRef = useRef<Record<string, CensorRegion[]>>({});
   const initializedRef = useRef(false);
   const closingRef = useRef(false);
 
@@ -214,32 +216,44 @@ export function LayerPage() {
     };
   }, [session, activeCapture, keptCaptures]);
 
-  const handleSave = useCallback(
-    async (regions: CensorRegion[]) => {
-      if (session && activeCapture) {
-        try {
-          await saveCaptureRedactions(session.id, activeCapture.id, regions);
-        } catch {
-          /* Stay open: closing would let Send go out without this box. */
-          window.alert("Could not save the boxes. Please press Save again.");
-          return;
-        }
-        const valid = regions.filter((r) => r.w > 0 && r.h > 0);
-        setRedactions((prev) => ({
-          ...prev,
-          [activeCapture.id]: valid,
-        }));
+  /** Store this picture's boxes and description; false (and say so) if that failed. */
+  const persist = async (regions?: CensorRegion[]): Promise<boolean> => {
+    if (!session || !activeCapture) return true;
+    const id = activeCapture.id;
+    const boxes =
+      regions ?? (id in regionsBeforeRef.current ? redactions[id] : undefined);
+    try {
+      if (boxes) await saveCaptureRedactions(session.id, id, boxes);
+      if (id in captionBeforeRef.current) {
+        await saveCaptureCaption(session.id, id, captions[id] ?? "");
       }
-      await closeLayer();
-    },
-    [session, activeCapture, closeLayer],
-  );
+      return true;
+    } catch {
+      /* Stay open: leaving would let Send go out without this box. */
+      window.alert("Could not save your changes to this picture. Please try again.");
+      return false;
+    }
+  };
+
+  const showCapture = async (captureId: string) => {
+    if (!(await persist())) return;
+    setMode("editing");
+    setActiveCaptureId(captureId);
+  };
 
   const discardAndClose = async () => {
-    /* Every picture described in this layer, not only the one on screen. */
-    for (const [captureId, before] of Object.entries(captionBeforeRef.current)) {
-      if (session) {
-        await saveCaptureCaption(session.id, captureId, before).catch(() => undefined);
+    /* Every picture changed in this layer, not only the one on screen. */
+    if (session) {
+      try {
+        for (const [captureId, before] of Object.entries(regionsBeforeRef.current)) {
+          await saveCaptureRedactions(session.id, captureId, before);
+        }
+        for (const [captureId, before] of Object.entries(captionBeforeRef.current)) {
+          await saveCaptureCaption(session.id, captureId, before);
+        }
+      } catch {
+        window.alert("Could not undo your changes. Please press Cancel again.");
+        return;
       }
     }
     await closeLayer();
@@ -267,30 +281,28 @@ export function LayerPage() {
           window.alert("Could not save the description. Please type it again."),
         );
       }}
+      onRegionsChange={(regions) => {
+        const id = activeCapture.id;
+        regionsBeforeRef.current[id] ??= redactions[id] ?? [];
+        setRedactions((prev) => ({ ...prev, [id]: regions }));
+        void saveCaptureRedactions(session.id, id, regions).catch(() =>
+          window.alert("Could not save the boxes. Please press Save."),
+        );
+      }}
       onModeChange={setMode}
       onPrev={
         phaseMeta.captureIndex > 0
-          ? () => {
-              setMode("editing");
-              setActiveCaptureId(
-                phaseMeta.phaseCaptures[phaseMeta.captureIndex - 1].id,
-              );
-            }
+          ? () => void showCapture(phaseMeta.phaseCaptures[phaseMeta.captureIndex - 1].id)
           : undefined
       }
       onNext={
         phaseMeta.captureIndex < phaseMeta.phaseCaptures.length - 1
-          ? () => {
-              setMode("editing");
-              setActiveCaptureId(
-                phaseMeta.phaseCaptures[phaseMeta.captureIndex + 1].id,
-              );
-            }
+          ? () => void showCapture(phaseMeta.phaseCaptures[phaseMeta.captureIndex + 1].id)
           : undefined
       }
       onCancel={() => void discardAndClose()}
-      onClose={() => void discardAndClose()}
-      onSave={(regions) => void handleSave(regions)}
+      onClose={() => void persist().then((ok) => { if (ok) void closeLayer(); })}
+      onSave={(regions) => void persist(regions).then((ok) => { if (ok) void closeLayer(); })}
     />
   );
 }
