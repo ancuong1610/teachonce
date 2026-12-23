@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
-import { Icon } from "@teachonce/shared";
+import { Icon, type IconName } from "@teachonce/shared";
 
-import { Button, Surface } from "@/components/ui";
+import { Button, Making, Surface } from "@/components/ui";
 import fieldStyles from "@/components/ui/Field.module.css";
 import { nextStep } from "@/features/library/nextStep";
 
@@ -83,13 +83,20 @@ function Steps({ steps, results }: { steps: DraftStep[]; results?: TrialStep[] }
                   {result?.summary && <span>{result.summary}</span>}
                 </span>
               )}
-              <span className={styles.stepMeta}>
-                {s.effect === "read" && appName(s) && <span>{appName(s)}</span>}
-                <span className={styles.effect} data-effect={s.effect}>
-                  {s.effect !== "read" && <Icon name={s.effect === "send" ? "send" : "pencil"} size={13} />}
-                  {effectText(s)}
+              {!results && (
+                <span className={styles.stepMeta}>
+                  {s.effect === "read" && s.app && (
+                    <span className={styles.effect}>
+                      <Icon name={s.app === "gmail" ? "mail" : "table"} size={13} />
+                      {appName(s)}
+                    </span>
+                  )}
+                  <span className={styles.effect} data-effect={s.effect}>
+                    {s.effect !== "read" && <Icon name={s.effect === "send" ? "send" : "pencil"} size={13} />}
+                    {effectText(s)}
+                  </span>
                 </span>
-              </span>
+              )}
             </span>
           </li>
         );
@@ -120,6 +127,28 @@ function TrialNotes({ draft }: { draft: Draft }) {
   );
 }
 
+function markFor(draft: Draft): { icon: IconName; tone: "plain" | "good" | "bad" } {
+  switch (draft.status) {
+    case "drafting":
+      return { icon: "clock", tone: "plain" };
+    case "needs_answers":
+      return { icon: "pencil", tone: "plain" };
+    case "ready":
+    case "testing":
+      return { icon: "flask", tone: "plain" };
+    case "tested":
+      return draft.trialResult?.status === "succeeded"
+        ? { icon: "check-circle", tone: "good" }
+        : { icon: "close", tone: "bad" };
+    case "approved":
+      return { icon: "shield-check", tone: "good" };
+    case "replaced":
+      return { icon: "refresh", tone: "plain" };
+    default:
+      return { icon: "close", tone: "bad" };
+  }
+}
+
 function titleFor(draft: Draft): string {
   switch (draft.status) {
     case "drafting":
@@ -131,7 +160,7 @@ function titleFor(draft: Draft): string {
     case "testing":
       return "Trying your workflow";
     case "tested":
-      return draft.trialResult?.status === "succeeded" ? "The test worked" : "The test did not work";
+      return draft.trialResult?.status === "succeeded" ? "The test finished" : "The test did not work";
     case "approved":
       return "Approved";
     case "replaced":
@@ -444,6 +473,7 @@ export function DraftScreen() {
           : nextStep(draft.status, draft.trialResult?.status).progress
       }
       announce={announce}
+      mark={markFor(draft)}
       focusKey={`${draft.status}:${draft.trialResult?.status ?? ""}`}
     >
       {switchUnfinished && (
@@ -483,6 +513,62 @@ export function DraftScreen() {
         </Link>
       )}
 
+      {draft.status === "drafting" && (
+        <Surface padding="lg" className={styles.card}>
+          <Making phase="working" stalled={lostContact} />
+        </Surface>
+      )}
+
+      {draft.status === "failed" && (
+        <Surface padding="lg" className={`${styles.card} ${styles.failed}`}>
+          <h2 className={styles.h2}>What happened</h2>
+          <p className={styles.failedText}>
+            {draft.error?.message || "TeachOnce could not finish. Nothing was switched on."}
+          </p>
+          <div className={styles.actions}>
+            {replacesDraftId && draft.canRetryTrial === true ? (
+              <>
+                <Button variant="primary" size="lg" icon="flask" disabled={busy} onClick={tryIt}>
+                  Try again
+                </Button>
+                <Button size="lg" variant="secondary" onClick={backToOld}>
+                  Back to your workflow
+                </Button>
+              </>
+            ) : replacesDraftId ? (
+              <>
+                <Button variant="primary" size="lg" onClick={backToOld}>
+                  Back to your workflow
+                </Button>
+                <Button size="lg" variant="secondary" onClick={toLibrary}>
+                  Go to library
+                </Button>
+              </>
+            ) : draft.canRetryTrial === true ? (
+              <>
+                <Button variant="primary" size="lg" icon="flask" disabled={busy} onClick={tryIt}>
+                  Try again
+                </Button>
+                <Button size="lg" disabled={busy} onClick={reject}>
+                  Reject
+                </Button>
+              </>
+            ) : (
+              <>
+                {recording && (
+                  <Button variant="primary" size="lg" onClick={startAgain}>
+                    Start again
+                  </Button>
+                )}
+                <Button size="lg" variant={recording ? "secondary" : "primary"} onClick={toLibrary}>
+                  Go to library
+                </Button>
+              </>
+            )}
+          </div>
+        </Surface>
+      )}
+
       {draft.goal && (
         <p className={styles.goal}>
           <span className={styles.goalLabel}>What it does</span>
@@ -501,15 +587,6 @@ export function DraftScreen() {
           />
           {draft.status === "tested" && <TrialNotes draft={draft} />}
         </section>
-      )}
-
-      {draft.status === "drafting" && (
-        <Surface padding="lg" className={styles.card}>
-          <p className={styles.working}>
-            <Spinner />
-            TeachOnce is reading your recording. You don't need to do anything.
-          </p>
-        </Surface>
       )}
 
       {draft.status === "needs_answers" && (
@@ -683,55 +760,6 @@ export function DraftScreen() {
             <Button size="lg" variant={recording ? "secondary" : "primary"} onClick={toLibrary}>
               Go to library
             </Button>
-          </div>
-        </Surface>
-      )}
-
-      {draft.status === "failed" && (
-        <Surface padding="lg" className={styles.card}>
-          <p className={styles.body}>
-            {draft.error?.message || "TeachOnce could not finish. Nothing was switched on."}
-          </p>
-          <div className={styles.actions}>
-            {replacesDraftId && draft.canRetryTrial === true ? (
-              <>
-                <Button variant="primary" size="lg" icon="flask" disabled={busy} onClick={tryIt}>
-                  Try again
-                </Button>
-                <Button size="lg" variant="secondary" onClick={backToOld}>
-                  Back to your workflow
-                </Button>
-              </>
-            ) : replacesDraftId ? (
-              <>
-                <Button variant="primary" size="lg" onClick={backToOld}>
-                  Back to your workflow
-                </Button>
-                <Button size="lg" variant="secondary" onClick={toLibrary}>
-                  Go to library
-                </Button>
-              </>
-            ) : draft.canRetryTrial === true ? (
-              <>
-                <Button variant="primary" size="lg" icon="flask" disabled={busy} onClick={tryIt}>
-                  Try again
-                </Button>
-                <Button size="lg" disabled={busy} onClick={reject}>
-                  Reject
-                </Button>
-              </>
-            ) : (
-              <>
-                {recording && (
-                  <Button variant="primary" size="lg" onClick={startAgain}>
-                    Start again
-                  </Button>
-                )}
-                <Button size="lg" variant={recording ? "secondary" : "primary"} onClick={toLibrary}>
-                  Go to library
-                </Button>
-              </>
-            )}
           </div>
         </Surface>
       )}

@@ -6,6 +6,7 @@ import { Icon } from "@teachonce/shared";
 import {
   Button,
   CreateWorkflowSetup,
+  Making,
   SearchInput,
   Stages,
   StatusPill,
@@ -458,10 +459,9 @@ export function WorkflowLibraryScreen() {
 
         {recordingParam && !problem && (
           <div className={styles.arrival} role="status">
-            <span className={styles.spinner} aria-hidden="true" />
             <div className={styles.arrivalText}>
               <p className={styles.arrivalTitle}>Getting your workflow ready…</p>
-              <p>TeachOnce is opening your recording. You don&apos;t need to do anything.</p>
+              <Making phase="opening" />
             </div>
           </div>
         )}
@@ -578,8 +578,10 @@ export function WorkflowLibraryScreen() {
             <ul className={styles.list} aria-label="Workflows">
               {filtered.map((item) => {
                 const next = nextStep(item.status, item.trialResult?.status);
-                const title = item.goal.trim() || "Untitled workflow";
                 const arrived = item.draftId === targetId;
+                const making = arrived && item.status === "drafting";
+                const title =
+                  item.goal.trim() || (item.status === "drafting" ? "New recording" : "Untitled workflow");
                 const isChangeWaiting =
                   Boolean(item.replacesDraftId) &&
                   (item.status === "needs_answers" ||
@@ -594,7 +596,7 @@ export function WorkflowLibraryScreen() {
                 const summary = stepSummary(item);
                 /* One dark button draws the eye: the new one if there is one,
                    otherwise the first that is waiting for the person. */
-                const primary = item.draftId === (targetId ?? waitingItems[0]?.draftId);
+                const primary = !making && item.draftId === (targetId ?? waitingItems[0]?.draftId);
 
                 return (
                   <li key={item.draftId}>
@@ -620,11 +622,13 @@ export function WorkflowLibraryScreen() {
                         </div>
                       </div>
 
-                      {arrived && next.progress && <Stages {...next.progress} />}
+                      {arrived && !making && next.progress && <Stages {...next.progress} />}
+
+                      {making && <Making phase="working" stalled={refreshError} />}
 
                       {arrived && next.needsYou && <p className={styles.nextLabel}>What to do next</p>}
 
-                      {(arrived || item.status !== "approved") && (
+                      {!making && (arrived || item.status !== "approved") && (
                         <p className={arrived ? styles.nextStrong : styles.next}>
                           {next.sentence}
                         </p>

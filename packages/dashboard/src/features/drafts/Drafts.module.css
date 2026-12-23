@@ -71,9 +71,11 @@
   gap: var(--space-3);
 }
 
+/* Section labels sit well below the page title. */
 .h2 {
-  font: var(--type-heading);
-  letter-spacing: var(--type-heading-tracking);
+  font: var(--type-body-medium);
+  font-size: var(--fs-base);
+  font-weight: 600;
   color: var(--color-text-primary);
 }
 
@@ -495,4 +497,65 @@
 
 .changeForm textarea {
   min-height: 72px;
+}
+
+.titleRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--color-surface-default);
+  border: 1px solid var(--color-border-default);
+  color: var(--color-text-primary);
+}
+
+.mark[data-tone="good"] {
+  border-color: transparent;
+  background: var(--color-success-surface);
+  color: var(--color-success-text);
+}
+
+.mark[data-tone="bad"] {
+  border-color: transparent;
+  background: var(--color-record-surface);
+  color: var(--color-record-text);
+}
+
+/* Why it stopped, and what to do, come before anything else. */
+.failed {
+  border-color: var(--color-record-text);
+}
+
+.failedText {
+  font: var(--type-body);
+  font-size: var(--fs-base);
+  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+}
+
+/* Each answer is a tile, so a yes/no does not run down the page. */
+.choices .choice {
+  display: inline-flex;
+  margin: 0 var(--space-2) var(--space-2) 0;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-control);
+}
+
+.choices {
+  display: block;
+}
+
+.choices .choice:has(input:checked) {
+  border-color: var(--color-action-primary);
+  box-shadow: inset 0 0 0 1px var(--color-action-primary);
 }

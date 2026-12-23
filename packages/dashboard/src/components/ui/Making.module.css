@@ -1,0 +1,82 @@
+.making {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.making li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 24px 1fr;
+  column-gap: var(--space-3);
+  align-items: center;
+}
+
+/* The line that ties one moment to the next. */
+.making li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 11px;
+  top: 26px;
+  bottom: -14px;
+  width: 2px;
+  background: var(--color-border-default);
+}
+
+.mark {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--color-surface-subtle);
+  color: var(--color-text-meta);
+}
+
+.making [data-state="done"] .mark {
+  background: var(--color-success-text);
+  color: var(--color-text-inverse);
+}
+
+.making [data-state="now"] .mark {
+  background: var(--color-surface-default);
+}
+
+.title {
+  font: var(--type-body-medium);
+  color: var(--color-text-primary);
+}
+
+.making [data-state="next"] .title {
+  color: var(--color-text-meta);
+}
+
+.detail {
+  grid-column: 2;
+  font: var(--type-body);
+  color: var(--color-text-secondary);
+}
+
+.spinner {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid var(--color-border-default);
+  border-top-color: var(--color-action-primary);
+  animation: turn 900ms linear infinite;
+}
+
+@keyframes turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
+}

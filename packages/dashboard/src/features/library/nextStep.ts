@@ -47,8 +47,8 @@ export function nextStep(status: DraftStatus, trialStatus?: string | null): Next
       return {
         label: "Ready to try",
         tone: "neutral",
-        sentence: "Check the steps, then try it on your test file.",
-        action: "Check and try",
+        sentence: "Try it. The test reads your real email and writes to your test file.",
+        action: "Try it",
         needsYou: true,
         progress: { done: 1, current: 1 },
       };
@@ -56,7 +56,7 @@ export function nextStep(status: DraftStatus, trialStatus?: string | null): Next
       return {
         label: "Trying it out",
         tone: "neutral",
-        sentence: "TeachOnce is trying it on your test file. This can take a moment.",
+        sentence: "TeachOnce is reading your real email and writing to your test file. This can take a moment.",
         action: "Open",
         needsYou: false,
         progress: { done: 1, current: 1 },
@@ -66,7 +66,7 @@ export function nextStep(status: DraftStatus, trialStatus?: string | null): Next
         ? {
             label: "Waiting for your OK",
             tone: "success",
-            sentence: "The test worked. Look at the results, then approve it.",
+            sentence: "The test finished. Check the results before you approve.",
             action: "Review and approve",
             needsYou: true,
             progress: { done: 2, current: 2 },
