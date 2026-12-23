@@ -612,15 +612,21 @@ def _outdated_reason(state: Any) -> str | None:
 
 
 def _retire_if_outdated(collection: Any, doc: dict[str, Any]) -> dict[str, Any]:
-    status = doc["status"]
-    retryable = status == "failed" and doc.get("failedFrom") == "testing"
-    if status not in OUTDATABLE_STATUSES and not retryable:
+    def candidate(found: dict[str, Any]) -> bool:
+        return found["status"] in OUTDATABLE_STATUSES or (
+            found["status"] == "failed" and found.get("failedFrom") == "testing"
+        )
+
+    if not candidate(doc):
         return doc
-    state = doc.get("state")
     try:
-        if state is None:  # the list reads without state
-            state = _get_draft_or_404(collection, doc["draftId"]).get("state")
-        reason = _outdated_reason(state)
+        if "state" not in doc:  # the list reads without state and error
+            doc = _get_draft_or_404(collection, doc["draftId"])
+            if not candidate(doc):
+                return doc
+        status = doc["status"]
+        retryable = status == "failed"
+        reason = _outdated_reason(doc.get("state"))
         if reason is None:
             return doc
         # A failed trial may have warned about written rows: keep that warning.

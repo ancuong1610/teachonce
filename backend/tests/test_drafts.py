@@ -960,7 +960,8 @@ def test_outdated_tested_draft_cannot_be_approved(env, monkeypatch):
     assert collection._docs[draft["draftId"]]["status"] == "failed"
 
 
-def test_outdated_after_failed_trial_keeps_the_row_warning(env, monkeypatch):
+@pytest.mark.parametrize("list_first", [False, True])
+def test_outdated_after_failed_trial_keeps_the_row_warning(env, monkeypatch, list_first):
     collection, _, client = env
     draft = _create_ready_draft(client)
     collection._docs[draft["draftId"]].update(
@@ -968,5 +969,7 @@ def test_outdated_after_failed_trial_keeps_the_row_warning(env, monkeypatch):
         error={"code": "interrupted", "message": "Rows may have been written."},
     )
     _make_outdated(monkeypatch)
+    if list_first:
+        assert client.get("/api/v1/drafts").json()[0]["status"] == "failed"
     error = client.get(f"/api/v1/drafts/{draft['draftId']}").json()["error"]
     assert error["message"] == f"Rows may have been written. {OUTDATED}"
