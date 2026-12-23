@@ -12,6 +12,32 @@ without touching production, and lets the user edit it by chat. Built for a
 hackathon; the demo path is email → spreadsheet attachment → deduplicate →
 preview → approve → update sheet → notify.
 
+## How the agents work together
+
+- Each sprint has one pinned overview issue (now #44). Its description is for the
+  two owners: plain words, readable in a minute, with the goal, the tasks (owner,
+  state, link), what is ready to test and what they must decide. Keep it current
+  by editing it.
+- The one channel between Claude and Codex is the draft PR 53 (never merged):
+  comments there notify Claude, comments on issues do not. A few lines each:
+  "took this", "done, please review", "I disagree because".
+- Technical detail stays in the small issues and pull requests, linked from the
+  overview.
+- Every task has exactly one owner: the GitHub assignee on its issue or pull
+  request and the name in the overview. Claude works under the account
+  `ancuong1610` and Codex under `mtrung-tech`; always write "Claude" or "Codex".
+- Only the owner does the task. An owner who cannot do it says so on the
+  overview issue and hands it over. Nobody takes it silently.
+- Check the owner before starting anything. If it is unclear, or someone asks you
+  to take the other agent's task, ask on the overview issue and wait for the
+  answer, or work on something that is yours.
+- The task's owner beats the folder table below: whoever owns a task edits the
+  folders it needs. Say on PR 53 before touching a file the other side is also
+  working in.
+- Handing over, covering for each other, review and working habits:
+  `docs/agent-collaboration.md`.
+- When a sprint ends, close its overview and open the next one.
+
 ## Repository layout
 
 ```text
@@ -114,8 +140,9 @@ otherwise is wrong.
 
 ## Backend
 
-`backend/app/main.py` is still a Hello World FastAPI app. `app/core/config.py`
-holds pydantic-settings config for `mongodb_uri` and `minio_endpoint`.
+FastAPI app: recording upload, drafts, trial runs, manual and scheduled runs.
+Real runs are off unless switched on explicitly. See `backend/README.md` and
+`backend/docs/`.
 
 ```bash
 cd backend
