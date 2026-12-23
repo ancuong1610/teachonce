@@ -5,6 +5,9 @@ Sheets. Each teammate runs their own instance and signs in to their own test
 accounts. It does not configure TeachOnce account sign-in (#17/#15), import
 workflows, run trials, enable live execution or enable schedules.
 
+This setup is optional: an existing supported 2.36.7 or 2.38.7 container
+can also be used with the [trial guide](trial.md).
+
 ## Start and verify
 
 From the repository root, with Docker Desktop running:
@@ -76,7 +79,8 @@ for the exact external actions:
    as needed: trial emails were not marked, so a live run may append them again.
 4. Only with separate approval/configuration for live actions, run once,
    inspect rows/handled emails/summary, then repeat to check duplicates.
-   Leave daily schedules off. See [run configuration](runs.md).
+   Leave daily schedules off. See [run configuration](runs.md) and the
+   [Sheets credential/destination settings](trial.md#google-sheets-mode).
 
 Record the exact candidate SHA and redacted counts/status in the PR. Reuse
 existing offline evidence; do not claim a real-account pass without observing it.

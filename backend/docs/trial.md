@@ -31,6 +31,15 @@ URI** in Google Cloud Console / Microsoft Entra ID:
 http://localhost:5678/rest/oauth2-credential/callback
 ```
 
+Before creating Google credentials, use your own Google Cloud project and
+enable **Gmail API** and **Google Sheets API** in its API Library. Configure
+the OAuth consent screen; for an External app in Testing, add the test Google
+account under **Google Auth platform → Audience → Test users**. Create a
+Web application OAuth client with the redirect URI above, then enter its
+client ID and secret only in n8n. See Google's
+[project/API setup](https://developers.google.com/workspace/guides/create-project)
+and [consent/test-user setup](https://developers.google.com/workspace/guides/configure-oauth-consent).
+
 ### Gmail (`gmailOAuth2`)
 
 In n8n, go to **Credentials -> Add credential -> Gmail OAuth2 API**.
