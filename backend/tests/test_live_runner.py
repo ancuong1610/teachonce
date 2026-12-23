@@ -5,6 +5,8 @@ import json
 import re
 import threading
 from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -215,15 +217,19 @@ def _node_run(count: int = 1, *, status: str = "success", error: dict | None = N
 
 def _fake_docker_runner(exec_stdout: str = "", exec_rc: int = 0):
     calls: list[list[str]] = []
+    imported_workflow: dict = {}
 
     def runner(cmd: list[str], *, timeout: int):
         calls.append(list(cmd))
         if cmd[1] == "cp":
+            imported_workflow.update(json.loads(Path(cmd[2]).read_text(encoding="utf-8")))
             return {"returncode": 0, "stdout": "", "stderr": ""}
         if "chown" in cmd:
             return {"returncode": 0, "stdout": "", "stderr": ""}
         if "import:workflow" in cmd:
             return {"returncode": 0, "stdout": "Successfully imported 1 workflow.\n", "stderr": ""}
+        if "export:workflow" in cmd:
+            return {"returncode": 0, "stdout": json.dumps([imported_workflow]), "stderr": ""}
         if "execute" in cmd:
             return {"returncode": exec_rc, "stdout": exec_stdout, "stderr": ""}
         if "rm" in cmd:
@@ -340,7 +346,7 @@ def test_parse_lock_busy_and_pre_import_failures():
 
 def test_parse_success_zero_mails_and_full_proof():
     wf = _prepared()
-    zero_out = _run_payload(run_data={"Search Gmail": _node_run(0)})
+    zero_out = _run_payload(run_data={"Manual Trigger": _node_run(1), "Search Gmail": _node_run(0)})
     res_zero = parse_live_execution_result(
         wf, DockerExecutionResult(stage="execute", status="ok", returncode=0, stdout=zero_out)
     )
@@ -408,6 +414,7 @@ def test_parse_proved_nothing_written_vs_unknown():
 ])
 def test_parse_incomplete_proof_is_unknown(run_data):
     wf = _prepared()
+    run_data = {"Manual Trigger": _node_run(1), "Map Fields": _node_run(2), **run_data}
     res = parse_live_execution_result(
         wf,
         DockerExecutionResult(stage="execute", status="ok", returncode=0, stdout=_run_payload(run_data=run_data)),
@@ -415,6 +422,49 @@ def test_parse_incomplete_proof_is_unknown(run_data):
     assert res.status == "unknown"
     assert res.error_code == "run_outcome_unknown"
     assert res.skipped >= 0
+
+
+@pytest.mark.parametrize("node_name", ["Map Fields", "Append Excel", "Mark Processed", "Send Summary"])
+def test_empty_search_with_downstream_execution_is_unknown(node_name):
+    run_data = {
+        "Manual Trigger": _node_run(1),
+        "Search Gmail": _node_run(0),
+        node_name: _node_run(1),
+    }
+    result = parse_live_execution_result(
+        _prepared(),
+        DockerExecutionResult(stage="execute", status="ok", returncode=0, stdout=_run_payload(run_data=run_data)),
+    )
+    assert result.status == "unknown"
+    assert result.error_code == "run_outcome_unknown"
+    assert result.verified_apps == ()
+
+
+@pytest.mark.parametrize(("node_name", "runs_data"), [
+    ("Manual Trigger", _node_run(0)),
+    ("Search Gmail", [{"executionStatus": "success", "data": {"main": [None]}}]),
+    ("Map Fields", _node_run(1)),
+    ("Append Excel", _node_run(1) + _node_run(1)),
+    ("Send Summary", _node_run(0)),
+    ("Send Summary", _node_run(2)),
+    ("Send Summary", [{"executionStatus": "success", "data": {"main": [[None]]}}]),
+])
+def test_success_requires_consistent_outputs_from_each_node(node_name, runs_data):
+    run_data = {
+        "Manual Trigger": _node_run(1),
+        "Search Gmail": _node_run(2),
+        "Map Fields": _node_run(2),
+        "Append Excel": _node_run(2),
+        "Mark Processed": _node_run(2),
+        "Send Summary": _node_run(1),
+        node_name: runs_data,
+    }
+    result = parse_live_execution_result(
+        _prepared(),
+        DockerExecutionResult(stage="execute", status="ok", returncode=0, stdout=_run_payload(run_data=run_data)),
+    )
+    assert result.status == "unknown"
+    assert result.error_code == "run_outcome_unknown"
 
 
 def test_parse_timeout_broker_port_and_missing_output_are_unknown():
@@ -506,7 +556,8 @@ def test_failure_email_allowlist_and_send():
         container=CONTAINER, gmail_credential_id=GMAIL_CRED, send_to=SEND_TO,
         timezone="UTC", runner=runner, now=FIXED_NOW,
     ) is True
-    assert len(calls) == 5
+    assert len(calls) == 6
+    assert "export:workflow" in calls[3]
 
     bad_runner, _ = _fake_docker_runner(exec_stdout=_run_payload(run_data={"Start": _node_run(1)}))
     assert send_failure_email(
@@ -698,6 +749,105 @@ def _configure_live_env(monkeypatch, drafts, history, *, timeout_seconds: int = 
         "live_run_timeout_seconds": timeout_seconds,
     }.items():
         monkeypatch.setattr(settings, name, val)
+
+
+@pytest.mark.parametrize(("scenario", "notice_outputs", "expected_claim"), [
+    ("empty", 1, "sent"),
+    ("empty", 0, "attempted"),
+    ("positive", 1, None),
+    ("contradictory_empty", 1, None),
+    ("contradictory_positive", 1, None),
+])
+def test_live_run_notice_and_lease_follow_execution_proof(
+    monkeypatch, scenario, notice_outputs, expected_claim,
+):
+    class FakeDrafting:
+        class DraftingError(Exception):
+            pass
+
+        @staticmethod
+        def build_run_workflow(*_args, **_kwargs):
+            return _valid_raw_workflow()
+
+    drafts, history = Collection(), Collection()
+    initial_state = {"provider": "ai", "recipient": SEND_TO}
+    drafts.rows.append({
+        "draftId": DRAFT_ID, "revision": REVISION, "status": "approved",
+        "state": initial_state.copy(),
+    })
+    _configure_live_env(monkeypatch, drafts, history)
+
+    def restore(_drafting, state):
+        config = SimpleNamespace(field_path="sendTo", value=state["recipient"])
+        step = SimpleNamespace(capability="gmail.send_message", config=[config])
+        return SimpleNamespace(workflow_draft=SimpleNamespace(steps=[step]))
+
+    monkeypatch.setattr(runs, "_import_drafting", FakeDrafting)
+    monkeypatch.setattr(runs, "restore_ai_draft", restore)
+    monkeypatch.setattr(runs, "get_run_runner", lambda setup: runs._build_run_executor(
+        setup, FakeDrafting(), object(),
+    ))
+    failure_notice = Mock()
+    monkeypatch.setattr(runs, "_maybe_send_failure_email", failure_notice)
+    notice_workflows = []
+
+    def execute(workflow, *, temp_prefix, **_kwargs):
+        if temp_prefix == "teachonce-live":
+            found = int(scenario in ("positive", "contradictory_positive"))
+            run_data = {"Manual Trigger": _node_run(), "Search Gmail": _node_run(found)}
+            if found:
+                run_data.update({
+                    "Map Fields": _node_run(),
+                    "Append Excel": _node_run(),
+                    "Mark Processed": _node_run(),
+                    "Send Summary": _node_run(int(scenario == "positive")),
+                })
+            if scenario == "contradictory_empty":
+                run_data["Append Excel"] = _node_run()
+            # The outcome belongs to the revision that ran, even if the draft changes.
+            drafts.rows[0]["state"]["recipient"] = "different@example.test"
+        else:
+            assert temp_prefix == "teachonce-notify"
+            assert history.rows[0]["noNewInvoicesEmail"] == "attempted"
+            notice_workflows.append(workflow)
+            run_data = {
+                "Start": _node_run(),
+                "Send no new invoices email": _node_run(notice_outputs),
+            }
+        return DockerExecutionResult(
+            stage="execute", status="ok", returncode=0, stdout=_run_payload(run_data=run_data),
+        )
+
+    monkeypatch.setattr(live_runner, "execute_workflow_in_container", execute)
+    client = TestClient(app)
+    response = client.post(f"/api/v1/drafts/{DRAFT_ID}/runs", json={"revision": REVISION})
+    assert response.status_code == 202
+    run_id = response.json()["runId"]
+    record = history.find_one({"_id": run_id})
+    ambiguous_run = scenario.startswith("contradictory")
+    assert record["status"] == ("failed" if ambiguous_run else "succeeded")
+    assert record["errorCode"] == ("run_outcome_unknown" if ambiguous_run else None)
+    assert record["leaseHeld"] is ambiguous_run
+    assert failure_notice.call_count == int(ambiguous_run)
+
+    if expected_claim is None:
+        assert "noNewInvoicesEmail" not in record
+        assert not notice_workflows
+        return
+
+    assert record["noNewInvoicesEmail"] == expected_claim
+    runs._maybe_send_no_new_invoices_email(history, run_id, initial_state, runs._live_settings())
+    assert len(notice_workflows) == 1
+    notice = notice_workflows[0]
+    assert notice["active"] is False
+    assert len(notice["nodes"]) == 2
+    assert notice["nodes"][1]["parameters"] == {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": SEND_TO,
+        "subject": "TeachOnce found no new invoices",
+        "message": "Your TeachOnce workflow finished and found no new invoices.",
+    }
 
 
 def _expired_running_doc(run_id: str, deadline_at: int) -> dict:

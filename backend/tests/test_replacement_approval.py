@@ -494,6 +494,8 @@ def test_concurrent_same_replacement_does_not_release_approved_claim(env, monkey
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         future_a = pool.submit(_decide, client, NEW, 3)
+        # Server workers can enter in a different order than submitted requests.
+        assert a_claimed.wait(timeout=3)
         future_b = pool.submit(_decide, client, NEW, 3)
 
         # Wait until B finishes and fails with 409 while A is still paused before finalize.
