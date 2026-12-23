@@ -408,6 +408,25 @@ try {
     `chrome-extension://${extId}/src/sidepanel/index.html`,
   );
   await bigReviewPage.waitForSelector("text=Nothing has been sent yet.");
+  // "Delete step" on a step with pictures must ask right above the button, not off screen.
+  await bigReviewPage.getByRole("button", { name: "Add step below step 1" }).click();
+  await bigReviewPage.getByRole("button", { name: "Delete step 1" }).click();
+  const question = bigReviewPage.getByRole("group", { name: "Delete step 1" });
+  assert.equal(
+    await question.evaluate((el) => el.nextElementSibling?.className),
+    "sp__stepFoot",
+    "keep-or-delete question must sit next to the Delete step button",
+  );
+  await question.getByRole("button", { name: "Cancel" }).click();
+  await bigReviewPage.getByRole("button", { name: "Delete step 2" }).click();
+  assert.equal(await bigReviewPage.locator(".sp__step").count(), 1, "empty step is deleted at once");
+  // The "?" hint fades before it closes.
+  await bigReviewPage.getByRole("button", { name: "How to change your steps" }).click();
+  assert.equal(
+    await bigReviewPage.locator(".sp__tip").evaluate((el) => getComputedStyle(el).animationName),
+    "sp-tip-out",
+  );
+
   nextStatus = 201;
   await bigReviewPage.getByRole("button", { name: "Review & send" }).click();
   await bigReviewPage.getByRole("button", { name: "Send to TeachOnce" }).click();

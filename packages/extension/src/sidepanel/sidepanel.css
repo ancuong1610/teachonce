@@ -265,6 +265,14 @@ body {
   border-radius: 12px;
   background: var(--color-surface-subtle);
   color: var(--color-text-primary);
+  /* Fades out in the last moments before HINT_MS closes it. */
+  animation: sp-tip-out 0.6s ease 7.4s forwards;
+}
+
+@keyframes sp-tip-out {
+  to {
+    opacity: 0;
+  }
 }
 
 /* ---------- the step thread ---------- */

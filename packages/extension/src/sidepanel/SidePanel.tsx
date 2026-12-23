@@ -920,40 +920,6 @@ function ReviewStepCard({
       <StepTitle index={index} title={title} disabled={busy} onRename={onRename} />
       <span className="sp__cardMeta">{plural(captures.length, "screenshot")}</span>
 
-      {deleting && stepCount > 1 && (
-        <div className="sp__stepTools" role="group" aria-label={`Delete step ${index}`}>
-          <button
-            type="button"
-            className="sp__act"
-            disabled={busy}
-            onClick={() => {
-              setDeleting(false);
-              onRemoveStep();
-            }}
-          >
-            Keep contents (join step {neighbour})
-          </button>
-          <button
-            type="button"
-            className="sp__act"
-            disabled={busy}
-            onClick={() => {
-              const sure = window.confirm(
-                `Delete step ${index} with its screenshots, clicks and typing? None of it will be sent. This cannot be undone.`,
-              );
-              if (!sure) return;
-              setDeleting(false);
-              onDeleteContents();
-            }}
-          >
-            Delete everything
-          </button>
-          <button type="button" className="sp__act" onClick={() => setDeleting(false)}>
-            Cancel
-          </button>
-        </div>
-      )}
-
       {captures.length > 0 && (
         <div className="sp__thumbGrid" data-testid={`step-grid-${index}`}>
           {captures.map((cap, ci) => {
@@ -1035,6 +1001,41 @@ function ReviewStepCard({
               </li>
             ))}
           </ul>
+        </div>
+      )}
+
+      {/* Right above "Delete step", so the question shows where the press was. */}
+      {deleting && stepCount > 1 && (
+        <div className="sp__stepTools" role="group" aria-label={`Delete step ${index}`}>
+          <button
+            type="button"
+            className="sp__act"
+            disabled={busy}
+            onClick={() => {
+              setDeleting(false);
+              onRemoveStep();
+            }}
+          >
+            Keep contents (join step {neighbour})
+          </button>
+          <button
+            type="button"
+            className="sp__act"
+            disabled={busy}
+            onClick={() => {
+              const sure = window.confirm(
+                `Delete step ${index} with its screenshots, clicks and typing? None of it will be sent. This cannot be undone.`,
+              );
+              if (!sure) return;
+              setDeleting(false);
+              onDeleteContents();
+            }}
+          >
+            Delete everything
+          </button>
+          <button type="button" className="sp__act" onClick={() => setDeleting(false)}>
+            Cancel
+          </button>
         </div>
       )}
 
