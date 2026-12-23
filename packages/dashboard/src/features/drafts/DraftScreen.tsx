@@ -506,7 +506,8 @@ export function DraftScreen() {
       )}
       {showBackLink && replacesDraftId && (
         <Link to={`/drafts/${encodeURIComponent(replacesDraftId)}`} className={styles.backLink}>
-          Back to your current workflow
+          {/* Once this one is approved, the linked draft is no longer the current one. */}
+          {draft.status === "approved" ? "View the previous version" : "Back to your current workflow"}
         </Link>
       )}
 
