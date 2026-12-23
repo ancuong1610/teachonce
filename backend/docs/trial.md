@@ -126,7 +126,7 @@ export TEACHONCE_TRIAL_LABEL_ID="<label-id>"
 export TEACHONCE_TRIAL_TIMEZONE=Europe/Berlin   # IANA name, validated
 export TEACHONCE_TRIAL_TIMEOUT_SECONDS=120      # minimum 30
 # TEACHONCE_DRAFT_TIMEOUT_SECONDS (default 600) must exceed
-# 2 * 30s setup + 2 * trial timeout + 30s cleanup.
+# 3 * 30s setup and verification + 2 * trial timeout + 30s cleanup.
 ```
 
 If any of the six name/ID variables is missing, a trial returns
@@ -150,6 +150,8 @@ PYTHONPATH=.:../ai/src poetry run uvicorn app.main:app --host 127.0.0.1 --port 8
 - Gmail search is capped at 5 messages; label and summary-email nodes are
   disabled; Excel append must match the configured workbook and worksheet
 - credentials are limited to the two configured credential IDs
+- after import, the runner exports the saved inactive workflow and verifies its
+  credential types and IDs, destinations, and execution settings before running it
 - `import:workflow` and `execute` run under `timeout -k 5` with an inner limit
   below the host timeout; exit codes 124, 137 and 143 count as a timeout
 - `n8n execute` gets its own broker port
