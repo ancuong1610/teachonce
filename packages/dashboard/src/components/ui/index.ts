@@ -23,3 +23,4 @@ export { TriggerSchedule, type TriggerScheduleProps } from "./TriggerSchedule";
 export { PhaseStep, type PhaseStepProps, type PhaseStepState } from "./PhaseStep";
 export { PhaseTimeline, type PhaseTimelineProps, type TimelinePhase } from "./PhaseTimeline";
 export { RecentRunRow, type RecentRunRowProps, type RunRowState } from "./RecentRunRow";
+export { Stages } from "./Stages";

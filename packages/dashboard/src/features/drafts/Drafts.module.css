@@ -30,12 +30,27 @@
   overflow-wrap: anywhere;
 }
 
-.title:focus {
+/* The title takes focus only so a screen reader hears the new state. It is
+   not a control, so it draws no ring. */
+.title:focus,
+.title:focus-visible {
   outline: none;
+  box-shadow: none;
 }
 
-.title:focus-visible {
-  box-shadow: var(--effect-focus-ring);
+.goal {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font: var(--type-body);
+  font-size: var(--fs-base);
+  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.goalLabel {
+  font: var(--type-label);
+  color: var(--color-text-meta);
 }
 
 .srOnly {
@@ -71,19 +86,6 @@
 .body {
   font: var(--type-body);
   color: var(--color-text-secondary);
-}
-
-.goal {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  font: var(--type-body);
-  color: var(--color-text-primary);
-}
-
-.goalLabel {
-  font: var(--type-label);
-  color: var(--color-text-meta);
 }
 
 .working {
@@ -169,45 +171,51 @@
 
 /* ---------- steps ---------- */
 
-.steps,
-.results {
+/* One card with hairline rows: the steps are a single list, not four cards. */
+.steps {
   list-style: none;
   margin: 0;
   padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+  background: var(--color-surface-default);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-panel);
 }
 
-.step,
-.result {
+.step {
   display: flex;
   align-items: flex-start;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
-  background: var(--color-surface-default);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-control);
 }
 
-/* Writing and sending carry a heavier border as well as words and an icon. */
-.step[data-effect="write"],
-.step[data-effect="send"] {
-  border-width: 2px;
-  padding: calc(var(--space-3) - 1px) calc(var(--space-4) - 1px);
-  border-color: var(--color-border-strong);
+.step + .step {
+  border-top: 1px solid var(--color-border-divider);
 }
 
 .stepNo {
   flex: none;
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
-  background: var(--color-action-primary);
-  color: var(--color-text-inverse);
+  background: var(--color-surface-subtle);
+  color: var(--color-text-primary);
   font: var(--type-label);
+}
+
+.step[data-status="succeeded"] .stepNo {
+  color: var(--color-success-text);
+  background: var(--color-success-surface);
+}
+
+.step[data-status="failed"] .stepNo {
+  color: var(--color-record-text);
+  background: var(--color-record-surface);
+}
+
+.step[data-status="skipped"] .stepNo {
+  color: var(--color-text-muted);
 }
 
 .stepBody {
@@ -215,13 +223,26 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-1);
 }
 
 .stepLabel {
   font: var(--type-body-medium);
   color: var(--color-text-primary);
   overflow-wrap: anywhere;
+}
+
+.outcome {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  font: var(--type-body);
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.step[data-status="failed"] .outcome {
+  color: var(--color-record-text);
 }
 
 .stepMeta {
@@ -238,6 +259,7 @@
   gap: 4px;
 }
 
+/* Writing and sending are said in words and an icon, never colour alone. */
 .effect[data-effect="write"],
 .effect[data-effect="send"] {
   padding: 1px 8px;
@@ -247,8 +269,25 @@
   font-weight: 600;
 }
 
+/* ---------- past runs and accounts ---------- */
+
+.results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
 .result {
+  display: flex;
   align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-surface-default);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-control);
 }
 
 .result[data-status="succeeded"] svg {
@@ -314,6 +353,9 @@
 }
 
 .backLink {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
   align-self: flex-start;
   font: var(--type-caption);
   color: var(--color-text-secondary);
@@ -449,4 +491,8 @@
   .actions > button {
     flex: 1 1 100%;
   }
+}
+
+.changeForm textarea {
+  min-height: 72px;
 }

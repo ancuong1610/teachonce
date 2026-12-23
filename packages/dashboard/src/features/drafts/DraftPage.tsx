@@ -1,13 +1,17 @@
 import { useEffect, useRef, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 
-import { StatusPill, type BadgeTone } from "@/components/ui";
+import { Icon } from "@teachonce/shared";
+
+import { Stages } from "@/components/ui";
+import type { Progress } from "@/features/library/nextStep";
 
 import styles from "./Drafts.module.css";
 
 export interface DraftPageProps {
   title: string;
-  /** Short status chip above the title. */
-  chip?: { tone: BadgeTone; text: string };
+  /** Where it stands between Check, Try and Approve. */
+  progress?: Progress | null;
   /** One short sentence for screen readers, read out when the state changes. */
   announce?: string;
   /** Focus moves to the title whenever this changes. */
@@ -19,7 +23,7 @@ export interface DraftPageProps {
  * Frame shared by every state of the draft screens: one page title that takes
  * focus when the state changes, and a polite live region for the news.
  */
-export function DraftPage({ title, chip, announce, focusKey, children }: DraftPageProps) {
+export function DraftPage({ title, progress, announce, focusKey, children }: DraftPageProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     heading.current?.focus({ preventScroll: false });
@@ -28,10 +32,13 @@ export function DraftPage({ title, chip, announce, focusKey, children }: DraftPa
     <div className={styles.page}>
       <div className={styles.column}>
         <header className={styles.head}>
-          {chip && <StatusPill tone={chip.tone}>{chip.text}</StatusPill>}
+          <Link to="/library" className={styles.backLink}>
+            <Icon name="arrow-left" size={14} /> All workflows
+          </Link>
           <h1 ref={heading} tabIndex={-1} className={styles.title}>
             {title}
           </h1>
+          {progress && <Stages {...progress} />}
         </header>
         <p role="status" aria-live="polite" className={styles.srOnly}>
           {announce ?? title}

@@ -3,8 +3,9 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { Icon } from "@teachonce/shared";
 
-import { Button, Surface, type BadgeTone } from "@/components/ui";
+import { Button, Surface } from "@/components/ui";
 import fieldStyles from "@/components/ui/Field.module.css";
+import { nextStep } from "@/features/library/nextStep";
 
 import {
   decide,
@@ -17,6 +18,7 @@ import {
   startTrial,
   type Draft,
   type DraftStep,
+  type TrialStep,
 } from "./api";
 import { DraftPage, Spinner } from "./DraftPage";
 import styles from "./Drafts.module.css";
@@ -61,26 +63,37 @@ function effectText(step: DraftStep): string {
   return "Only reads";
 }
 
-function Steps({ steps }: { steps: DraftStep[] }) {
+/** The steps, and after a test what happened at each one, in a single list. */
+function Steps({ steps, results }: { steps: DraftStep[]; results?: TrialStep[] }) {
   return (
     <ol className={styles.steps} role="list">
-      {steps.map((s, i) => (
-        <li key={s.id} className={styles.step} data-effect={s.effect}>
-          <span className={styles.stepNo} aria-hidden="true">
-            {i + 1}
-          </span>
-          <span className={styles.stepBody}>
-            <span className={styles.stepLabel}>{s.label}</span>
-            <span className={styles.stepMeta}>
-              {appName(s) && <span>{appName(s)}</span>}
-              <span className={styles.effect} data-effect={s.effect}>
-                {s.effect !== "read" && <Icon name={s.effect === "send" ? "send" : "pencil"} size={13} />}
-                {effectText(s)}
+      {steps.map((s, i) => {
+        const result = results?.find((r) => r.id === s.id);
+        const res = result ? (STEP_RESULT[result.status] ?? STEP_RESULT.skipped) : null;
+        return (
+          <li key={s.id} className={styles.step} data-status={result?.status}>
+            <span className={styles.stepNo} aria-hidden="true">
+              {res ? <Icon name={res.icon} size={18} /> : i + 1}
+            </span>
+            <span className={styles.stepBody}>
+              <span className={styles.stepLabel}>{s.label}</span>
+              {res && (
+                <span className={styles.outcome}>
+                  <strong>{res.word}</strong>
+                  {result?.summary && <span>{result.summary}</span>}
+                </span>
+              )}
+              <span className={styles.stepMeta}>
+                {s.effect === "read" && appName(s) && <span>{appName(s)}</span>}
+                <span className={styles.effect} data-effect={s.effect}>
+                  {s.effect !== "read" && <Icon name={s.effect === "send" ? "send" : "pencil"} size={13} />}
+                  {effectText(s)}
+                </span>
               </span>
             </span>
-          </span>
-        </li>
-      ))}
+          </li>
+        );
+      })}
     </ol>
   );
 }
@@ -91,68 +104,20 @@ const STEP_RESULT = {
   skipped: { word: "Skipped", icon: "clock" },
 } as const;
 
-function TrialSummary({ draft }: { draft: Draft }) {
+function TrialNotes({ draft }: { draft: Draft }) {
   const t = draft.trialResult;
   if (!t) return null;
   const rows = typeof t.rowsWritten === "number" ? t.rowsWritten : null;
   return (
-    <section aria-labelledby="trial-h" className={styles.section}>
-      <h2 id="trial-h" className={styles.h2}>
-        What happened
-      </h2>
-      <ul className={styles.results} role="list">
-        {t.steps.map((r, i) => {
-          const known = draft.steps.find((s) => s.id === r.id);
-          const res = STEP_RESULT[r.status] ?? STEP_RESULT.skipped;
-          return (
-            <li key={r.id} className={styles.result} data-status={r.status}>
-              <Icon name={res.icon} size={18} />
-              <span className={styles.stepBody}>
-                <span className={styles.stepLabel}>
-                  {i + 1}. {known?.label ?? `Step ${i + 1}`}
-                </span>
-                <span className={styles.stepMeta}>
-                  <strong>{res.word}</strong>
-                  {r.summary && <span>{r.summary}</span>}
-                </span>
-              </span>
-            </li>
-          );
-        })}
-      </ul>
+    <>
       {rows !== null && (
         <p className={styles.rows}>
           Rows added to your test file: <strong>{rows}</strong>
         </p>
       )}
       {t.message && <p className={styles.body}>{t.message}</p>}
-    </section>
+    </>
   );
-}
-
-function chipFor(draft: Draft): { tone: BadgeTone; text: string } {
-  switch (draft.status) {
-    case "drafting":
-      return { tone: "neutral", text: "Working" };
-    case "needs_answers":
-      return { tone: "warning", text: "Needs your answers" };
-    case "ready":
-      return { tone: "neutral", text: "Ready to try" };
-    case "testing":
-      return { tone: "neutral", text: "Trying it" };
-    case "tested":
-      return draft.trialResult?.status === "succeeded"
-        ? { tone: "success", text: "Trial worked" }
-        : { tone: "stopped", text: "Trial did not work" };
-    case "approved":
-      return { tone: "success", text: "Approved" };
-    case "replaced":
-      return { tone: "neutral", text: "Replaced" };
-    case "rejected":
-      return { tone: "stopped", text: "Rejected" };
-    default:
-      return { tone: "stopped", text: "Stopped" };
-  }
 }
 
 function titleFor(draft: Draft): string {
@@ -166,7 +131,7 @@ function titleFor(draft: Draft): string {
     case "testing":
       return "Trying your workflow";
     case "tested":
-      return draft.trialResult?.status === "succeeded" ? "The trial worked" : "The trial did not work";
+      return draft.trialResult?.status === "succeeded" ? "The test worked" : "The test did not work";
     case "approved":
       return "Approved";
     case "replaced":
@@ -456,7 +421,7 @@ export function DraftScreen() {
   const tryIt = () => void run(() => startTrial(draft.draftId, draft.revision));
   const reject = () => void run(() => decide(draft.draftId, draft.revision, "reject"));
   const approve = () => {
-    /* Only a trial that worked can be approved, whatever the server allows. */
+    /* Only a test that worked can be approved, whatever the server allows. */
     if (draft.status !== "tested" || !trialOk) return;
     void run(() => decide(draft.draftId, draft.revision, "approve"), { reloadOn503: true });
   };
@@ -473,7 +438,11 @@ export function DraftScreen() {
   return (
     <DraftPage
       title={titleFor(draft)}
-      chip={chipFor(draft)}
+      progress={
+        draft.status === "failed" || draft.status === "replaced" || draft.status === "rejected"
+          ? null
+          : nextStep(draft.status, draft.trialResult?.status).progress
+      }
       announce={announce}
       focusKey={`${draft.status}:${draft.trialResult?.status ?? ""}`}
     >
@@ -524,9 +493,13 @@ export function DraftScreen() {
       {draft.steps.length > 0 && (
         <section aria-labelledby="steps-h" className={styles.section}>
           <h2 id="steps-h" className={styles.h2}>
-            Steps
+            {draft.status === "tested" && draft.trialResult ? "What happened" : "Steps"}
           </h2>
-          <Steps steps={draft.steps} />
+          <Steps
+            steps={draft.steps}
+            results={draft.status === "tested" ? draft.trialResult?.steps : undefined}
+          />
+          {draft.status === "tested" && <TrialNotes draft={draft} />}
         </section>
       )}
 
@@ -577,7 +550,6 @@ export function DraftScreen() {
 
       {(draft.status === "ready" || draft.status === "tested") && (
         <section aria-labelledby="try-h" className={styles.section}>
-          {draft.status === "tested" && <TrialSummary draft={draft} />}
           {draft.error && (
             <p role="status" className={styles.note}>
               <Icon name="info" size={16} />
@@ -623,7 +595,7 @@ export function DraftScreen() {
           {draft.status === "tested" && !trialOk && (
             <p className={styles.note}>
               <Icon name="lock" size={16} />
-              <span>Approving is only possible after a trial that worked.</span>
+              <span>Approving is only possible after a test that worked.</span>
             </p>
           )}
         </section>
@@ -645,7 +617,7 @@ export function DraftScreen() {
               It runs only when you press Run now, or every day if you switch that on below.
             </p>
             <div className={styles.actions}>
-              <Button variant="primary" size="lg" onClick={toLibrary}>
+              <Button size="lg" onClick={toLibrary}>
                 Go to library
               </Button>
             </div>

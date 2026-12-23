@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 import { Icon } from "@teachonce/shared";
 
@@ -7,18 +7,21 @@ import {
   Button,
   CreateWorkflowSetup,
   SearchInput,
+  Stages,
   StatusPill,
   Surface,
-  type BadgeTone,
 } from "@/components/ui";
 import { useFocusTrap } from "@/components/ui/useFocusTrap";
 import {
   ApiError,
   decide,
+  draftIdForRecording,
+  getDraft,
   listDrafts,
   type DraftListItem,
   type DraftStatus,
 } from "@/features/drafts/api";
+import { classify, COPY, type Problem } from "@/features/drafts/recordingProblem";
 import {
   getSchedule,
   listDraftRuns,
@@ -27,7 +30,11 @@ import {
 } from "@/features/drafts/runsApi";
 import { usePoll } from "@/features/drafts/usePoll";
 
+import { nextStep } from "./nextStep";
+
 import styles from "./WorkflowLibraryScreen.module.css";
+
+const APP_NAME = { gmail: "Gmail", excel: "Excel", sheets: "Google Sheets" } as const;
 
 const REMOVABLE_STATUSES: ReadonlySet<DraftStatus> = new Set([
   "needs_answers",
@@ -35,33 +42,6 @@ const REMOVABLE_STATUSES: ReadonlySet<DraftStatus> = new Set([
   "tested",
   "failed",
 ]);
-
-interface StateMeta {
-  label: string;
-  tone: BadgeTone;
-  action: string;
-}
-
-function stateFor(item: DraftListItem): StateMeta {
-  switch (item.status) {
-    case "drafting":
-      return { label: "Being prepared", tone: "neutral", action: "Open" };
-    case "needs_answers":
-      return { label: "Needs your answers", tone: "warning", action: "Answer questions" };
-    case "ready":
-      return { label: "Ready to try", tone: "neutral", action: "Try it" };
-    case "testing":
-      return { label: "Trying it out", tone: "neutral", action: "Open" };
-    case "tested":
-      return item.trialResult?.status === "succeeded"
-        ? { label: "Waiting for your OK", tone: "success", action: "Open" }
-        : { label: "Needs attention", tone: "stopped", action: "Open" };
-    case "approved":
-      return { label: "Ready to use", tone: "success", action: "Open" };
-    default:
-      return { label: "Needs attention", tone: "stopped", action: "Open" };
-  }
-}
 
 function isSameLocalDay(a: Date, b: Date): boolean {
   return (
@@ -118,7 +98,32 @@ interface ApprovedMeta {
   lastRunLoaded?: boolean;
 }
 
+/* How long a draft the recorder just sent gets to show up in the list. */
+const LOOK_FOR_MS = 30_000;
+
+type Lookup = "looking" | "gone" | "gaveUp";
+
+function stepSummary(item: DraftListItem): string {
+  const count = item.steps.length;
+  if (count === 0) return "";
+  const apps = [...new Set(item.steps.map((s) => (s.app ? APP_NAME[s.app] : null)))]
+    .filter(Boolean)
+    .join(" and ");
+  const steps = `${count} ${count === 1 ? "step" : "steps"}`;
+  return apps ? `${steps} with ${apps}` : steps;
+}
+
 export function WorkflowLibraryScreen() {
+  /* The recorder opens /library?recording=<id> once a recording has been sent,
+     or ?draft=<id> when a draft already exists. */
+  const [params, setParams] = useSearchParams();
+  const draftParam = params.get("draft")?.trim() || null;
+  const recordingParam = draftParam ? null : params.get("recording")?.trim() || null;
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [lookup, setLookup] = useState<Lookup>("looking");
+  const cardRef = useRef<HTMLDivElement>(null);
+  const scrolledToRef = useRef<string | null>(null);
   const [items, setItems] = useState<DraftListItem[]>([]);
   const [view, setView] = useState<"loading" | "ready" | "error">("loading");
   const [refreshError, setRefreshError] = useState(false);
@@ -193,6 +198,61 @@ export function WorkflowLibraryScreen() {
     [items],
   );
   usePoll(view === "ready" && hasActive, () => void loadList(false));
+
+  /* Turn the recording into a draft (once: see api.ts), then treat it like
+     any other draft the recorder pointed at. */
+  useEffect(() => {
+    setProblem(null);
+    if (!recordingParam) return;
+    let cancelled = false;
+    draftIdForRecording(recordingParam)
+      .then((id) => {
+        if (cancelled) return;
+        setParams({ draft: id }, { replace: true });
+        void loadList(false);
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) setProblem(classify(e));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [recordingParam, attempt, setParams, loadList]);
+
+  const target = draftParam ? (items.find((i) => i.draftId === draftParam) ?? null) : null;
+  const targetId = target?.draftId ?? null;
+  const missing = view === "ready" && draftParam !== null && !target;
+  const looking = missing && lookup === "looking";
+
+  useEffect(() => setLookup("looking"), [draftParam]);
+
+  /* Not in the list: it may be a moment late, or gone for good. */
+  usePoll(looking, () => void loadList(false));
+  useEffect(() => {
+    if (!looking || !draftParam) return;
+    let cancelled = false;
+    getDraft(draftParam)
+      .then((d) => {
+        if (!cancelled && (d.status === "rejected" || d.status === "replaced")) setLookup("gone");
+      })
+      .catch(() => {
+        /* Not there yet, or unreachable: keep looking until the time is up. */
+      });
+    const timer = window.setTimeout(() => setLookup("gaveUp"), LOOK_FOR_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [looking, draftParam]);
+
+  useEffect(() => {
+    const card = cardRef.current;
+    if (!targetId || !card || scrolledToRef.current === targetId) return;
+    scrolledToRef.current = targetId;
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    card.focus({ preventScroll: true });
+    card.scrollIntoView({ block: "center", behavior: still ? "auto" : "smooth" });
+  }, [targetId]);
 
   const approvedKey = useMemo(
     () =>
@@ -301,6 +361,7 @@ export function WorkflowLibraryScreen() {
     try {
       await decide(item.draftId, item.revision, "reject");
       setConfirmRemoveId(null);
+      if (item.draftId === draftParam) setParams({}, { replace: true });
       await loadList(false);
     } catch (err) {
       const changed = err instanceof ApiError && err.status === 409;
@@ -324,10 +385,13 @@ export function WorkflowLibraryScreen() {
     if (!showSearch || !trimmedQuery) return items;
     return items.filter(
       (i) =>
+        i.draftId === draftParam ||
         i.goal.toLowerCase().includes(trimmedQuery) ||
         i.steps.some((s) => s.label.toLowerCase().includes(trimmedQuery)),
     );
-  }, [items, showSearch, trimmedQuery]);
+  }, [items, showSearch, trimmedQuery, draftParam]);
+  const waitingItems = items.filter((i) => nextStep(i.status, i.trialResult?.status).needsYou);
+  const waiting = waitingItems.length;
 
   return (
     <div className={styles.page}>
@@ -372,12 +436,10 @@ export function WorkflowLibraryScreen() {
         )}
 
         {view === "loading" && (
-          <Surface padding="lg" className={styles.stateCard}>
-            <p className={styles.working} role="status">
-              <span className={styles.spinner} aria-hidden="true" />
-              Loading your workflows…
-            </p>
-          </Surface>
+          <p className={styles.loading} role="status">
+            <span className={styles.spinner} aria-hidden="true" />
+            Loading your workflows…
+          </p>
         )}
 
         {view === "error" && (
@@ -394,8 +456,80 @@ export function WorkflowLibraryScreen() {
           </Surface>
         )}
 
-        {view === "ready" && items.length === 0 && (
-          <Surface padding="lg" className={styles.stateCard}>
+        {recordingParam && !problem && (
+          <div className={styles.arrival} role="status">
+            <span className={styles.spinner} aria-hidden="true" />
+            <div className={styles.arrivalText}>
+              <p className={styles.arrivalTitle}>Getting your workflow ready…</p>
+              <p>TeachOnce is opening your recording. You don&apos;t need to do anything.</p>
+            </div>
+          </div>
+        )}
+
+        {recordingParam && problem && (
+          <div className={styles.arrival} role="alert">
+            <Icon name="info" size={18} />
+            <div className={styles.arrivalText}>
+              <p className={styles.arrivalTitle}>{COPY[problem].title}</p>
+              <p>{COPY[problem].body}</p>
+              <div className={styles.stateActions}>
+                {COPY[problem].retry && (
+                  <Button variant="primary" onClick={() => setAttempt((n) => n + 1)}>
+                    Try again
+                  </Button>
+                )}
+                <Button variant="ghost" onClick={() => setParams({}, { replace: true })}>
+                  Dismiss
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {missing && (
+          <div className={styles.arrival} role="status">
+            {lookup === "looking" ? (
+              <>
+                <span className={styles.spinner} aria-hidden="true" />
+                <div className={styles.arrivalText}>
+                  <p className={styles.arrivalTitle}>Looking for your new workflow…</p>
+                  <p>It can take a moment to appear. You don&apos;t need to do anything.</p>
+                </div>
+              </>
+            ) : (
+              <>
+                <Icon name="info" size={18} />
+                <div className={styles.arrivalText}>
+                  <p className={styles.arrivalTitle}>
+                    {lookup === "gone"
+                      ? "That workflow is no longer in your library"
+                      : "We can't find that workflow yet"}
+                  </p>
+                  <p>
+                    {lookup === "gone"
+                      ? "It was removed or replaced by a newer version."
+                      : "It may still be on its way, or it was removed. Your other workflows are fine."}
+                  </p>
+                  <div className={styles.stateActions}>
+                    {lookup === "gone" ? (
+                      <Link to={`/drafts/${encodeURIComponent(draftParam)}`} className={styles.secondaryLink}>
+                        Open it
+                      </Link>
+                    ) : (
+                      <Button onClick={() => setLookup("looking")}>Check again</Button>
+                    )}
+                    <Button variant="ghost" onClick={() => setParams({}, { replace: true })}>
+                      Dismiss
+                    </Button>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {view === "ready" && items.length === 0 && !looking && !recordingParam && (
+          <Surface padding="lg" className={`${styles.stateCard} ${styles.empty}`}>
             <h2 className={styles.stateTitle}>Teach your first task</h2>
             <p className={styles.stateBody}>
               Show TeachOnce a task once and it turns it into a workflow you can reuse.
@@ -431,123 +565,159 @@ export function WorkflowLibraryScreen() {
         )}
 
         {view === "ready" && filtered.length > 0 && (
-          <ul className={styles.list} aria-label="Workflows">
-            {filtered.map((item) => {
-              const meta = stateFor(item);
-              const title = item.goal.trim() || "Untitled workflow";
-              const isChangeWaiting =
-                Boolean(item.replacesDraftId) &&
-                (item.status === "needs_answers" ||
-                  item.status === "ready" ||
-                  (item.status === "tested" && item.trialResult?.status === "succeeded"));
-              const canRemove = REMOVABLE_STATUSES.has(item.status);
-              const confirming = confirmRemoveId === item.draftId;
-              const removing = removingId === item.draftId;
-              const approvedMeta = item.status === "approved" ? metaById[item.draftId] : undefined;
-              const showSchedule = approvedMeta?.schedule !== undefined && approvedMeta.schedule !== null;
-              const showLastRun = Boolean(approvedMeta?.lastRunLoaded);
+          <section className={styles.listSection} aria-labelledby="all-h">
+            <div className={styles.listHead}>
+              <h2 id="all-h" className={styles.listTitle}>
+                All workflows
+              </h2>
+              <p className={styles.count}>
+                {items.length} {items.length === 1 ? "workflow" : "workflows"}
+                {waiting > 0 && ` · ${waiting} waiting for you`}
+              </p>
+            </div>
+            <ul className={styles.list} aria-label="Workflows">
+              {filtered.map((item) => {
+                const next = nextStep(item.status, item.trialResult?.status);
+                const title = item.goal.trim() || "Untitled workflow";
+                const arrived = item.draftId === targetId;
+                const isChangeWaiting =
+                  Boolean(item.replacesDraftId) &&
+                  (item.status === "needs_answers" ||
+                    item.status === "ready" ||
+                    (item.status === "tested" && item.trialResult?.status === "succeeded"));
+                const canRemove = REMOVABLE_STATUSES.has(item.status);
+                const confirming = confirmRemoveId === item.draftId;
+                const removing = removingId === item.draftId;
+                const approvedMeta = item.status === "approved" ? metaById[item.draftId] : undefined;
+                const showSchedule = Boolean(approvedMeta?.schedule);
+                const showLastRun = Boolean(approvedMeta?.lastRunLoaded);
+                const summary = stepSummary(item);
+                /* One dark button draws the eye: the new one if there is one,
+                   otherwise the first that is waiting for the person. */
+                const primary = item.draftId === (targetId ?? waitingItems[0]?.draftId);
 
-              return (
-                <li key={item.draftId}>
-                  <Surface padding="lg" className={styles.card}>
-                    <div className={styles.cardHead}>
-                      <h2 className={styles.cardTitle}>{title}</h2>
-                      <div className={styles.chips}>
-                        {item.replacesDraftId && item.status !== "approved" && (
-                          <StatusPill tone="warning">
-                            {isChangeWaiting ? "Change waiting for you" : "Change to a workflow"}
-                          </StatusPill>
-                        )}
-                        <StatusPill tone={meta.tone}>{meta.label}</StatusPill>
-                      </div>
-                    </div>
-
-                    {item.steps.length > 0 && (
-                      <ol className={styles.steps}>
-                        {item.steps.map((step, idx) => (
-                          <li key={step.id} className={styles.step}>
-                            <span className={styles.stepIndex} aria-hidden="true">
-                              {idx + 1}.
-                            </span>
-                            <span>{step.label}</span>
-                          </li>
-                        ))}
-                      </ol>
-                    )}
-
-                    {(showSchedule || showLastRun) && (
-                      <dl className={styles.metaList}>
-                        {showSchedule && (
-                          <div className={styles.metaRow}>
-                            <dt className={styles.metaLabel}>Schedule</dt>
-                            <dd className={styles.metaValue}>
-                              {formatSchedule(approvedMeta!.schedule!)}
-                            </dd>
-                          </div>
-                        )}
-                        {showLastRun && (
-                          <div className={styles.metaRow}>
-                            <dt className={styles.metaLabel}>Last run</dt>
-                            <dd className={styles.metaValue}>
-                              {formatLastRun(approvedMeta!.lastRun ?? null)}
-                            </dd>
-                          </div>
-                        )}
-                      </dl>
-                    )}
-
-                    {confirming ? (
-                      <div className={styles.confirmBox} role="region" aria-label={`Remove ${title}`}>
-                        <p className={styles.confirmText}>
-                          Remove “{title}” from your library?
-                        </p>
-                        <div className={styles.confirmActions}>
-                          <Button
-                            variant="primary"
-                            aria-label={`Yes, remove ${title}`}
-                            disabled={removing}
-                            onClick={() => void confirmRemove(item)}
-                          >
-                            {removing ? "Removing…" : "Yes, remove"}
-                          </Button>
-                          <Button
-                            variant="secondary"
-                            aria-label={`Cancel removing ${title}`}
-                            disabled={removing}
-                            onClick={() => setConfirmRemoveId(null)}
-                          >
-                            Cancel
-                          </Button>
+                return (
+                  <li key={item.draftId}>
+                    <div
+                      ref={arrived ? cardRef : undefined}
+                      tabIndex={arrived ? -1 : undefined}
+                      className={`${styles.card} ${arrived ? styles.arrived : ""}`}
+                      aria-labelledby={`wf-${item.draftId}`}
+                      role="group"
+                    >
+                      {arrived && <p className={styles.arrivedTag}>Your new workflow</p>}
+                      <div className={styles.cardHead}>
+                        <h3 id={`wf-${item.draftId}`} className={styles.cardTitle}>
+                          {title}
+                        </h3>
+                        <div className={styles.chips}>
+                          {item.replacesDraftId && item.status !== "approved" && (
+                            <StatusPill tone="warning">
+                              {isChangeWaiting ? "Change waiting for you" : "Change to a workflow"}
+                            </StatusPill>
+                          )}
+                          <StatusPill tone={next.tone}>{next.label}</StatusPill>
                         </div>
                       </div>
-                    ) : (
-                      <div className={styles.cardActions}>
-                        <Link
-                          to={`/drafts/${encodeURIComponent(item.draftId)}`}
-                          aria-label={`${meta.action} ${title}`}
-                          className={styles.primaryLink}
-                        >
-                          {meta.action}
-                        </Link>
-                        {canRemove && (
-                          <Button
-                            variant="ghost"
-                            aria-label={`Remove ${title}`}
-                            onClick={() => {
-                              setRemoveError(null);
-                              setConfirmRemoveId(item.draftId);
-                            }}
+
+                      {arrived && next.progress && <Stages {...next.progress} />}
+
+                      {arrived && next.needsYou && <p className={styles.nextLabel}>What to do next</p>}
+
+                      {(arrived || item.status !== "approved") && (
+                        <p className={arrived ? styles.nextStrong : styles.next}>
+                          {next.sentence}
+                        </p>
+                      )}
+
+                      {arrived && item.steps.length > 0 ? (
+                        <ol className={styles.steps}>
+                          {item.steps.map((step, idx) => (
+                            <li key={step.id} className={styles.step}>
+                              <span className={styles.stepIndex} aria-hidden="true">
+                                {idx + 1}.
+                              </span>
+                              <span>{step.label}</span>
+                            </li>
+                          ))}
+                        </ol>
+                      ) : (
+                        summary && <p className={styles.summary}>{summary}</p>
+                      )}
+
+                      {(showSchedule || showLastRun) && (
+                        <dl className={styles.metaList}>
+                          {showSchedule && (
+                            <div className={styles.metaRow}>
+                              <dt className={styles.metaLabel}>Schedule</dt>
+                              <dd className={styles.metaValue}>
+                                {formatSchedule(approvedMeta!.schedule!)}
+                              </dd>
+                            </div>
+                          )}
+                          {showLastRun && (
+                            <div className={styles.metaRow}>
+                              <dt className={styles.metaLabel}>Last run</dt>
+                              <dd className={styles.metaValue}>
+                                {formatLastRun(approvedMeta!.lastRun ?? null)}
+                              </dd>
+                            </div>
+                          )}
+                        </dl>
+                      )}
+
+                      {confirming ? (
+                        <div className={styles.confirmBox} role="region" aria-label={`Remove ${title}`}>
+                          <p className={styles.confirmText}>Remove “{title}” from your library?</p>
+                          <div className={styles.confirmActions}>
+                            <Button
+                              variant="primary"
+                              aria-label={`Yes, remove ${title}`}
+                              disabled={removing}
+                              onClick={() => void confirmRemove(item)}
+                            >
+                              {removing ? "Removing…" : "Yes, remove"}
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              aria-label={`Cancel removing ${title}`}
+                              disabled={removing}
+                              onClick={() => setConfirmRemoveId(null)}
+                            >
+                              Cancel
+                            </Button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className={styles.cardActions}>
+                          <Link
+                            to={`/drafts/${encodeURIComponent(item.draftId)}`}
+                            aria-label={`${next.action}: ${title}`}
+                            className={primary ? styles.primaryLink : styles.secondaryLink}
                           >
-                            Remove
-                          </Button>
-                        )}
-                      </div>
-                    )}
-                  </Surface>
-                </li>
-              );
-            })}
-          </ul>
+                            {next.action}
+                          </Link>
+                          {canRemove && (
+                            <Button
+                              variant="ghost"
+                              className={styles.remove}
+                              aria-label={`Remove ${title}`}
+                              onClick={() => {
+                                setRemoveError(null);
+                                setConfirmRemoveId(item.draftId);
+                              }}
+                            >
+                              Remove
+                            </Button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
         )}
       </div>
 

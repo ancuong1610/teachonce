@@ -213,6 +213,10 @@ function makeBackend() {
       if (rec === "rec-slow") state.delayFirstGet.add(d.draftId);
       return send(202, { draftId: d.draftId, revision: 1, status: "drafting" });
     }
+    if (req.method === "GET" && parts.length === 1) {
+      const listed = [...drafts.values()].filter((x) => x.status !== "rejected" && x.status !== "replaced");
+      return send(200, listed.map(({ draftId, revision, status, goal, steps }) => ({ draftId, revision, status, goal, steps })));
+    }
     const d = drafts.get(parts[1]);
     if (!d) return send(404, { detail: "Draft not found" });
     if (parts.length === 3 && parts[2] === "runs") {
@@ -528,13 +532,42 @@ async function fillAll(page) {
   await page.getByLabel(/Which inbox folder/).selectOption("Invoices");
 }
 
+async function libraryLanding(browser, be) {
+  console.log("library landing");
+  const { ctx, page, problems } = await newPage(browser);
+  await page.goto(`${WEB}/library?recording=rec-land`);
+  await page.getByText("Your new workflow", { exact: true }).waitFor();
+  const url = new URL(page.url());
+  const id = url.searchParams.get("draft");
+  assert.equal(url.pathname, "/library");
+  assert.ok(id, "the address now names the draft");
+  await page.reload();
+  await page.getByText("Your new workflow", { exact: true }).waitFor();
+  assert.equal(be.state.creates["rec-land"], 1, "a second draft was created");
+  step("?recording= creates one draft, stays in the library and highlights its card");
+  await page.locator('[aria-labelledby^="wf-"]').filter({ hasText: "Your new workflow" }).getByRole("link").click();
+  await until(() => new URL(page.url()).pathname === `/drafts/${id}`, "review page");
+  step("the card's button opens the draft review page");
+
+  await page.goto(`${WEB}/library?draft=nope`);
+  await page.getByText("Looking for your new workflow…").waitFor();
+  step("?draft= with an unknown id says it is looking, not that something broke");
+
+  await page.goto(`${WEB}/library?recording=rec-unknown`);
+  await page.getByText("We can't find that recording").waitFor();
+  step("?recording= that cannot become a draft explains why");
+  // The stand-in answers 404 for the two unknown ids; the browser logs those.
+  assert.deepEqual(problems.filter((p) => !String(p).includes("404")), []);
+  await ctx.close();
+}
+
 async function happy(browser, be) {
   console.log("happy path");
   const { ctx, page, problems } = await newPage(browser);
-  await page.goto(`${WEB}/library?recording=rec-happy`);
+  await page.goto(`${WEB}/drafts/new?recording=rec-happy`);
   await until(() => /\/drafts\/(?!new$)[^/]+$/.test(new URL(page.url()).pathname), "redirect to the draft");
   assert.equal(be.state.creates["rec-happy"], 1);
-  step("opening /library?recording= creates one draft and moves to /drafts/:id");
+  step("opening /drafts/new?recording= creates one draft and moves to /drafts/:id");
   await expectTitle(page, "Working out your workflow");
   await expectFocusOnTitle(page);
   await shot(page, "happy-1-drafting");
@@ -645,7 +678,7 @@ async function happy(browser, be) {
   });
   step("trial starts once, confirmation is the click, no polling while the page is hidden");
 
-  await expectTitle(page, "The trial worked");
+  await expectTitle(page, "The test worked");
   await expectFocusOnTitle(page);
   const results = await page.locator("ul li").allTextContents();
   assert.equal(results.length, 3);
@@ -670,7 +703,7 @@ async function happy(browser, be) {
 async function invalid(browser, be) {
   console.log("invalid answer and correction");
   const { ctx, page, problems } = await newPage(browser);
-  await page.goto(`${WEB}/library?recording=rec-invalid`);
+  await page.goto(`${WEB}/drafts/new?recording=rec-invalid`);
   await expectTitle(page, "Check these before you try it");
   await fillAll(page);
   await page.getByLabel(/Which Excel file/).fill("");
@@ -698,7 +731,7 @@ async function invalid(browser, be) {
 async function conflict(browser, be) {
   console.log("409");
   const { ctx, page, problems } = await newPage(browser);
-  await page.goto(`${WEB}/library?recording=rec-409`);
+  await page.goto(`${WEB}/drafts/new?recording=rec-409`);
   await expectTitle(page, "Your workflow is ready to try");
   await page.getByRole("button", { name: "Try it", exact: true }).click();
   await until(async () => (await page.getByRole("alert").count()) > 0, "conflict notice");
@@ -709,7 +742,7 @@ async function conflict(browser, be) {
   step("409: latest draft loaded, plain notice, button usable again");
   await page.getByRole("button", { name: "Try it", exact: true }).click();
   await expectTitle(page, "Trying your workflow");
-  await expectTitle(page, "The trial worked");
+  await expectTitle(page, "The test worked");
   step("retry after 409 works with the new revision");
   assert.deepEqual(problems, []);
   await ctx.close();
@@ -718,17 +751,17 @@ async function conflict(browser, be) {
 async function failedTrial(browser, be) {
   console.log("failed trial");
   const { ctx, page, problems } = await newPage(browser);
-  await page.goto(`${WEB}/library?recording=rec-failtrial`);
+  await page.goto(`${WEB}/drafts/new?recording=rec-failtrial`);
   await expectTitle(page, "Your workflow is ready to try");
   const marked = await page.locator("ol li").allTextContents();
   assert.match(marked[3], /Sends email/);
   await shot(page, "failtrial-1-ready-with-send");
   step("a step that sends email is marked in words");
   await page.getByRole("button", { name: "Try it", exact: true }).click();
-  await expectTitle(page, "The trial did not work");
+  await expectTitle(page, "The test did not work");
   await expectFocusOnTitle(page);
   assert.equal(await page.getByRole("button", { name: "Approve" }).count(), 0, "Approve must not exist after a failed trial");
-  assert.ok(await page.getByText("Approving is only possible after a trial that worked.").isVisible());
+  assert.ok(await page.getByText("Approving is only possible after a test that worked.").isVisible());
   assert.ok(await page.getByText("The trial stopped at step 2. Nothing was added.").isVisible());
   assert.ok(await page.getByRole("button", { name: "Try again" }).first().isEnabled());
   await shot(page, "failtrial-2-tested-failed");
@@ -744,7 +777,7 @@ async function failedTrial(browser, be) {
 async function failedDraft(browser, be) {
   console.log("failed draft and start again");
   const { ctx, page, problems } = await newPage(browser);
-  await page.goto(`${WEB}/library?recording=rec-fail`);
+  await page.goto(`${WEB}/drafts/new?recording=rec-fail`);
   await expectTitle(page, "This didn't work");
   assert.ok(await page.getByRole("button", { name: "Start again" }).isVisible());
   await shot(page, "failed-1");
@@ -775,7 +808,7 @@ async function edgeStates(browser, be) {
   assert.ok(await page.getByRole("button", { name: "Go to library" }).isVisible());
   step("not found and not approved states each have a way on");
 
-  await page.goto(`${WEB}/library?recording=rec-slow`);
+  await page.goto(`${WEB}/drafts/new?recording=rec-slow`);
   await expectTitle(page, "Loading your workflow");
   await shot(page, "loading-1");
   step("loading state");
@@ -787,14 +820,14 @@ async function edgeStates(browser, be) {
 async function reloadDuringDrafting(browser, be) {
   console.log("reload during drafting");
   const { ctx, page, problems } = await newPage(browser);
-  await page.goto(`${WEB}/library?recording=rec-reload`);
+  await page.goto(`${WEB}/drafts/new?recording=rec-reload`);
   await expectTitle(page, "Working out your workflow");
   const id = draftIdFromUrl(page);
   await page.reload();
   await expectTitle(page, "Working out your workflow");
   assert.equal(draftIdFromUrl(page), id);
   // Coming back through the original link in the same tab reuses the draft too.
-  await page.goto(`${WEB}/library?recording=rec-reload`);
+  await page.goto(`${WEB}/drafts/new?recording=rec-reload`);
   await until(() => /\/drafts\/[^/]+$/.test(new URL(page.url()).pathname) && draftIdFromUrl(page) === id, "same draft again");
   await page.goBack().catch(() => {});
   await page.goForward().catch(() => {});
@@ -808,7 +841,7 @@ async function reloadDuringDrafting(browser, be) {
 async function backEndDown(browser, be) {
   console.log("back end down");
   const { ctx, page, problems } = await newPage(browser);
-  await page.goto(`${WEB}/library?recording=rec-down`);
+  await page.goto(`${WEB}/drafts/new?recording=rec-down`);
   await expectTitle(page, "Working out your workflow");
   await be.stop();
   await until(async () => (await page.getByText("We lost contact with TeachOnce").count()) > 0, "lost contact note", 8000);
@@ -848,7 +881,7 @@ async function backEndDown(browser, be) {
 async function rejectFromReady(browser) {
   console.log("reject from ready");
   const { ctx, page, problems } = await newPage(browser);
-  await page.goto(`${WEB}/library?recording=rec-reject`);
+  await page.goto(`${WEB}/drafts/new?recording=rec-reject`);
   await expectTitle(page, "Your workflow is ready to try");
   await page.getByRole("button", { name: "Reject" }).click();
   await expectTitle(page, "Rejected");
@@ -860,7 +893,7 @@ async function rejectFromReady(browser) {
 async function typedAndNumbersAndFocus(browser, be) {
   console.log("typed select options, multi_select filter, ambiguous numbers, focus input not fieldset");
   const { ctx, page, problems } = await newPage(browser);
-  await page.goto(`${WEB}/library?recording=rec-typed`);
+  await page.goto(`${WEB}/drafts/new?recording=rec-typed`);
   await expectTitle(page, "Check these before you try it");
 
   // Point 1: multi_select suggestion keeps only options that exist in options ([1, 99] -> [1]).
@@ -924,7 +957,7 @@ async function typedAndNumbersAndFocus(browser, be) {
 async function postReturnAndStaleGet(browser, be) {
   console.log("POST return applied immediately, stale GET ignored, polling while contact lost");
   const { ctx, page, problems } = await newPage(browser);
-  await page.goto(`${WEB}/library?recording=rec-postfail`);
+  await page.goto(`${WEB}/drafts/new?recording=rec-postfail`);
   await expectTitle(page, "Your workflow is ready to try");
   const id = draftIdFromUrl(page);
   const d = be.drafts.get(id);
@@ -944,7 +977,7 @@ async function postReturnAndStaleGet(browser, be) {
   await sleep(300);
   assert.equal(await h1(page).first().textContent(), "Trying your workflow", "stale GET overwrote newer revision");
   // Polling continues and picks up the finished trial.
-  await expectTitle(page, "The trial worked", 10_000);
+  await expectTitle(page, "The test worked", 10_000);
   // Decision returns the whole draft and updates immediately even when follow-up GET fails.
   be.state.failNextGet.add(id);
   await page.getByRole("button", { name: "Approve" }).click();
@@ -963,14 +996,14 @@ async function testedErrorAndRetryFailed(browser, be) {
   const { ctx, page, problems } = await newPage(browser);
 
   // Point 4: draft.error shown in status "tested".
-  await page.goto(`${WEB}/library?recording=rec-tested-err`);
-  await expectTitle(page, "The trial did not work");
+  await page.goto(`${WEB}/drafts/new?recording=rec-tested-err`);
+  await expectTitle(page, "The test did not work");
   assert.ok(await page.getByText("The test Excel file is not connected yet.").isVisible());
   await shot(page, "tested-error-1");
   step("tested status shows draft.error message");
 
   // Point 3: failed status with canRetryTrial: true shows error, Try again (starts trial) and Reject.
-  await page.goto(`${WEB}/library?recording=rec-fail-retry`);
+  await page.goto(`${WEB}/drafts/new?recording=rec-fail-retry`);
   await expectTitle(page, "This didn't work");
   assert.ok(await page.getByText("The trial timed out. You can try again.").isVisible());
   assert.ok(await page.getByRole("button", { name: "Try again" }).isVisible());
@@ -981,7 +1014,7 @@ async function testedErrorAndRetryFailed(browser, be) {
   await page.getByRole("button", { name: "Try again" }).click();
   await until(() => be.state.trialPosts === t0 + 1, "Try again started trial");
   await expectTitle(page, "Trying your workflow");
-  await expectTitle(page, "The trial worked");
+  await expectTitle(page, "The test worked");
   step("failed status with canRetryTrial true shows Try again (starts trial) and Reject");
 
   assert.deepEqual(problems, []);
@@ -991,7 +1024,7 @@ async function testedErrorAndRetryFailed(browser, be) {
 async function changeFlow(browser, be) {
   console.log("change workflow by message");
   const { ctx, page, problems } = await newPage(browser);
-  await page.goto(`${WEB}/library?recording=rec-change-ready`);
+  await page.goto(`${WEB}/drafts/new?recording=rec-change-ready`);
   await expectTitle(page, "Your workflow is ready to try");
   const oldId = draftIdFromUrl(page);
 
@@ -1076,17 +1109,17 @@ async function changeFlow(browser, be) {
   await expectTitle(page, "Check this change");
   await page.getByRole("button", { name: "Confirm and continue" }).click();
   await expectTitle(page, "Your workflow is ready to try");
-  assert.ok(await page.getByRole("link", { name: "Back to your current workflow" }).isVisible());
+  await page.getByRole("link", { name: "Back to your current workflow" }).waitFor();
   assert.ok(await page.getByText("Your current workflow stays as it is until you approve this one.").isVisible());
   await shot(page, "change-3-ready");
 
   await page.getByRole("button", { name: "Try it", exact: true }).click();
-  await expectTitle(page, "The trial worked");
+  await expectTitle(page, "The test worked");
   assert.ok(await page.getByText("Your current workflow stays as it is until you approve this one.").isVisible());
   await page.getByRole("button", { name: "Approve" }).click();
   await expectTitle(page, "Approved");
   assert.equal(await page.getByText("Your current workflow stays as it is until you approve this one.").count(), 0);
-  assert.ok(await page.getByRole("link", { name: "Back to your current workflow" }).isVisible());
+  await page.getByRole("link", { name: "View the previous version" }).waitFor();
   await until(async () => (await page.getByRole("heading", { name: "Run it" }).isVisible()) && (await page.getByRole("heading", { name: "Your accounts" }).isVisible()), "run sections on approved replacement");
   assert.ok(await page.getByRole("heading", { name: "Every day at" }).isVisible());
   assert.ok(await page.getByRole("heading", { name: "Last runs" }).isVisible());
@@ -1102,7 +1135,7 @@ async function changeErrorsAndFailed(browser, be) {
   const { ctx, page, problems } = await newPage(browser);
 
   // 409 keeps message and loads latest draft.
-  await page.goto(`${WEB}/library?recording=rec-change-409`);
+  await page.goto(`${WEB}/drafts/new?recording=rec-change-409`);
   await expectTitle(page, "Your workflow is ready to try");
   await page.getByLabel("What would you like to change?").fill("Leave out the subject column");
   await page.getByRole("button", { name: "Show me the change" }).click();
@@ -1114,7 +1147,7 @@ async function changeErrorsAndFailed(browser, be) {
   step("change 409 reloads draft and keeps message text");
 
   // 422 keeps message and shows message-specific alert.
-  await page.goto(`${WEB}/library?recording=rec-change-422`);
+  await page.goto(`${WEB}/drafts/new?recording=rec-change-422`);
   await expectTitle(page, "Your workflow is ready to try");
   await page.getByLabel("What would you like to change?").fill("Make it magical");
   await page.getByRole("button", { name: "Show me the change" }).click();
@@ -1125,8 +1158,8 @@ async function changeErrorsAndFailed(browser, be) {
   step("change 422 shows plain message and keeps text");
 
   // Failed replacement draft shows error and "Back to your workflow", not "Start again".
-  await page.goto(`${WEB}/library?recording=rec-change-fail`);
-  await expectTitle(page, "The trial worked");
+  await page.goto(`${WEB}/drafts/new?recording=rec-change-fail`);
+  await expectTitle(page, "The test worked");
   const oldId = draftIdFromUrl(page);
   assert.ok(await page.getByRole("heading", { name: "Change something" }).isVisible());
   await page.getByLabel("What would you like to change?").fill("Please fail-change this");
@@ -1142,14 +1175,14 @@ async function changeErrorsAndFailed(browser, be) {
   step("failed replacement draft shows error and Back to your workflow, not Start again");
 
   // Approved draft also shows Change something.
-  await page.goto(`${WEB}/library?recording=rec-change-approved`);
+  await page.goto(`${WEB}/drafts/new?recording=rec-change-approved`);
   await expectTitle(page, "Approved");
   assert.ok(await page.getByRole("heading", { name: "Change something" }).isVisible());
   step("approved draft shows Change something section");
 
   // Part A.1: Failed replacement draft with canRetryTrial true offers Try again (primary) next to Back to your workflow.
-  await page.goto(`${WEB}/library?recording=rec-change-fail`);
-  await expectTitle(page, "The trial worked");
+  await page.goto(`${WEB}/drafts/new?recording=rec-change-fail`);
+  await expectTitle(page, "The test worked");
   const prevId = draftIdFromUrl(page);
   await page.getByLabel("What would you like to change?").fill("Please fail-change-retry this");
   await page.getByRole("button", { name: "Show me the change" }).click();
@@ -1163,7 +1196,7 @@ async function changeErrorsAndFailed(browser, be) {
   await retryBtn.click();
   await until(() => be.state.trialPosts === t0 + 1, "Try again on failed replacement started trial");
   await expectTitle(page, "Trying your workflow");
-  await expectTitle(page, "The trial worked");
+  await expectTitle(page, "The test worked");
   assert.notEqual(draftIdFromUrl(page), prevId);
   step("failed replacement draft with canRetryTrial true offers Try again and Back to your workflow");
 
@@ -1179,7 +1212,7 @@ async function runAndScheduleFlow(browser, be) {
     { app: "excel", status: "not_checked" },
   ];
   const { ctx, page, problems } = await newPage(browser);
-  await page.goto(`${WEB}/library?recording=rec-run-ok`);
+  await page.goto(`${WEB}/drafts/new?recording=rec-run-ok`);
   await expectTitle(page, "Approved");
 
   // All four sections appear below the approved message.
@@ -1268,7 +1301,7 @@ async function runErrorsAndIsolation(browser, be) {
     { app: "gmail", status: "not_connected" },
     { app: "excel", status: "reconnect" },
   ];
-  await page.goto(`${WEB}/library?recording=rec-run-ok`);
+  await page.goto(`${WEB}/drafts/new?recording=rec-run-ok`);
   await expectTitle(page, "Approved");
   await until(async () => (await page.getByText("Not connected").count()) > 0, "not connected status");
   assert.ok(await page.getByText("Sign in again").isVisible());
@@ -1319,7 +1352,7 @@ async function runErrorsAndIsolation(browser, be) {
 
   // Failed run shows plain error message in Run it and Last runs.
   be.state.failMode = {};
-  await page.goto(`${WEB}/library?recording=rec-run-fail`);
+  await page.goto(`${WEB}/drafts/new?recording=rec-run-fail`);
   await expectTitle(page, "Approved");
   await until(async () => (await page.getByText("No runs yet.").count()) > 0, "empty runs on rec-run-fail");
   await page.getByRole("button", { name: "Run now" }).click();
@@ -1331,7 +1364,7 @@ async function runErrorsAndIsolation(browser, be) {
 
   // run_outcome_unknown / needsReview flow: blocks next run, persists on reload, 409 message, acknowledge unblocks.
   be.state.failMode = {};
-  await page.goto(`${WEB}/library?recording=rec-run-unknown`);
+  await page.goto(`${WEB}/drafts/new?recording=rec-run-unknown`);
   await expectTitle(page, "Approved");
   await until(async () => (await page.getByText("No runs yet.").count()) > 0, "empty runs on rec-run-unknown");
   await page.getByRole("button", { name: "Run now" }).click();
@@ -1570,7 +1603,7 @@ async function replacedAndSwitchRecovery(browser, be) {
   });
   be.state.decisionMode.set(tested503, "503_after_approve");
   await page.goto(`${WEB}/drafts/${tested503}`);
-  await expectTitle(page, "The trial worked");
+  await expectTitle(page, "The test worked");
   await page.getByRole("button", { name: "Approve" }).click();
   await expectTitle(page, "Approved");
   await until(async () => (await page.getByText("Almost done. Your old version is still switched on.").count()) > 0, "503 approve reloaded into unfinished switch state");
@@ -1595,7 +1628,7 @@ async function replacedAndSwitchRecovery(browser, be) {
   });
   be.state.decisionMode.set(tested409, "409_other_approved");
   await page.goto(`${WEB}/drafts/${tested409}`);
-  await expectTitle(page, "The trial worked");
+  await expectTitle(page, "The test worked");
   await page.getByRole("button", { name: "Approve" }).click();
   await until(async () => (await page.getByRole("alert").count()) > 0, "409 other approved alert");
   assert.match(
@@ -1623,6 +1656,7 @@ async function main() {
     browser = await chromium.launch(
       process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : { channel: "chromium" },
     );
+    await libraryLanding(browser, be);
     await happy(browser, be);
     await invalid(browser, be);
     await typedAndNumbersAndFocus(browser, be);
