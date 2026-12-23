@@ -586,6 +586,11 @@ body {
   min-height: 44px;
 }
 
+/* Chromium paints a drag ghost from the nearest stacking context: without this the number and × come along. */
+.sp__gridFrame > button > span:first-child {
+  isolation: isolate;
+}
+
 .sp__gridNumber {
   position: absolute;
   top: 4px;
@@ -651,7 +656,7 @@ body {
 }
 
 .sp__gridFrame:hover::after,
-.sp__gridFrame:focus-within::after {
+.sp__gridFrame:has(> button:not(.sp__gridRemove):focus-visible)::after {
   opacity: 1;
 }
 
