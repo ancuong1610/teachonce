@@ -67,6 +67,7 @@ def _sheets_trial_workflow(*, spreadsheet_id: str = "sheet-123", sheet_name: str
                     "documentId": {"__rl": True, "mode": "id", "value": spreadsheet_id},
                     "sheetName": {"__rl": True, "mode": "name", "value": sheet_name},
                     "columns": {"mappingMode": "autoMapInputData", "value": {}},
+                    "options": {"handlingExtraData": "error", "cellFormat": "RAW"},
                 },
                 "credentials": {"googleSheetsOAuth2Api": {"id": "sheets-cred", "name": "Google Sheets"}},
             },
@@ -357,31 +358,44 @@ def test_trial_runner_sheets_strict_parameter_and_locator_rejections(mutator, ex
         )
 
 
-def test_trial_and_live_runner_allow_empty_options():
-    trial_wf = prepare_trial_workflow(_sheets_trial_workflow(), workflow_id=trial_workflow_id())
-    _sheets_node(trial_wf)["parameters"]["options"] = {}
-    validate_trial_workflow(
-        trial_wf,
-        spreadsheet="sheets",
-        expected_spreadsheet_id="sheet-123",
-        expected_sheet_name="Invoices",
-        expected_gmail_credential_id="gmail-cred",
-        expected_sheets_credential_id="sheets-cred",
-    )
-
-    raw_live = _sheets_trial_workflow()
-    _sheets_node(raw_live)["parameters"]["options"] = {}
-    live_wf = prepare_live_workflow(raw_live, workflow_id=live_workflow_id())
-    validate_live_workflow(
-        live_wf,
-        spreadsheet="sheets",
-        expected_spreadsheet_id="sheet-123",
-        expected_sheet_name="Invoices",
-        expected_gmail_credential_id="gmail-cred",
-        expected_sheets_credential_id="sheets-cred",
-        expected_label_id="Label_1",
-        expected_send_to="me@example.com",
-    )
+@pytest.mark.parametrize(
+    "options",
+    [
+        None,
+        {},
+        {"cellFormat": "RAW"},
+        {"handlingExtraData": "error"},
+        {"handlingExtraData": "error", "cellFormat": "USER_ENTERED"},
+        {"handlingExtraData": "insertInNewColumn", "cellFormat": "RAW"},
+    ],
+)
+def test_trial_and_live_runner_require_exact_sheets_options(options):
+    """Missing or looser options would let n8n rewrite headers or run email text as formulas."""
+    for prepare, validate, workflow_id, extra, error, match in (
+        (prepare_trial_workflow, validate_trial_workflow, trial_workflow_id(), {},
+         TrialSafetyError, "disallowed_sheets_operation"),
+        (prepare_live_workflow, validate_live_workflow, live_workflow_id(),
+         {"expected_label_id": "Label_1", "expected_send_to": "me@example.com"},
+         LiveSafetyError, "disallowed_sheets_parameter"),
+    ):
+        raw = _sheets_trial_workflow()
+        next(n for n in raw["nodes"] if n["name"] == "Search Gmail")["parameters"]["limit"] = 50
+        prepared = prepare(raw, workflow_id=workflow_id)
+        params = _sheets_node(prepared)["parameters"]
+        if options is None:
+            params.pop("options", None)
+        else:
+            params["options"] = options
+        with pytest.raises(error, match=match):
+            validate(
+                prepared,
+                spreadsheet="sheets",
+                expected_spreadsheet_id="sheet-123",
+                expected_sheet_name="Invoices",
+                expected_gmail_credential_id="gmail-cred",
+                expected_sheets_credential_id="sheets-cred",
+                **extra,
+            )
 
 
 @pytest.mark.parametrize(

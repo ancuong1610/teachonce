@@ -1011,6 +1011,8 @@ def apply_trial_setup(workflow: Mapping[str, Any], setup: Mapping[str, Any]) -> 
                     "mode": "name",
                     "value": cleaned["sheetName"],
                 }
+                # n8n's defaults would add columns to the header and evaluate email text as formulas.
+                params["options"] = {"handlingExtraData": "error", "cellFormat": "RAW"}
 
     if not (matched_gmail and matched_target and matched_label):
         target_name = "Google Sheets" if is_sheets else "Excel"

@@ -484,6 +484,8 @@ _ALLOWED_SHEETS_APPEND_PARAM_KEYS = frozenset(
     {"resource", "operation", "documentId", "sheetName", "columns", "options"}
 )
 _ALLOWED_SHEETS_COLUMNS_KEYS = frozenset({"mappingMode", "value"})
+# Required exactly: never add or rewrite headers, and keep email text literal.
+_SHEETS_APPEND_OPTIONS = {"handlingExtraData": "error", "cellFormat": "RAW"}
 
 
 def _is_id_locator(locator: Any, expected_id: Any, *, exact_keys: bool = False) -> bool:
@@ -517,11 +519,7 @@ def _is_name_locator(locator: Any, expected_name: Any) -> bool:
 def _has_allowed_sheets_params(params: Mapping[str, Any]) -> bool:
     if not set(params) <= _ALLOWED_SHEETS_APPEND_PARAM_KEYS:
         return False
-    if "options" in params:
-        options = params.get("options")
-        if not isinstance(options, Mapping) or len(options) != 0:
-            return False
-    return True
+    return params.get("options") == _SHEETS_APPEND_OPTIONS
 
 
 def _has_auto_map_columns(params: Mapping[str, Any]) -> bool:
