@@ -26,7 +26,9 @@ export function Making({ phase, stalled = false }: { phase: "opening" | "working
         <span className={styles.detail}>
           {stalled
             ? "We lost contact with TeachOnce, so we can't see how far it is. We keep trying."
-            : "TeachOnce is turning what you did into a list of steps. You don't need to do anything."}
+            : phase === "opening"
+              ? "TeachOnce is picking up what you sent. You don't need to do anything."
+              : "TeachOnce is turning what you did into a list of steps. You don't need to do anything."}
         </span>
       </li>
       <li data-state="next">
