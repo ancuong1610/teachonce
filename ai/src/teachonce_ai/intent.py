@@ -97,7 +97,11 @@ _INSTRUCTIONS_SHEETS = (
 
 
 class IntentNotSupported(ValueError):
-    """The recording is not the gmail-to-excel task."""
+    """The recording is not the invoice task. ``reason`` says why."""
+
+    def __init__(self, reason: str = "other_task"):
+        super().__init__(reason)
+        self.reason = reason
 
 
 class IntentFailed(ValueError):
@@ -358,11 +362,11 @@ def resolve_intent(
 ) -> dict[str, Any]:
     """Everything the model says is a suggestion; nothing counts as confirmed."""
     if intent.match == "other_task":
-        raise IntentNotSupported("other task")
+        raise IntentNotSupported("other_task")
     if intent.match == "unclear":
         gmail, target = recorded_sites(packet, spreadsheet=spreadsheet)
         if not (gmail and target) or _contradicts(description, spreadsheet=spreadsheet):
-            raise IntentNotSupported("unclear task")
+            raise IntentNotSupported("other_task")
     return {
         "query": _valid_search(intent.email_search),
         "columns": list(dict.fromkeys(intent.columns)) or None,
@@ -565,8 +569,9 @@ def plan_gmail_to_excel(
 ) -> WorkflowDraft:
     gmail, target = recorded_sites(packet, spreadsheet=spreadsheet)
     if not (gmail and target):
-        target_label = "Google Sheets" if spreadsheet == "sheets" else "Excel online"
-        raise IntentNotSupported(f"recording lacks Gmail or {target_label}")
+        raise IntentNotSupported(
+            "missing_sheet" if gmail else "missing_gmail" if target else "missing_both"
+        )
     description = task_description(packet)
     intent = _call_model(model, build_request(packet, description, spreadsheet=spreadsheet))
     resolved = resolve_intent(intent, packet, description, spreadsheet=spreadsheet)

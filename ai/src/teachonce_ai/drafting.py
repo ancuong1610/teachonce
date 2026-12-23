@@ -284,6 +284,45 @@ def load_drafting_dependencies(
     return deps
 
 
+def _unsupported_message(reason: str, task: str) -> str:
+    sheet = "Google Sheets" if task == "gmail-invoices-to-sheets" else "Excel online"
+    if reason == "other_task":
+        return (
+            "TeachOnce can only do one task so far: copy invoice emails from Gmail "
+            f"into {sheet}. This recording looks like a different task."
+        )
+    missing = {
+        "missing_sheet": f"{sheet}",
+        "missing_gmail": "Gmail",
+        "missing_both": f"Gmail or {sheet}",
+    }[reason]
+    return (
+        f"TeachOnce could not tell what to do, because this recording did not open {missing}. "
+        f"Record again: open an invoice email in Gmail, then open your sheet in {sheet}, "
+        "and write in the task description what to copy."
+    )
+
+
+def outdated_reason(
+    draft: DraftResult, dependencies: LocalPipelineDependencies
+) -> str | None:
+    """Why this draft can no longer be answered, tried or changed, or None."""
+    workflow_draft = draft.workflow_draft
+    if (
+        workflow_draft.catalog_version == dependencies.catalog.catalog_version
+        and workflow_draft.policy_version == dependencies.policy.policy_version
+    ):
+        return None
+    wrote_excel = any(
+        step.capability == "microsoft_excel.append_rows" for step in workflow_draft.steps
+    )
+    if wrote_excel and dependencies.task == "gmail-invoices-to-sheets":
+        cause = "was made to write to Excel, and TeachOnce now writes to Google Sheets"
+    else:
+        cause = "was made with a different version of TeachOnce"
+    return f"This workflow {cause}. Record the task again to make a new one."
+
+
 def create_draft(
     packet: dict,
     *,
@@ -324,9 +363,10 @@ def create_draft(
                 policy=dependencies.policy,
                 corpus_version=dependencies.corpus_version,
             )
-    except IntentNotSupported:
+    except IntentNotSupported as error:
         raise DraftingError(
-            "UNSUPPORTED_OPERATIONS", "This task is not supported yet"
+            "UNSUPPORTED_OPERATIONS",
+            _unsupported_message(error.reason, dependencies.task),
         ) from None
     except IntentFailed:
         raise DraftingError(

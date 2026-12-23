@@ -348,3 +348,30 @@ def test_sheets_end_to_end_build_trial_and_run_workflow():
         "value": {},
     }
     assert run_sheets_node["parameters"]["options"] == {"handlingExtraData": "error", "cellFormat": "RAW"}
+
+
+def test_unsupported_recording_says_what_is_missing():
+    unclear = IntentOutput(match="unclear", emailSearch=None, columns=[], summaryEmailTo=None)
+    model = _StaticModel(unclear.model_dump(by_alias=True))
+    deps = drafting.load_drafting_dependencies(task="gmail-invoices-to-sheets", model=model)
+    payload = _backend_packet()
+    for action in payload["actions"]:
+        action["application"] = "mail.google.com"
+    with pytest.raises(drafting.DraftingError) as error:
+        drafting.create_draft(payload, draft_id="d", dependencies=deps)
+    assert "did not open Google Sheets" in error.value.message
+
+
+def test_outdated_reason_names_the_spreadsheet_switch():
+    reply = {"match": "gmail_invoices_to_excel", "emailSearch": "subject:invoice",
+             "columns": ["From"], "summaryEmailTo": "me@example.com"}
+    model = _StaticModel(reply)
+    sheets = drafting.load_drafting_dependencies(task="gmail-invoices-to-sheets", model=model)
+    excel = drafting.load_drafting_dependencies(task="gmail-to-excel", model=model)
+    excel_packet = _backend_packet()
+    for action in excel_packet["actions"]:
+        if "docs.google.com" in action["application"]:
+            action["application"] = "excel.cloud.microsoft"
+    old = drafting.create_draft(excel_packet, draft_id="d", dependencies=excel)
+    assert drafting.outdated_reason(old, excel) is None
+    assert "Excel" in drafting.outdated_reason(old, sheets)

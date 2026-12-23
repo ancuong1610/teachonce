@@ -892,3 +892,56 @@ def test_list_drafts_returns_503_on_storage_error(env, monkeypatch):
     monkeypatch.setattr("app.drafts.drafts_collection", lambda: broken)
     resp = client.get("/api/v1/drafts")
     assert resp.status_code == 503
+
+
+OUTDATED = "This workflow was made with an older setup. Record the task again."
+
+
+def _make_outdated(monkeypatch):
+    monkeypatch.setattr("app.drafts._outdated_reason", lambda state: OUTDATED)
+
+
+@pytest.mark.parametrize("read", ["get", "list"])
+def test_outdated_draft_fails_before_asking_questions(env, monkeypatch, read):
+    collection, _, client = env
+    draft_id = client.post("/api/v1/drafts", json={"recordingId": RECORDING_ID}).json()["draftId"]
+    _make_outdated(monkeypatch)
+    if read == "list":
+        assert client.get("/api/v1/drafts").json()[0]["status"] == "failed"
+    draft = client.get(f"/api/v1/drafts/{draft_id}").json()
+    assert draft["status"] == "failed"
+    assert draft["error"] == {"code": "draft_outdated", "message": OUTDATED}
+    assert draft["canRetryTrial"] is False
+
+
+@pytest.mark.parametrize("path,extra", [
+    ("answers", {"answers": [{"questionId": "q_duplicates", "value": "Skip duplicates"}]}),
+    ("trial", {"confirmed": True}),
+])
+def test_outdated_draft_rejects_answers_and_trial(env, monkeypatch, path, extra):
+    collection, _, client = env
+    draft_id = client.post("/api/v1/drafts", json={"recordingId": RECORDING_ID}).json()["draftId"]
+    revision = client.get(f"/api/v1/drafts/{draft_id}").json()["revision"]
+    if path == "trial":
+        collection._docs[draft_id]["status"] = "ready"
+    _make_outdated(monkeypatch)
+    resp = client.post(f"/api/v1/drafts/{draft_id}/{path}", json={"revision": revision, **extra})
+    assert resp.status_code == 409
+    assert collection._docs[draft_id]["error"]["code"] == "draft_outdated"
+
+
+def test_change_of_outdated_approved_draft_fails_at_once(env, monkeypatch):
+    collection, _, client = env
+    draft = _create_ready_draft(client)
+    collection._docs[draft["draftId"]]["status"] = "approved"
+    _make_outdated(monkeypatch)
+    resp = client.post(
+        f"/api/v1/drafts/{draft['draftId']}/changes",
+        json={"revision": draft["revision"], "message": "Also add the date"},
+    )
+    assert resp.status_code == 202
+    change = client.get(f"/api/v1/drafts/{resp.json()['draftId']}").json()
+    assert change["status"] == "failed"
+    assert change["error"]["message"] == OUTDATED
+    assert change["questions"] == []
+    assert collection._docs[draft["draftId"]]["status"] == "approved"
