@@ -19,23 +19,36 @@ export function stepIndexAt(steps: PhaseMarker[], at: number): number {
   return 0;
 }
 
-export function assignSteps<T extends CaptureMarker>(captures: T[], steps: PhaseMarker[]): T[] {
-  return captures.map((c) => ({ ...c, phaseId: steps[stepIndexAt(steps, c.at)].id }));
+/** Screenshots the user put in a step other than the one their time falls in: id → step id. */
+export type Moved = Record<string, string>;
+
+export function assignSteps<T extends CaptureMarker>(
+  captures: T[],
+  steps: PhaseMarker[],
+  moved: Moved = {},
+): T[] {
+  return captures.map((c) => {
+    const chosen = moved[c.id];
+    const phaseId =
+      chosen && steps.some((s) => s.id === chosen)
+        ? chosen
+        : steps[stepIndexAt(steps, c.at)].id;
+    return { ...c, phaseId };
+  });
 }
 
 /**
- * Move a screenshot to another step. Moving later takes what was done since the
- * previous screenshot and everything after it in between; moving earlier takes
- * the screenshot and everything before it in between.
+ * Move the step boundary so that `captureId` falls in `target`. Moving later takes
+ * what was done since the previous screenshot; moving earlier what led up to it.
  */
-export function moveCapture(
+function moveBoundary(
   steps: PhaseMarker[],
   captures: CaptureMarker[],
   captureId: string,
   target: number,
 ): PhaseMarker[] {
   const moved = captures.find((c) => c.id === captureId);
-  if (!moved || target < 0 || target >= steps.length) return steps;
+  if (!moved) return steps;
   const source = stepIndexAt(steps, moved.at);
   if (target === source) return steps;
   if (target > source) {
@@ -47,16 +60,42 @@ export function moveCapture(
 }
 
 /**
- * Move several screenshots to one step. Each follows the rule of `moveCapture`,
- * so anything recorded between them and the target goes along.
+ * Move one screenshot to another step, and no other. Where moving the step
+ * boundary does that, what was done around the picture goes with it. Where the
+ * boundary would drag other pictures along, only this picture changes step: the
+ * recording stays valid, since a screenshot just names the step it belongs to.
  */
-export function moveCaptures(
+export function moveShot(
   steps: PhaseMarker[],
   captures: CaptureMarker[],
-  captureIds: string[],
+  moved: Moved,
+  captureId: string,
   target: number,
-): PhaseMarker[] {
-  return captureIds.reduce((s, id) => moveCapture(s, captures, id, target), steps);
+): { steps: PhaseMarker[]; moved: Moved } {
+  const unchanged = { steps, moved };
+  if (!steps[target]) return unchanged;
+  const before = assignSteps(captures, steps, moved);
+  const shot = before.find((c) => c.id === captureId);
+  if (!shot || shot.phaseId === steps[target].id) return unchanged;
+
+  const { [captureId]: _own, ...rest } = moved;
+  const nextSteps = moveBoundary(steps, captures, captureId, target);
+  const onlyThisOne = assignSteps(captures, nextSteps, rest).every(
+    (c, i) => c.phaseId === (c.id === captureId ? steps[target].id : before[i].phaseId),
+  );
+  return onlyThisOne
+    ? { steps: nextSteps, moved: rest }
+    : { steps, moved: { ...rest, [captureId]: steps[target].id } };
+}
+
+/** A removed step hands the screenshots moved into it to its neighbour. */
+export function remapMoved(steps: PhaseMarker[], moved: Moved, removed: number): Moved {
+  const from = steps[removed]?.id;
+  const to = steps[removed === 0 ? 1 : removed - 1]?.id;
+  if (!from || !to) return moved;
+  return Object.fromEntries(
+    Object.entries(moved).map(([id, step]) => [id, step === from ? to : step]),
+  );
 }
 
 /** Add an empty step after `index`. It fills up when screenshots are moved into it. */
@@ -84,12 +123,21 @@ export function removeStep(steps: PhaseMarker[], index: number): PhaseMarker[] {
  * Custom events once the steps were edited: the original step-cut markers would
  * contradict the new start times, so they go, and screenshot markers are relabelled.
  */
-export function eventsForSteps(events: unknown[], steps: PhaseMarker[]): unknown[] {
+export function eventsForSteps(
+  events: unknown[],
+  steps: PhaseMarker[],
+  moved: Moved = {},
+): unknown[] {
   return events.flatMap((ev) => {
     const e = ev as { timestamp?: unknown; data?: { tag?: unknown; payload?: object } };
     if (e?.data?.tag === "teachonce-phase-cut") return [];
     if (e?.data?.tag === "teachonce-capture" && typeof e.timestamp === "number") {
-      const phaseId = steps[stepIndexAt(steps, e.timestamp)].id;
+      const id = (e.data.payload as { id?: string } | undefined)?.id;
+      const chosen = id ? moved[id] : undefined;
+      const phaseId =
+        chosen && steps.some((s) => s.id === chosen)
+          ? chosen
+          : steps[stepIndexAt(steps, e.timestamp)].id;
       return [{ ...e, data: { ...e.data, payload: { ...e.data.payload, phaseId } } }];
     }
     return [ev];

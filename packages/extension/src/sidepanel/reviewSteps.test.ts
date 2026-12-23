@@ -6,8 +6,8 @@ import {
   assignSteps,
   dropActions,
   eventsForSteps,
-  moveCapture,
-  moveCaptures,
+  moveShot,
+  remapMoved,
   removeStep,
   stepRange,
   stepsWithActions,
@@ -20,38 +20,51 @@ const where = (steps: PhaseMarker[]) =>
   assignSteps(shots, steps).map((c) => c.phaseId).join("");
 
 describe("repairing steps", () => {
-  it("splits a forgotten cut: add a step, move the first picture that belongs to it", () => {
+  it("splits a forgotten cut: the last picture takes what led to it", () => {
     const steps = addStep([step("a", 0)], 0, "b", 100);
     expect(where(steps)).toBe("aaaa");
-    const moved = moveCapture(steps, shots, "3", 1);
-    expect(where(moved)).toBe("aabb");
-    // what was done after picture 2 led to picture 3, so it goes with it
-    expect(moved[1].at).toBe(21);
+    const { steps: next, moved } = moveShot(steps, shots, {}, "4", 1);
+    expect(where(next)).toBe("aaab");
+    expect(next[1].at).toBe(31);
+    expect(moved).toEqual({});
   });
 
-  it("moving earlier takes the picture and everything before it", () => {
+  /* Regression: dragging one picture used to take its neighbour along. */
+  it("moves only the grabbed picture, forward or back", () => {
     const steps = [step("a", 0), step("b", 15)];
-    expect(where(moveCapture(steps, shots, "3", 0))).toBe("aaab");
+    const ids = (s: PhaseMarker[], m: Record<string, string>) =>
+      assignSteps(shots, s, m).map((c) => c.phaseId).join("");
+    expect(ids(steps, {})).toBe("abbb");
+
+    const back = moveShot(steps, shots, {}, "3", 0);
+    expect(ids(back.steps, back.moved)).toBe("abab");
+    expect(back.steps).toEqual(steps);
+
+    const forth = moveShot(back.steps, shots, back.moved, "3", 1);
+    expect(ids(forth.steps, forth.moved)).toBe("abbb");
+    expect(forth.moved).toEqual({});
+
+    const later = moveShot([step("a", 0), step("b", 35)], shots, {}, "2", 1);
+    expect(ids(later.steps, later.moved)).toBe("abab");
   });
 
-  it("moves across an empty step and keeps start times in order", () => {
-    const steps = addStep([step("a", 0), step("b", 25)], 0, "n", 100);
-    expect(where(steps)).toBe("aabb");
-    expect(where(moveCapture(steps, shots, "2", 1))).toBe("anbb");
-    const back = moveCapture(steps, shots, "3", 1);
-    expect(where(back)).toBe("aanb");
-    for (const s of [back, moveCapture(steps, shots, "1", 2)]) {
-      expect(s.map((p) => p.at)).toEqual([...s.map((p) => p.at)].sort((x, y) => x - y));
+  it("keeps the upload valid: ordered steps, every screenshot names one of them", () => {
+    const steps = [step("a", 0), step("b", 15), step("c", 35)];
+    const { steps: next, moved } = moveShot(steps, shots, {}, "4", 0);
+    expect(next.map((s) => s.at)).toEqual([...next.map((s) => s.at)].sort((x, y) => x - y));
+    for (const c of assignSteps(shots, next, moved)) {
+      expect(next.map((s) => s.id)).toContain(c.phaseId);
     }
+    const events = [{ timestamp: 40, data: { tag: "teachonce-capture", payload: { id: "4" } } }];
+    expect(eventsForSteps(events, next, moved)).toMatchObject([
+      { data: { payload: { phaseId: "a" } } },
+    ]);
   });
 
-  it("moves several ticked pictures, taking what lies between with them", () => {
-    const steps = [step("a", 0), step("b", 100)];
-    expect(where(moveCaptures(steps, shots, ["4", "2"], 1))).toBe("abbb");
-    expect(where(moveCaptures([step("a", 0), step("b", 5)], shots, ["1", "3"], 0))).toBe("aaab");
-    // from both sides into the middle step
-    const three = [step("a", 0), step("b", 15), step("c", 35)];
-    expect(where(moveCaptures(three, shots, ["1", "4"], 1))).toBe("bbbb");
+  it("hands moved pictures to the neighbour when their step is removed", () => {
+    const steps = [step("a", 0), step("b", 15), step("c", 35)];
+    expect(remapMoved(steps, { "1": "b", "4": "a" }, 1)).toEqual({ "1": "a", "4": "a" });
+    expect(remapMoved(steps, { "4": "a" }, 0)).toEqual({ "4": "b" });
   });
 
   it("removes an empty step", () => {

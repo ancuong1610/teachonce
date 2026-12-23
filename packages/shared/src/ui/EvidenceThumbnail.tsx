@@ -18,6 +18,8 @@ export interface EvidenceThumbnailProps {
    * `alt=""` would be a lie here — the image is the content.
    */
   label: string;
+  /** Replaces the hover text; pass "" for none. */
+  overlayLabel?: string;
   onClick?: () => void;
 }
 
@@ -27,6 +29,7 @@ export function EvidenceThumbnail({
   regions,
   selected = false,
   label,
+  overlayLabel,
   onClick,
 }: EvidenceThumbnailProps) {
   const realMasks = (regions ?? []).filter((r) => r.w > 0 && r.h > 0);
@@ -113,7 +116,7 @@ export function EvidenceThumbnail({
       )}
 
       <span className={styles.overlay}>
-        <span className={styles.overlayLabel}>{selected ? "Selected" : "Open evidence"}</span>
+        <span className={styles.overlayLabel}>{overlayLabel ?? (selected ? "Selected" : "Open evidence")}</span>
       </span>
 
       {!hasRealMasks && redacted && (

@@ -242,8 +242,8 @@ export function EvidenceInspector({
       >
         <header className={styles.header}>
           <div className={styles.heading}>
-            <h2 id={titleId} className={onCaptionChange ? styles.srOnly : styles.title}>
-              Review captured evidence
+            <h2 id={titleId} className={styles.title}>
+              {editing ? "Black out private details" : "This is what will be sent"}
             </h2>
             {onCaptionChange && (
               <label className={styles.caption}>
@@ -286,8 +286,6 @@ export function EvidenceInspector({
               ›
             </button>
           </div>
-
-          <p className={styles.mode}>{editing ? "Hide private info" : "Check what is sent"}</p>
 
           <button
             type="button"
@@ -364,8 +362,8 @@ export function EvidenceInspector({
         <footer className={styles.footer}>
           <p className={styles.instruction}>
             {editing
-              ? "Drag a box over anything private, then press Preview."
-              : "This is what gets saved. Nothing under a box leaves this computer."}
+              ? "Drag a box over names, amounts or anything else TeachOnce should not see. Then press Save."
+              : "Whatever is under a black box never leaves this computer."}
           </p>
           <div className={styles.actions}>
             <Button
@@ -389,12 +387,13 @@ export function EvidenceInspector({
             </Button>
             <Button
               type="button"
-              variant="primary"
-              onClick={() =>
-                editing ? onModeChange("preview") : onSave(localRegions)
-              }
+              variant="secondary"
+              onClick={() => onModeChange(editing ? "preview" : "editing")}
             >
-              {editing ? "Preview" : "Save"}
+              {editing ? "Preview" : "Edit boxes"}
+            </Button>
+            <Button type="button" variant="primary" onClick={() => onSave(localRegions)}>
+              Save
             </Button>
           </div>
         </footer>

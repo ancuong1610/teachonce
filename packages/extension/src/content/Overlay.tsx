@@ -17,7 +17,6 @@ import {
 import {
   PENDING_WORKFLOW_KEY,
   STATE_STORAGE_KEY,
-  TOOLBAR_HIDDEN_KEY,
   TOOLBAR_POSITION_KEY,
 } from "../config";
 
@@ -189,14 +188,11 @@ export function Overlay() {
   const toastToken = useRef(0);
   /* Shutter flash after a successful capture. */
   const [flash, setFlash] = useState(0);
-  /* Toolbar hidden flag (synced across tabs via storage). Wait until the
-     stored flag has been read before rendering the bar or corner button. */
-  const [hidden, setHidden] = useState(false);
-  const [hiddenLoaded, setHiddenLoaded] = useState(
-    () => !chrome.storage?.local,
-  );
+  /* While nothing is recorded the toolbar is a small notch; this is the user
+     having opened it on this page. */
+  const [open, setOpen] = useState(false);
   const [revealing, setRevealing] = useState(false);
-  const prevHiddenRef = useRef(false);
+  const prevHiddenRef = useRef(true);
 
   const flashConfirm = useCallback(
     (kind: "capture-confirmed" | "phasecut-confirmed") => {
@@ -209,24 +205,15 @@ export function Overlay() {
     [],
   );
 
-  // Sync live state and hidden flag from storage so every tab's toolbar stays in sync.
+  // Sync live state from storage so every tab's toolbar stays in sync.
   useEffect(() => {
-    const storage = chrome.storage?.local;
-    if (!storage) {
-      setHiddenLoaded(true);
-    } else {
-      void storage
-        .get([STATE_STORAGE_KEY, TOOLBAR_HIDDEN_KEY])
-        .then((v) => {
-          const next = v?.[STATE_STORAGE_KEY] as RecorderState | undefined;
-          if (next) setState(next);
-          setHidden(v?.[TOOLBAR_HIDDEN_KEY] === true);
-        })
-        .catch(() => undefined)
-        .finally(() => {
-          setHiddenLoaded(true);
-        });
-    }
+    void chrome.storage?.local
+      ?.get(STATE_STORAGE_KEY)
+      .then((v) => {
+        const next = v?.[STATE_STORAGE_KEY] as RecorderState | undefined;
+        if (next) setState(next);
+      })
+      .catch(() => undefined);
 
     const onChange = (
       changes: Record<string, chrome.storage.StorageChange>,
@@ -237,32 +224,9 @@ export function Overlay() {
         const next = changes[STATE_STORAGE_KEY].newValue as RecorderState | undefined;
         setState(next ?? IDLE);
       }
-      if (changes[TOOLBAR_HIDDEN_KEY]) {
-        setHidden(changes[TOOLBAR_HIDDEN_KEY].newValue === true);
-        setHiddenLoaded(true);
-      }
     };
     chrome.storage?.onChanged?.addListener(onChange);
     return () => chrome.storage?.onChanged?.removeListener(onChange);
-  }, []);
-
-  // Trigger a short slide-up animation when returning from hidden.
-  useEffect(() => {
-    if (prevHiddenRef.current && !hidden) {
-      setRevealing(true);
-      const id = window.setTimeout(() => setRevealing(false), 320);
-      prevHiddenRef.current = hidden;
-      return () => window.clearTimeout(id);
-    }
-    prevHiddenRef.current = hidden;
-    return undefined;
-  }, [hidden]);
-
-  const setToolbarHidden = useCallback((next: boolean) => {
-    setHidden(next);
-    void chrome.storage?.local
-      ?.set({ [TOOLBAR_HIDDEN_KEY]: next })
-      .catch(() => undefined);
   }, []);
 
   const showToast = useCallback((text: string) => {
@@ -443,6 +407,22 @@ export function Overlay() {
      search box of many pages — the very controls a person is trying to teach.
      It still starts there, snaps back when dropped near it, and remembers where
      it was put on each site. Logged as a deviation in docs/handover.md. */
+  /* A recording always shows the bar; afterwards it is a notch again. */
+  useEffect(() => {
+    if (live) setOpen(false);
+  }, [live]);
+  const hidden = !live && !open && !counting;
+
+  // Trigger a short slide-up animation when returning from hidden.
+  useEffect(() => {
+    const wasHidden = prevHiddenRef.current;
+    prevHiddenRef.current = hidden;
+    if (!wasHidden || hidden) return;
+    setRevealing(true);
+    const id = window.setTimeout(() => setRevealing(false), 320);
+    return () => window.clearTimeout(id);
+  }, [hidden]);
+
   const barWidth = live ? BAR_WIDTH_LIVE : BAR_WIDTH_IDLE;
   const barMode = live ? "live" : "idle";
   const barRef = useRef<HTMLDivElement>(null);
@@ -707,7 +687,7 @@ export function Overlay() {
       )}
 
       {/* Context Hint — shown only while recording and not hidden. */}
-      {live && hiddenLoaded && !hidden && !counting && (
+      {live && !counting && (
         <div className="to-context-hint">
           <strong>Recording. Do your task as usual.</strong>
           Press New step at each new part, then Stop. Sensitive fields are hidden.
@@ -737,16 +717,14 @@ export function Overlay() {
         {announcement}
       </span>
 
-      {hiddenLoaded && !counting && (hidden ? (
+      {!counting && (hidden ? (
         <button
           type="button"
           className="to-show-notch"
-          data-live={live || undefined}
           aria-label="Show TeachOnce toolbar"
           title="Show TeachOnce toolbar"
-          onClick={() => setToolbarHidden(false)}
+          onClick={() => setOpen(true)}
         >
-          {live && <span className="to-notch-dot" aria-hidden="true" />}
           <svg
             className="to-notch-chevron"
             width="14"
@@ -869,7 +847,7 @@ export function Overlay() {
               className="to-hide"
               aria-label="Hide TeachOnce toolbar"
               title="Hide toolbar to the bottom"
-              onClick={() => setToolbarHidden(true)}
+              onClick={() => setOpen(false)}
             >
               Hide
             </button>

@@ -412,7 +412,7 @@ try {
   await bigReviewPage.getByRole("button", { name: "Review & send" }).click();
   await bigReviewPage.getByRole("button", { name: "Send to TeachOnce" }).click();
   await bigReviewPage.waitForSelector(
-    "text=Your recording was sent to TeachOnce. The copy in this browser was deleted.",
+    "text=Sent. Follow the progress in your workflow library.",
   );
   const bigCleanedBytes = lastReceivedRaw.length;
   const bigRawBytes = realNoisePng.length;
@@ -727,12 +727,12 @@ try {
   await removeBtn.click();
   await reviewPage.waitForTimeout(150);
 
-  // Enter initial description, open confirm block, check consent text, click Send while backend returns 503.
+  // Enter initial description, open confirm block, check what it warns about, click Send while backend returns 503.
   await reviewPage.locator("textarea").fill("First description attempt");
   await reviewPage.getByRole("button", { name: "Review & send" }).click();
   assert(
     (await reviewPage.textContent("body")).includes(
-      "TeachOnce and its AI will receive the cleaned recording.",
+      "Screenshots show everything you did not black out.",
     ),
   );
   await reviewPage.getByRole("button", { name: "Send to TeachOnce" }).click();
@@ -749,13 +749,14 @@ try {
   // Edit description after failure, switch backend to 201, click Try again.
   await reviewPage.locator("textarea").fill("Edited description after failure");
   nextStatus = 201;
+  const opened = [];
+  ctx.on("page", (p) => opened.push(p));
   await reviewPage.getByRole("button", { name: "Try again" }).click();
-  await reviewPage.waitForSelector(
-    "text=Your recording was sent to TeachOnce. The copy in this browser was deleted.",
-  );
+  await reviewPage.waitForSelector("text=Sent. Follow the progress in your workflow library.");
   const sentBody = await reviewPage.textContent("body");
   assert(!sentBody.includes("rec-e2e-1"), "sent screen must not show recording ID");
-  await reviewPage.getByRole("button", { name: "Open workflow library" }).waitFor({ state: "visible" });
+  await reviewPage.waitForTimeout(500);
+  assert.equal(opened.length, 1, "exactly one tab opens after sending: the workflow library");
 
   // Screenshot 4: sent
   await reviewPage.screenshot({ path: join(SHOTS_DIR, "sent.png"), fullPage: true });

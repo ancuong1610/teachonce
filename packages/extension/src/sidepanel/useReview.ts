@@ -46,10 +46,11 @@ import {
   assignSteps,
   dropActions,
   eventsForSteps,
-  moveCaptures,
+  moveShot,
+  remapMoved,
+  type Moved,
   originsWithActions,
   removeStep,
-  stepIndexAt,
   stepRange,
   stepsWithActions,
   type TimeRange,
@@ -85,6 +86,7 @@ export async function prepareCleanedSessionForSend(params: {
   reviewedAt?: number;
   /** The steps on screen, in case the last step edit is not stored yet. */
   fallbackSteps?: PhaseMarker[];
+  fallbackMoved?: Moved;
   fallbackDropped?: TimeRange[];
 }): Promise<{ cleaned: RecordedSession; jsonBytes: number }> {
   const { session, streams, captureMetaById, customEvents } = params;
@@ -102,8 +104,9 @@ export async function prepareCleanedSessionForSend(params: {
   let keptCaptures = session.captures.filter((c) => !removedIds.has(c.id));
   let keptCustomEvents = filterRemovedCaptureEvents(customEvents, removedIds);
   if (steps) {
-    keptCaptures = assignSteps(keptCaptures, steps);
-    keptCustomEvents = eventsForSteps(keptCustomEvents, steps);
+    const moved = params.fallbackMoved ?? persistedDraft.moved;
+    keptCaptures = assignSteps(keptCaptures, steps, moved);
+    keptCustomEvents = eventsForSteps(keptCustomEvents, steps, moved);
   }
   keptCaptures = keptCaptures.map((c) => {
     const caption = captions[c.id]?.trim();
@@ -156,6 +159,7 @@ export function useReview(sessionId: string | null, enabled: boolean) {
   const [loadStatus, setLoadStatus] = useState<ReviewLoadStatus>("idle");
   const [recorded, setSession] = useState<RecordedSession | null>(null);
   const [steps, setSteps] = useState<PhaseMarker[] | undefined>(undefined);
+  const [moved, setMoved] = useState<Moved>({});
   const [dropped, setDropped] = useState<TimeRange[]>([]);
   const [streams, setStreams] = useState<RecordingStream[]>([]);
   const [captureMetaById, setCaptureMetaById] = useState<
@@ -185,9 +189,9 @@ export function useReview(sessionId: string | null, enabled: boolean) {
   const session = useMemo(
     () =>
       recorded && steps
-        ? { ...recorded, phases: steps, captures: assignSteps(recorded.captures, steps) }
+        ? { ...recorded, phases: steps, captures: assignSteps(recorded.captures, steps, moved) }
         : recorded,
-    [recorded, steps],
+    [recorded, steps, moved],
   );
 
   useEffect(() => {
@@ -255,6 +259,7 @@ export function useReview(sessionId: string | null, enabled: boolean) {
         setRemovedCaptureIds(persistedRemoved);
         setRedactions(draft.redactions);
         setSteps(draft.steps);
+        setMoved(draft.moved ?? {});
         setDropped(draft.dropped ?? []);
         setRemovedLabels(new Set(draft.removedLabels));
         setWorkflowNameState(draft.workflowName ?? loaded.session.workflowName);
@@ -297,6 +302,7 @@ export function useReview(sessionId: string | null, enabled: boolean) {
             JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
         setRedactions(keep(nextDraft?.redactions ?? {}));
         setSteps(keep(nextDraft?.steps));
+        setMoved(keep(nextDraft?.moved ?? {}));
         /* A deletion is never undone, even by an older stored draft. */
         setDropped((prev) => {
           const added = (nextDraft?.dropped ?? []).filter(
@@ -376,8 +382,8 @@ export function useReview(sessionId: string | null, enabled: boolean) {
 
   const keptCustomEvents = useMemo(() => {
     const kept = filterRemovedCaptureEvents(customEvents, removedCaptureIds);
-    return steps ? eventsForSteps(kept, steps) : kept;
-  }, [customEvents, removedCaptureIds, steps]);
+    return steps ? eventsForSteps(kept, steps, moved) : kept;
+  }, [customEvents, removedCaptureIds, steps, moved]);
 
   const keptSession = useMemo(() => {
     if (!session) return null;
@@ -398,7 +404,9 @@ export function useReview(sessionId: string | null, enabled: boolean) {
   const stepsWithContent = useMemo(() => {
     if (!session) return new Set<number>();
     const found = stepsWithActions(session.phases, keptStreams);
-    for (const c of keptCaptures) found.add(stepIndexAt(session.phases, c.at));
+    for (const c of keptCaptures) {
+      found.add(session.phases.findIndex((p) => p.id === c.phaseId));
+    }
     return found;
   }, [session, keptStreams, keptCaptures]);
 
@@ -514,24 +522,39 @@ export function useReview(sessionId: string | null, enabled: boolean) {
     [sessionId],
   );
 
-  const editSteps = useCallback(
-    (edit: (current: PhaseMarker[]) => PhaseMarker[]) => {
-      if (!session || !sessionId) return;
-      const next = edit(session.phases);
-      if (next === session.phases) return;
+  /** Save a repair to the steps: their start times, moved screenshots, or both. */
+  const saveRepair = useCallback(
+    (next: PhaseMarker[], nextMoved: Moved) => {
+      if (!sessionId) return;
       setSteps(next);
-      void patchReviewDraft(sessionId, { steps: next }).catch(() => {
+      setMoved(nextMoved);
+      void patchReviewDraft(sessionId, { steps: next, moved: nextMoved }).catch(() => {
         setSteps(steps);
+        setMoved(moved);
         setCleanError("Could not save the step change. Please try again.");
       });
     },
-    [session, sessionId, steps],
+    [sessionId, steps, moved],
   );
 
-  const handleMoveCaptures = useCallback(
-    (captureIds: string[], target: number) =>
-      editSteps((s) => moveCaptures(s, keptCaptures, captureIds, target)),
-    [editSteps, keptCaptures],
+  const editSteps = useCallback(
+    (edit: (current: PhaseMarker[]) => PhaseMarker[]) => {
+      if (!session) return;
+      const next = edit(session.phases);
+      if (next !== session.phases) saveRepair(next, moved);
+    },
+    [session, moved, saveRepair],
+  );
+
+  const handleMoveCapture = useCallback(
+    (captureId: string, target: number) => {
+      if (!session) return;
+      const next = moveShot(session.phases, keptCaptures, moved, captureId, target);
+      if (next.steps !== session.phases || next.moved !== moved) {
+        saveRepair(next.steps, next.moved);
+      }
+    },
+    [session, keptCaptures, moved, saveRepair],
   );
   const handleAddStep = useCallback(
     (index: number) =>
@@ -539,8 +562,12 @@ export function useReview(sessionId: string | null, enabled: boolean) {
     [editSteps, session],
   );
   const handleRemoveStep = useCallback(
-    (index: number) => editSteps((s) => removeStep(s, index)),
-    [editSteps],
+    (index: number) => {
+      if (!session) return;
+      const next = removeStep(session.phases, index);
+      if (next !== session.phases) saveRepair(next, remapMoved(session.phases, moved, index));
+    },
+    [session, moved, saveRepair],
   );
 
   /** Delete a step together with its screenshots, clicks and typing. */
@@ -587,6 +614,7 @@ export function useReview(sessionId: string | null, enabled: boolean) {
       const prepared = await prepareCleanedSessionForSend({
         session: recorded ?? session,
         fallbackSteps: steps,
+        fallbackMoved: moved,
         fallbackDropped: dropped,
         streams,
         captureMetaById,
@@ -666,6 +694,7 @@ export function useReview(sessionId: string | null, enabled: boolean) {
     session,
     recorded,
     steps,
+    moved,
     dropped,
     isBusy,
     streams,
@@ -686,6 +715,7 @@ export function useReview(sessionId: string | null, enabled: boolean) {
         const { cleaned } = await prepareCleanedSessionForSend({
           session: recorded ?? session,
           fallbackSteps: steps,
+          fallbackMoved: moved,
           fallbackDropped: dropped,
           streams,
           captureMetaById,
@@ -716,6 +746,7 @@ export function useReview(sessionId: string | null, enabled: boolean) {
     session,
     recorded,
     steps,
+    moved,
     dropped,
     streams,
     captureMetaById,
@@ -754,14 +785,10 @@ export function useReview(sessionId: string | null, enabled: boolean) {
     }
   }, [isBusy, session]);
 
+  /* The library only: opening the hand-off link again would make a second draft. */
   const openLibrary = useCallback(() => {
-    const url =
-      sentSnapshot?.handoffUrl ??
-      (sendState.phase === "sent"
-        ? sendState.handoffUrl
-        : `${DASHBOARD_URL.replace(/\/+$/, "")}/library`);
-    void chrome.tabs.create({ url });
-  }, [sentSnapshot, sendState]);
+    void chrome.tabs.create({ url: `${DASHBOARD_URL.replace(/\/+$/, "")}/library` });
+  }, []);
 
   return {
     loadStatus,
@@ -788,7 +815,7 @@ export function useReview(sessionId: string | null, enabled: boolean) {
     handleRemoveCapture,
     handleRemoveLabel,
     renamePhase,
-    handleMoveCaptures,
+    handleMoveCapture,
     handleAddStep,
     handleRemoveStep,
     handleDeleteStepContents,

@@ -501,14 +501,6 @@
   opacity: 1;
 }
 
-.to-notch-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--rec);
-  flex: none;
-}
-
 .to-notch-chevron {
   width: 0;
   height: 14px;

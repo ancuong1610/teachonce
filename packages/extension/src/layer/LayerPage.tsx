@@ -120,7 +120,7 @@ export function LayerPage() {
             ? {
                 ...loaded.session,
                 phases: steps,
-                captures: assignSteps(loaded.session.captures, steps),
+                captures: assignSteps(loaded.session.captures, steps, draft.moved),
               }
             : loaded.session,
         );

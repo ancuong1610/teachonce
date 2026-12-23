@@ -1,11 +1,18 @@
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type ReactNode,
+} from "react";
 
 import {
   Button,
   EvidenceThumbnail,
   Icon,
   MAX_TASK_DESCRIPTION_LENGTH,
-  StatusPill,
   TextAreaField,
   type CaptureMarker,
   type ExtensionMessage,
@@ -14,16 +21,13 @@ import {
 } from "@teachonce/shared";
 
 import {
-  DASHBOARD_URL,
   NOTICE_STORAGE_KEY,
   SAVED_SESSION_ID_KEY,
   SEND_STATE_STORAGE_KEY,
   STATE_STORAGE_KEY,
-  STEPS_HINT_STORAGE_KEY,
 } from "../config";
 import { openReviewLayer } from "../layer/controller";
 import { IDLE_SEND_STATE } from "../sendFlow";
-import { assignSteps, moveCaptures } from "./reviewSteps";
 import { TourContext } from "./Tour";
 import { useReview } from "./useReview";
 
@@ -74,11 +78,7 @@ export function SidePanel() {
   const [persistedSendState, setPersistedSendState] =
     useState<SendState>(IDLE_SEND_STATE);
   const [, setTick] = useState(0);
-  const [editShots, setEditShots] = useState(false);
-  const [tickedIds, setTickedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [moveNote, setMoveNote] = useState("");
-  const [hintOpen, setHintOpen] = useState(false);
-  const editToggleRef = useRef<HTMLButtonElement>(null);
   const confirmRef = useRef<HTMLElement>(null);
 
   /* The confirmation opens at the end of a long list; bring it into view. */
@@ -86,17 +86,7 @@ export function SidePanel() {
     if (confirmOpen) confirmRef.current?.scrollIntoView({ block: "nearest" });
   }, [confirmOpen]);
 
-  useEffect(() => {
-    void chrome.storage.local
-      .get(STEPS_HINT_STORAGE_KEY)
-      .then((v) => setHintOpen(!v[STEPS_HINT_STORAGE_KEY]));
-  }, []);
-
-  useEffect(() => {
-    setEditShots(false);
-    setTickedIds(new Set());
-    setMoveNote("");
-  }, [sessionId]);
+  useEffect(() => setMoveNote(""), [sessionId]);
 
   useEffect(() => {
     void chrome.storage.local
@@ -151,14 +141,6 @@ export function SidePanel() {
   const reviewEnabled = !recording && !counting && Boolean(sessionId);
   const review = useReview(reviewEnabled ? sessionId : null, reviewEnabled);
 
-  const nothingToMove =
-    (review.session?.phases.length ?? 0) < 2 || review.keptCaptures.length === 0;
-  useEffect(() => {
-    if (!nothingToMove) return;
-    setEditShots(false);
-    setTickedIds(new Set());
-  }, [nothingToMove]);
-
   useEffect(() => {
     if (!recording) return;
     const id = window.setInterval(() => setTick((t) => t + 1), 1000);
@@ -183,6 +165,9 @@ export function SidePanel() {
     setError(null);
     setBusy(true);
     setConfirmOpen(false);
+    /* Clears the "Sent" note left by the previous recording. */
+    setPersistedSendState(IDLE_SEND_STATE);
+    void chrome.storage.local.set({ [SEND_STATE_STORAGE_KEY]: IDLE_SEND_STATE });
     const res = await send({
       type: "TEACHONCE_START",
       workflowName: name || undefined,
@@ -212,13 +197,10 @@ export function SidePanel() {
             </p>
           )}
           {!counting && (
-            <div className="sp__tip" role="note">
-              <p>
-                Moving on to the next part? Press <strong>New step</strong> in the toolbar
-                on the page. Press <strong>Stop</strong> when you have finished.
-              </p>
-              <p>No toolbar? Look for the small dark tab at the bottom of the page.</p>
-            </div>
+            <Hint label="How recording works">
+              Moving on to the next part? Press <strong>New step</strong> in the toolbar on
+              the page. Press <strong>Stop</strong> when you have finished.
+            </Hint>
           )}
           <ol className="sp__list">
             {state.phases.map((p) => {
@@ -270,70 +252,17 @@ export function SidePanel() {
     );
   }
 
-  /* ---------- Sent state (also reachable after clearSessionsAfterUpload removes SAVED_SESSION_ID_KEY) ---------- */
-  const showSentScreen =
+  /* After sending, the workflow library has already opened; the panel starts over. */
+  const justSent =
     review.isSent || (!sessionId && persistedSendState.phase === "sent");
-  if (showSentScreen) {
-    const handoffUrl =
-      review.sentSnapshot?.handoffUrl ??
-      (review.sendState.phase === "sent"
-        ? review.sendState.handoffUrl
-        : persistedSendState.phase === "sent"
-          ? persistedSendState.handoffUrl
-          : `${DASHBOARD_URL.replace(/\/+$/, "")}/library`);
-    const sentDisplayName =
-      review.workflowName.trim() || review.session?.workflowName || "Your task";
-    const sentPhaseCount = review.session?.phases.length ?? 0;
-
-    const handleRecordNewTask = () => {
-      setPersistedSendState(IDLE_SEND_STATE);
-      setSessionId(null);
-      setName("");
-      setError(null);
-      void chrome.storage.local.set({ [SEND_STATE_STORAGE_KEY]: IDLE_SEND_STATE });
-    };
-
-    return (
-      <div className="sp">
-        <Header
-          phaseCount={sentPhaseCount}
-          title="Workflow ready"
-          description="Your recording was sent to TeachOnce. The copy in this browser was deleted."
-        />
-        <div className="sp__body">
-          <div className="sp__sentCard">
-            <StatusPill tone="success">Sent</StatusPill>
-            <p className="sp__sentTitle">{sentDisplayName}</p>
-            <p className="sp__note">
-              {sentPhaseCount > 0
-                ? `${plural(sentPhaseCount, "step")} sent · Ready to test in TeachOnce.`
-                : "Ready to test in TeachOnce."}
-            </p>
-          </div>
-          <p className="sp__tip">
-            Next: open the workflow library to check what TeachOnce understood and try it
-            safely.
-          </p>
-        </div>
-
-        <footer className="sp__foot">
-          <Button
-            variant="primary"
-            size="lg"
-            onClick={() => void chrome.tabs.create({ url: handoffUrl })}
-          >
-            Open workflow library
-          </Button>
-          <Button variant="secondary" size="lg" onClick={handleRecordNewTask}>
-            Record another task
-          </Button>
-        </footer>
-      </div>
-    );
-  }
 
   /* ---------- Start screen (no saved recording or discarded) ---------- */
-  if (!sessionId || review.discarded || (review.loadStatus === "empty" && !review.cleanError)) {
+  if (
+    justSent ||
+    !sessionId ||
+    review.discarded ||
+    (review.loadStatus === "empty" && !review.cleanError)
+  ) {
     return (
       <div className="sp">
         <Header
@@ -343,6 +272,12 @@ export function SidePanel() {
         />
 
         <div className="sp__body sp__body--form">
+          {justSent && (
+            <div className="sp__banner" data-tone="success" role="status">
+              <Icon name="check" size={13} />
+              <span>Sent. Follow the progress in your workflow library.</span>
+            </div>
+          )}
           {review.discarded && (
             <div className="sp__banner" data-tone="success" role="status">
               <Icon name="check" size={13} />
@@ -438,35 +373,11 @@ export function SidePanel() {
 
   const session = review.session;
 
-  /* A removed screenshot may still be in the set. */
-  const ticked = review.keptCaptures.filter((c) => tickedIds.has(c.id)).map((c) => c.id);
-  const canMove = session.phases.length > 1 && review.keptCaptures.length > 0;
-  const editing = editShots && canMove;
-
-  const setEditMode = (on: boolean) => {
-    setEditShots(on);
-    setTickedIds(new Set());
-    setMoveNote("");
-  };
-
-  const leaveEditMode = () => {
-    setEditMode(false);
-    editToggleRef.current?.focus();
-  };
-
-  const moveShots = (ids: string[], target: number) => {
-    const next = moveCaptures(session.phases, review.keptCaptures, ids, target);
-    if (next === session.phases) return;
-    const changed = assignSteps(review.keptCaptures, next).filter(
-      (c, i) => c.phaseId !== review.keptCaptures[i].phaseId,
-    );
-    const along = changed.filter((c) => !ids.includes(c.id)).length;
-    setMoveNote(
-      `Moved ${plural(changed.length, "screenshot")} to step ${target + 1}.` +
-        (along > 0 ? ` ${along} came along to keep the order.` : ""),
-    );
-    setTickedIds(new Set());
-    review.handleMoveCaptures(ids, target);
+  const moveShot = (captureId: string, target: number) => {
+    const shot = review.keptCaptures.find((c) => c.id === captureId);
+    if (!shot || shot.phaseId === session.phases[target]?.id) return;
+    setMoveNote(`Moved the screenshot to step ${target + 1}.`);
+    review.handleMoveCapture(captureId, target);
   };
 
   /* ---------- Control centre: review, redact, confirm & send ---------- */
@@ -493,7 +404,7 @@ export function SidePanel() {
         description="Nothing has been sent yet. Name it, check the steps, then send."
       />
 
-      <div className="sp__body sp__body--review">
+      <div className="sp__body sp__body--review" onDragOver={scrollWhileDragging}>
         {notice && (
           <p className="sp__error" role="status">
             <Icon name="info" size={13} /> {notice}
@@ -537,7 +448,10 @@ export function SidePanel() {
         </section>
 
         <div className="sp__stepsHead">
-          <h2 className="sp__sectionTitle">Your steps</h2>
+          <Hint label="How to change your steps" title="Your steps">
+            Click a step name to change it. Click a picture to hide private details, or drag
+            it to another step. “Add step below” makes an empty step; “Delete step” removes one.
+          </Hint>
           <div className="sp__countsRow">
             <span>
               {plural(session.phases.length, "step")} ·{" "}
@@ -564,77 +478,11 @@ export function SidePanel() {
           </div>
         )}
 
-        {hintOpen && (
-          <div className="sp__tip" role="note">
-            <p>
-              Click a step name to change it. Click a picture to hide private details, or
-              drag it to another step.
-            </p>
-            <button
-              type="button"
-              className="sp__act"
-              onClick={() => {
-                setHintOpen(false);
-                void chrome.storage.local.set({ [STEPS_HINT_STORAGE_KEY]: true });
-              }}
-            >
-              Got it
-            </button>
-          </div>
-        )}
-
-        {canMove && (
-          <div
-            className="sp__moveBar"
-            data-editing={editing || undefined}
-            onKeyDown={(e) => {
-              if (editing && e.key === "Escape") leaveEditMode();
-            }}
-          >
-            {editing && (
-              <>
-                <span className="sp__moveCount">{ticked.length} selected</span>
-                <select
-                  className="sp__moveSelect"
-                  aria-label="Move selected screenshots to a step"
-                  disabled={review.isBusy || ticked.length === 0}
-                  value=""
-                  onChange={(e) => moveShots(ticked, Number(e.target.value))}
-                >
-                  <option value="" disabled>
-                    Move to…
-                  </option>
-                  {session.phases.map((phase, i) => (
-                    <option key={phase.id} value={i}>
-                      Step {i + 1}
-                    </option>
-                  ))}
-                </select>
-              </>
-            )}
-            <button
-              ref={editToggleRef}
-              type="button"
-              className="sp__act"
-              aria-pressed={editing}
-              disabled={review.isBusy}
-              onClick={() => setEditMode(!editing)}
-            >
-              {editing ? "Done moving" : "Move several pictures"}
-            </button>
-          </div>
-        )}
-
-        <p className="sp__note sp__moveNote" role="status">
+        <p className="sp__srOnly" role="status">
           {moveNote}
         </p>
 
-        <ol
-          className="sp__list"
-          onKeyDown={(e) => {
-            if (editing && e.key === "Escape") leaveEditMode();
-          }}
-        >
+        <ol className="sp__list">
           {review.phaseGroups.map(({ phase, index, captures }) => {
             const stepLabels = review.labelsByPhase.byPhaseId[phase.id] ?? [];
             return (
@@ -648,16 +496,7 @@ export function SidePanel() {
                 labels={stepLabels}
                 busy={review.isBusy}
                 stepCount={session.phases.length}
-                onMoveCaptures={moveShots}
-                editShots={editing}
-                ticked={ticked}
-                onTick={(captureId) =>
-                  setTickedIds((prev) => {
-                    const next = new Set(prev);
-                    if (!next.delete(captureId)) next.add(captureId);
-                    return next;
-                  })
-                }
+                onMoveCapture={moveShot}
                 onAddStep={() => review.handleAddStep(index - 1)}
                 hasContent={review.stepsWithContent.has(index - 1)}
                 onRemoveStep={() => review.handleRemoveStep(index - 1)}
@@ -738,24 +577,16 @@ export function SidePanel() {
         {confirmOpen && (
           <section ref={confirmRef} className="sp__confirm" aria-label="Confirm before sending">
             <h3 className="sp__confirmTitle">Ready to send?</h3>
-            <p className="sp__confirmText">This is what gets sent:</p>
             <ul className="sp__sendList">
               <li>
                 {plural(session.phases.length, "step")} and{" "}
-                {plural(review.keptCaptures.length, "screenshot")}, with your hidden areas
-                blacked out for good
+                {plural(review.keptCaptures.length, "screenshot")}
               </li>
-              <li>What you clicked and typed into (not what you typed)</li>
-              <li>Website addresses</li>
-              <li>Your workflow name, note and picture descriptions</li>
+              <li>Where you clicked and typed, not what you typed</li>
+              <li>Button names and website addresses</li>
+              <li>Your workflow name, step names and notes</li>
             </ul>
-            <p className="sp__confirmText">
-              Text on pages is removed, but screenshots can still show what is not covered
-              by a box.
-            </p>
-            <p className="sp__consent">
-              TeachOnce and its AI will receive the cleaned recording.
-            </p>
+            <p className="sp__note">Screenshots show everything you did not black out.</p>
             <div className="sp__confirmActions">
               <Button
                 variant="secondary"
@@ -839,6 +670,57 @@ export function SidePanel() {
           </button>
         )}
       </footer>
+    </div>
+  );
+}
+
+/** Dragging near the top or bottom of the list scrolls it. */
+function scrollWhileDragging(e: DragEvent<HTMLDivElement>) {
+  if (!e.dataTransfer.types.includes(CAPTURE_DRAG)) return;
+  const box = e.currentTarget.getBoundingClientRect();
+  const edge = 80;
+  if (e.clientY < box.top + edge) e.currentTarget.scrollBy(0, -14);
+  else if (e.clientY > box.bottom - edge) e.currentTarget.scrollBy(0, 14);
+}
+
+const HINT_MS = 8000;
+
+/** Help behind a "?": shows on click, closes by itself, the icon stays. */
+function Hint({
+  label,
+  title,
+  children,
+}: {
+  label: string;
+  title?: string;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const id = window.setTimeout(() => setOpen(false), HINT_MS);
+    return () => window.clearTimeout(id);
+  }, [open]);
+
+  return (
+    <div className="sp__hint">
+      <div className="sp__hintRow">
+        {title && <h2 className="sp__sectionTitle">{title}</h2>}
+        <button
+          type="button"
+          className="sp__helpBtn"
+          aria-label={label}
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          ?
+        </button>
+      </div>
+      {open && (
+        <p className="sp__tip" role="status">
+          <span>{children}</span>
+        </p>
+      )}
     </div>
   );
 }
@@ -940,10 +822,7 @@ function ReviewStepCard({
   labels,
   busy,
   stepCount,
-  onMoveCaptures,
-  editShots,
-  ticked,
-  onTick,
+  onMoveCapture,
   onAddStep,
   hasContent,
   onRemoveStep,
@@ -961,10 +840,7 @@ function ReviewStepCard({
   labels: string[];
   busy: boolean;
   stepCount: number;
-  onMoveCaptures: (captureIds: string[], targetStep: number) => void;
-  editShots: boolean;
-  ticked: string[];
-  onTick: (captureId: string) => void;
+  onMoveCapture: (captureId: string, targetStep: number) => void;
   onAddStep: () => void;
   hasContent: boolean;
   onRemoveStep: () => void;
@@ -995,7 +871,7 @@ function ReviewStepCard({
         e.preventDefault();
         setOver(false);
         const data = e.dataTransfer.getData(CAPTURE_DRAG);
-        if (data && !busy) onMoveCaptures(data.split("\n"), index - 1);
+        if (data && !busy) onMoveCapture(data, index - 1);
       }}
     >
       <span className="sp__index">{index}</span>
@@ -1048,29 +924,20 @@ function ReviewStepCard({
               <div
                 key={cap.id}
                 className="sp__gridItem"
-                data-ticked={(editShots && ticked.includes(cap.id)) || undefined}
                 draggable={!busy}
                 onDragStart={(e) => {
-                  /* Dragging a ticked screenshot takes all the ticked ones. */
-                  const ids = editShots && ticked.includes(cap.id) ? ticked : [cap.id];
-                  e.dataTransfer.setData(CAPTURE_DRAG, ids.join("\n"));
+                  e.dataTransfer.setData(CAPTURE_DRAG, cap.id);
+                  /* The ghost is the picture alone, never what sits beside it. */
+                  const img = e.currentTarget.querySelector("img");
+                  if (img) e.dataTransfer.setDragImage(img, img.width / 2, img.height / 2);
                 }}
               >
                 <div className="sp__gridFrame">
-                  {editShots && (
-                    <input
-                      type="checkbox"
-                      className="sp__gridTick"
-                      aria-label={`Select screenshot ${ci + 1} of step ${index}`}
-                      disabled={busy}
-                      checked={ticked.includes(cap.id)}
-                      onChange={() => onTick(cap.id)}
-                    />
-                  )}
                   <EvidenceThumbnail
                     src={cap.thumb}
                     redacted={maskCount > 0}
                     regions={capRegions}
+                    overlayLabel=""
                     label={`Step ${index} · ${title}, screenshot ${ci + 1}${
                       maskCount > 0 ? ` (${plural(maskCount, "redaction")})` : ""
                     }`}
@@ -1078,22 +945,21 @@ function ReviewStepCard({
                       if (!busy) onOpenCapture(cap.id);
                     }}
                   />
-                </div>
-                <div className="sp__gridMeta">
-                  <span className="sp__gridCaption">
-                    Picture {ci + 1}
-                    {maskCount > 0 ? ` · ${maskCount} hidden` : ""}
-                  </span>
                   <button
                     type="button"
                     className="sp__gridRemove"
                     aria-label={`Remove screenshot ${ci + 1} from step ${index}`}
+                    title="Remove this picture"
                     disabled={busy}
                     onClick={() => onRemoveCapture(cap.id)}
                   >
-                    Remove
+                    <Icon name="close" size={14} />
                   </button>
                 </div>
+                <span className="sp__gridMeta">
+                  Picture {ci + 1}
+                  {maskCount > 0 ? ` · ${maskCount} hidden` : ""}
+                </span>
               </div>
             );
           })}

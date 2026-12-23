@@ -16,6 +16,8 @@ export interface ReviewDraft {
   captions?: Record<string, string>;
   /** Set once the user repairs the steps; replaces the recorded step list. */
   steps?: PhaseMarker[];
+  /** Screenshots dragged into a step their time does not fall in: id → step id. */
+  moved?: Record<string, string>;
   /** Times whose actions the user deleted with a step; never sent. */
   dropped?: TimeRange[];
 }
@@ -83,6 +85,10 @@ function sanitizeDraft(raw: unknown): ReviewDraft {
   if (Object.keys(captions).length > 0) draft.captions = captions;
   const steps = sanitizeSteps(obj.steps);
   if (steps) draft.steps = steps;
+  if (obj.moved && typeof obj.moved === "object") {
+    const moved = Object.entries(obj.moved).filter(([, step]) => typeof step === "string");
+    if (moved.length > 0) draft.moved = Object.fromEntries(moved) as Record<string, string>;
+  }
   if (Array.isArray(obj.dropped)) {
     const dropped = (obj.dropped as TimeRange[]).filter(
       (r) => typeof r?.from === "number" && typeof r.to === "number",

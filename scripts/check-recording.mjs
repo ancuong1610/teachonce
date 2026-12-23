@@ -490,7 +490,7 @@ try {
   await reviewPage.getByRole("button", { name: "Review & send" }).click();
   await reviewPage.getByRole("button", { name: "Send to TeachOnce" }).click();
   await reviewPage.waitForSelector(
-    "text=Your recording was sent to TeachOnce. The copy in this browser was deleted.",
+    "text=Sent. Follow the progress in your workflow library.",
   );
   assert.equal(uploadCount, 1, "Expected exactly 1 upload request");
 
