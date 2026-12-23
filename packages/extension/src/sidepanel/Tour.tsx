@@ -1,4 +1,11 @@
-import { createContext, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { Button, Icon, type RecorderState, type SendState } from "@teachonce/shared";
 
@@ -71,8 +78,11 @@ function Tour({ onClose }: { onClose: () => void }) {
   const last = page === PAGES.length - 1;
 
   /* A native modal dialog traps focus and closes on Escape by itself. */
-  useEffect(() => {
-    if (!ref.current?.open) ref.current?.showModal();
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    dialog?.showModal();
+    /* close() before the node goes away puts focus back where it was. */
+    return () => dialog?.close();
   }, []);
   useEffect(() => titleRef.current?.focus(), [page]);
 
@@ -126,8 +136,8 @@ function Tour({ onClose }: { onClose: () => void }) {
 }
 
 /**
- * Shows the tour once to someone with nothing recorded yet, and again on
- * request. It never covers a live recording.
+ * Shows the tour, until skipped or finished, while there is no saved recording
+ * and the last send did not succeed; and again on request. It never covers a live recording.
  */
 export function TourHost({ children }: { children: ReactNode }) {
   const [store, setStore] = useState<Record<string, unknown> | null>(null);
@@ -151,6 +161,11 @@ export function TourHost({ children }: { children: ReactNode }) {
 
   const state = store?.[STATE_STORAGE_KEY] as RecorderState | undefined;
   const recording = Boolean(state && state.status !== "idle");
+  /* A tour asked for earlier must not pop back after the recording. */
+  useEffect(() => {
+    if (recording) setAsked(false);
+  }, [recording]);
+
   const firstTime =
     store !== null &&
     !store[TOUR_SEEN_STORAGE_KEY] &&
