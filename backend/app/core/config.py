@@ -59,6 +59,20 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("TEACHONCE_TRIAL_TIMEZONE", "trial_timezone"),
     )
 
+    live_run_enabled: bool = Field(default=False, validation_alias="TEACHONCE_LIVE_RUN_ENABLED")
+    live_run_container_name: str = Field(default="", validation_alias="TEACHONCE_LIVE_RUN_CONTAINER_NAME")
+    live_run_gmail_credential_id: str = Field(default="", validation_alias="TEACHONCE_LIVE_RUN_GMAIL_CREDENTIAL_ID")
+    live_run_excel_credential_id: str = Field(default="", validation_alias="TEACHONCE_LIVE_RUN_EXCEL_CREDENTIAL_ID")
+    live_run_workbook_id: str = Field(default="", validation_alias="TEACHONCE_LIVE_RUN_WORKBOOK_ID")
+    live_run_worksheet_id: str = Field(default="", validation_alias="TEACHONCE_LIVE_RUN_WORKSHEET_ID")
+    live_run_label_id: str = Field(default="", validation_alias="TEACHONCE_LIVE_RUN_LABEL_ID")
+    live_run_timeout_seconds: int = Field(
+        default=300,
+        ge=MIN_TRIAL_TIMEOUT_SECONDS,
+        le=3600,
+        validation_alias="TEACHONCE_LIVE_RUN_TIMEOUT_SECONDS",
+    )
+
     @field_validator("trial_timezone")
     @classmethod
     def _check_trial_timezone(cls, value: str) -> str:

@@ -3,6 +3,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.connection_evidence import ConnectionApp
 from app.core.config import settings
 
 Effect = Literal["read", "write", "send"]
@@ -48,6 +49,7 @@ class Question(ProviderStrictModel):
     options: list[Any] = Field(default_factory=list)
     required: bool = True
     suggestedAnswer: Any = None
+    currentAnswer: Any = None
 
     @model_validator(mode="after")
     def _validate_options(self) -> "Question":
@@ -93,6 +95,7 @@ class TrialResult(ProviderStrictModel):
 class ProviderTrialResult(ProviderStrictModel):
     trialResult: TrialResult
     state: dict[str, Any]
+    verifiedConnections: dict[ConnectionApp, str] = Field(default_factory=dict)
 
 
 class DraftProvider(Protocol):
@@ -104,6 +107,15 @@ class DraftProvider(Protocol):
         answers: list[dict[str, Any]],
         *,
         packet: dict[str, Any],
+    ) -> DraftResult: ...
+
+    def propose_change(
+        self,
+        state: dict[str, Any],
+        message: str,
+        *,
+        packet: dict[str, Any],
+        draft_id: str,
     ) -> DraftResult: ...
 
     def run_trial(
@@ -124,6 +136,16 @@ class UnavailableDraftProvider:
         answers: list[dict[str, Any]],
         *,
         packet: dict[str, Any],
+    ) -> DraftResult:
+        raise ProviderNotConfiguredError()
+
+    def propose_change(
+        self,
+        state: dict[str, Any],
+        message: str,
+        *,
+        packet: dict[str, Any],
+        draft_id: str,
     ) -> DraftResult:
         raise ProviderNotConfiguredError()
 
@@ -187,6 +209,35 @@ class SimulatedDraftProvider:
                 **state,
                 "stage": "ready",
                 "answers": answers,
+            },
+        )
+
+    def propose_change(
+        self,
+        state: dict[str, Any],
+        message: str,
+        *,
+        packet: dict[str, Any],
+        draft_id: str,
+    ) -> DraftResult:
+        question = Question(
+            id="q_columns",
+            text="Which details should be added as columns?",
+            reason="These columns are written for each matching email.",
+            answerType="multi_select",
+            options=["From", "Subject", "Received date"],
+            required=True,
+            suggestedAnswer=["From", "Subject"],
+            currentAnswer=["From", "Subject", "Received date"],
+        )
+        return DraftResult(
+            goal=_SIMULATED_GOAL,
+            steps=list(_SIMULATED_STEPS),
+            questions=[question],
+            state={
+                "provider": "simulated",
+                "draftId": draft_id,
+                "stage": "needs_answers",
             },
         )
 
