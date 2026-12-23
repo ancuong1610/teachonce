@@ -945,3 +945,28 @@ def test_change_of_outdated_approved_draft_fails_at_once(env, monkeypatch):
     assert change["error"]["message"] == OUTDATED
     assert change["questions"] == []
     assert collection._docs[draft["draftId"]]["status"] == "approved"
+
+
+def test_outdated_tested_draft_cannot_be_approved(env, monkeypatch):
+    collection, _, client = env
+    draft = _create_ready_draft(client)
+    collection._docs[draft["draftId"]].update(status="tested", trialResult={"status": "succeeded"})
+    _make_outdated(monkeypatch)
+    resp = client.post(
+        f"/api/v1/drafts/{draft['draftId']}/decision",
+        json={"revision": draft["revision"], "decision": "approve"},
+    )
+    assert resp.status_code == 409
+    assert collection._docs[draft["draftId"]]["status"] == "failed"
+
+
+def test_outdated_after_failed_trial_keeps_the_row_warning(env, monkeypatch):
+    collection, _, client = env
+    draft = _create_ready_draft(client)
+    collection._docs[draft["draftId"]].update(
+        status="failed", failedFrom="testing",
+        error={"code": "interrupted", "message": "Rows may have been written."},
+    )
+    _make_outdated(monkeypatch)
+    error = client.get(f"/api/v1/drafts/{draft['draftId']}").json()["error"]
+    assert error["message"] == f"Rows may have been written. {OUTDATED}"

@@ -623,6 +623,9 @@ def _retire_if_outdated(collection: Any, doc: dict[str, Any]) -> dict[str, Any]:
         reason = _outdated_reason(state)
         if reason is None:
             return doc
+        # A failed trial may have warned about written rows: keep that warning.
+        if retryable and isinstance(doc.get("error"), dict):
+            reason = f"{doc['error']['message']} {reason}"
         updated = _cas_update(
             collection,
             doc["draftId"],
@@ -977,6 +980,7 @@ def decide_draft(draft_id: str, body: DecisionRequest):
         trial_result = doc.get("trialResult")
         if status != "tested" or not trial_result or trial_result.get("status") != "succeeded":
             raise HTTPException(409, WRONG_STATE_DETAIL)
+        _refuse_if_outdated(collection, doc)
         next_status = "approved"
     else:
         if status not in REJECT_ALLOWED_STATUSES:
