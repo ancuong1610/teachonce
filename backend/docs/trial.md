@@ -3,9 +3,10 @@
 **Try it** imports and runs a confirmed workflow in the n8n you already run
 (supported versions: 2.36.7 and 2.38.7, listed in
 `ai/src/teachonce_ai/n8n_versions.py`; the version is read from the container),
-against the Gmail search you confirmed and a test Excel workbook. The trial
-reads real emails that match that search, at most 5. It changes no labels,
-sends no email and saves no run data; it writes only to the test Excel file.
+against the Gmail search you confirmed and a test Google Sheet or Excel Online
+workbook. The trial reads real emails that match that search, at most 5. It
+changes no labels, sends no email and saves no run data; it writes real rows
+only to the configured test spreadsheet.
 TeachOnce never starts, stops or removes your n8n.
 
 > The back end runs on the host and calls `docker exec` on your container. Do
@@ -13,15 +14,17 @@ TeachOnce never starts, stops or removes your n8n.
 
 ## 1. Your n8n
 
-Use your running container (for example `my-n8n`, port `5678`). Nothing to
-install. It must be a supported version; any other version is refused. If your
+For a separate networked n8n with its own storage, follow the
+[networked n8n setup](networked-n8n.md). You can also use an existing networked
+container. It must be a supported version; any other version is refused. If your
 container has no `GENERIC_TIMEZONE`, the trial workflow carries its own timezone
 (`TEACHONCE_TRIAL_TIMEZONE`, default `Europe/Berlin`).
 
 ## 2. Sign-ins
 
-Reuse an existing Gmail or Microsoft Excel credential in n8n if you have one.
-Otherwise add one (**Credentials -> Add credential**) with this **OAuth redirect
+You need a Gmail credential and either a Google Sheets or Microsoft Excel
+credential in n8n. Reuse existing credentials if you have them. Otherwise add
+them (**Credentials -> Add credential**) with this **OAuth redirect
 URI** in Google Cloud Console / Microsoft Entra ID:
 
 ```text
@@ -50,6 +53,12 @@ Smallest scopes using **Custom Scopes** in n8n:
 
 Save and complete the Google sign-in flow with a **test Gmail account**.
 
+### Google Sheets (`googleSheetsOAuth2Api`)
+
+In n8n, add a **Google Sheets OAuth2 API** credential and sign in with a test
+Google account. Follow [Google Sheets mode](#google-sheets-mode) below for its
+test spreadsheet and environment variables.
+
 ### Microsoft Excel (`microsoftExcelOAuth2Api`)
 
 In n8n, go to **Credentials -> Add credential -> Microsoft Excel OAuth2 API**.
@@ -76,9 +85,11 @@ teachonce-processed
 (The trial disables the "mark as handled" node, so this label is not modified
 during a trial, but the workflow configuration still references its ID.)
 
-## 4. Create the test Excel workbook
+## 4. Create the test spreadsheet
 
-In your test OneDrive / Excel Online account:
+Choose Google Sheets or Excel Online. For Google Sheets, follow
+[Google Sheets mode](#google-sheets-mode) below. For Excel Online, use your
+test OneDrive / Excel Online account:
 
 1. Create a new workbook (for example `teachonce-trial-invoices.xlsx`).
 2. Rename a worksheet tab to `Invoices`.
@@ -89,8 +100,10 @@ In your test OneDrive / Excel Online account:
 
 ## 5. Find each ID
 
-Store **IDs only** — never copy tokens, client secrets, or passwords into the
-back end environment.
+Store **connection and destination IDs only** — never copy OAuth tokens, client
+secrets, or passwords into the back end environment. The Excel IDs below apply
+only in Excel mode; Sheets IDs are listed in
+[Google Sheets mode](#google-sheets-mode).
 
 - **Gmail credential ID (`TEACHONCE_TRIAL_GMAIL_CREDENTIAL_ID`)**: Open the
   Gmail credential in n8n and copy the ID from the end of the browser address
@@ -108,6 +121,10 @@ back end environment.
   (looks like `Label_123`).
 
 ## 6. Environment and back end
+
+The example below uses Excel Online (the default). For Google Sheets, replace
+the Excel destination and credential variables with the block in
+[Google Sheets mode](#google-sheets-mode); keep the provider settings.
 
 ```bash
 export TEACHONCE_DRAFT_PROVIDER=ai
@@ -129,7 +146,10 @@ export TEACHONCE_TRIAL_TIMEOUT_SECONDS=120      # minimum 30
 # 3 * 30s setup and verification + 2 * trial timeout + 30s cleanup.
 ```
 
-If any of the six name/ID variables is missing, a trial returns
+The container name, Gmail credential ID and label ID are required in both
+modes. Excel also requires its credential, workbook and worksheet IDs; Sheets
+requires its credential and spreadsheet IDs, with sheet name defaulting to
+`Invoices`. If any required setting is missing, a trial returns
 `trial_not_configured` and the draft stays retryable. Start the back end from
 `backend/`:
 
@@ -148,7 +168,8 @@ PYTHONPATH=.:../ai/src poetry run uvicorn app.main:app --host 127.0.0.1 --port 8
   content stays out of your n8n history; a trial workflow without them is
   refused. `settings.timezone` is set from `TEACHONCE_TRIAL_TIMEZONE`
 - Gmail search is capped at 5 messages; label and summary-email nodes are
-  disabled; Excel append must match the configured workbook and worksheet
+  disabled; append must match the configured Excel workbook and worksheet or
+  Google spreadsheet and sheet name
 - credentials are limited to the two configured credential IDs
 - after import, the runner exports the saved inactive workflow and verifies its
   credential types and IDs, destinations, and execution settings before running it
@@ -198,5 +219,5 @@ Each trial leaves one inactive workflow named `TeachOnce trial ...` in your n8n
 delete them from the n8n UI; nothing else needs to change.
 
 Optionally revoke the app access in your Google and Microsoft test accounts,
-delete the test workbook and `teachonce-processed` label, and unset the
+delete the test spreadsheet and `teachonce-processed` label, and unset the
 `TEACHONCE_TRIAL_*` variables.
