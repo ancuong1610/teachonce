@@ -77,6 +77,7 @@ export class FrameRecorder {
   start(): void {
     window.addEventListener("click", this.onTrustedInteraction, true);
     window.addEventListener("input", this.onTrustedInteraction, true);
+    window.addEventListener("keydown", this.onKeyDown, true);
     window.addEventListener("pagehide", this.onPageHide, true);
     window.addEventListener("pageshow", this.onPageShow, true);
     chrome.runtime?.onMessage?.addListener(this.onRuntimeMessage);
@@ -103,6 +104,7 @@ export class FrameRecorder {
     this.teardownRecording();
     window.removeEventListener("click", this.onTrustedInteraction, true);
     window.removeEventListener("input", this.onTrustedInteraction, true);
+    window.removeEventListener("keydown", this.onKeyDown, true);
     window.removeEventListener("pagehide", this.onPageHide, true);
     window.removeEventListener("pageshow", this.onPageShow, true);
     chrome.runtime?.onMessage?.removeListener(this.onRuntimeMessage);
@@ -458,12 +460,30 @@ export class FrameRecorder {
     this.interacted = true;
     this.scheduleFlush();
     if (e.type === "click") {
+      void chrome.runtime
+        ?.sendMessage({
+          type: "TEACHONCE_AUTO_CAPTURE_HINT",
+          trigger: "click",
+        } satisfies ExtensionMessage)
+        ?.catch(() => undefined);
       // Send at once: a click may navigate away before the 500 ms timer fires. Wait one task so
       // rrweb's own listener has put the click into the buffer first.
       window.setTimeout(() => {
         if (!this.disposed) void this.flushOnce(false);
       }, 0);
     }
+  };
+
+  private onKeyDown = (e: KeyboardEvent): void => {
+    if (!e.isTrusted || e.key !== "Enter") return;
+    if (!this.recordingId) return;
+    if (isFromOverlay(e.target)) return;
+    void chrome.runtime
+      ?.sendMessage({
+        type: "TEACHONCE_AUTO_CAPTURE_HINT",
+        trigger: "enter",
+      } satisfies ExtensionMessage)
+      ?.catch(() => undefined);
   };
 
   private onPageHide = (): void => {

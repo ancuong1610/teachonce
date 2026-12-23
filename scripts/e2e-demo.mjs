@@ -64,6 +64,8 @@ await panel.screenshot({ path: join(OUT, "1-sidepanel-start.png") });
 log("1. side panel — start view");
 
 // --- real click: type a name, press Start recording ---
+// A fresh profile shows the first-time tour; close it like a person would.
+await panel.getByRole("button", { name: "Skip tour" }).click();
 await panel.getByPlaceholder("e.g. Add a new team member").fill("Add a new team member");
 await panel.getByRole("button", { name: /Start recording/i }).click();
 await sleep(2000);
@@ -84,16 +86,16 @@ log("3. toolbar recording on the page");
 
 // --- real clicks on the injected toolbar (inside the shadow root) ---
 const bar = page.locator("#teachonce-overlay-host");
-await bar.getByRole("button", { name: "Phase Cut" }).click();
+await bar.getByRole("button", { name: "New step" }).click();
 await sleep(500);
 await page.evaluate(() => {
   const h = document.querySelector("h1");
   if (h) h.textContent = "Opened the invite form (recorded)";
 });
-await bar.getByRole("button", { name: "Capture" }).click();
+await bar.getByRole("button", { name: "Screenshot" }).click();
 await sleep(1600);
 await page.screenshot({ path: join(OUT, "3-toolbar-captured.png") });
-log("4. Phase Cut + Capture clicked on the toolbar");
+log("4. New step + Screenshot clicked on the toolbar");
 
 await panel.bringToFront();
 await sleep(900);
@@ -117,19 +119,10 @@ await sleep(1600);
 await panel.screenshot({ path: join(OUT, "6-sidepanel-review.png") });
 log("7. side panel — review / ready to send");
 
-// --- real clicks: open each phase card so it counts as checked ---
-const cards = panel.locator(".sp__cardSummary");
-const cardCount = await cards.count();
-for (let i = 0; i < cardCount; i++) {
-  await cards.nth(i).click();
-  await sleep(250);
-}
+// --- real click: Review & send ---
 await panel.screenshot({ path: join(OUT, "6b-sidepanel-ready.png") });
-log(`7b. opened ${cardCount} phase cards — review complete`);
-
-// --- real click: Done — Send ---
 const dashPromise = ctx.waitForEvent("page", { timeout: 15000 }).catch(() => null);
-await panel.getByRole("button", { name: /Done — Send/i }).click();
+await panel.getByRole("button", { name: /Review & send/i }).click();
 const dash = await dashPromise;
 if (dash) {
   await dash.waitForLoadState("domcontentloaded").catch(() => {});

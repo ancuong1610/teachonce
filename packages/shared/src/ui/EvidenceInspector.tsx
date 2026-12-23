@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import type { CensorRegion } from "../types";
+import { MAX_CAPTION_LENGTH, type CensorRegion } from "../types";
 
 import { Button } from "./Button";
 import { useFocusTrap } from "./useFocusTrap";
@@ -20,6 +20,9 @@ export interface EvidenceInspectorProps {
   index: number;
   total: number;
   regions: CensorRegion[];
+  /** What this picture means; editable when `onCaptionChange` is given. */
+  caption?: string;
+  onCaptionChange?: (caption: string) => void;
   /** Kept for backwards compatibility; edits stay local until Save. */
   onRegionsChange?: (regions: CensorRegion[]) => void;
   mode: InspectorMode;
@@ -75,6 +78,8 @@ export function EvidenceInspector({
   index,
   total,
   regions,
+  caption = "",
+  onCaptionChange,
   mode,
   onModeChange,
   onPrev,
@@ -238,8 +243,21 @@ export function EvidenceInspector({
         <header className={styles.header}>
           <div className={styles.heading}>
             <h2 id={titleId} className={styles.title}>
-              Review captured evidence
+              {editing ? "Black out private details" : "This is what will be sent"}
             </h2>
+            {onCaptionChange && (
+              <label className={styles.caption}>
+                <span aria-hidden="true">✎</span>
+                <input
+                  className={styles.captionInput}
+                  aria-label="What this picture shows"
+                  placeholder="What does this picture show? (optional)"
+                  value={caption}
+                  maxLength={MAX_CAPTION_LENGTH}
+                  onChange={(e) => onCaptionChange(e.target.value)}
+                />
+              </label>
+            )}
             <p className={styles.subtitle}>
               {context} · Image {index} of {total}
             </p>
@@ -268,8 +286,6 @@ export function EvidenceInspector({
               ›
             </button>
           </div>
-
-          <p className={styles.mode}>{editing ? "Censor mode" : "Preview censorship"}</p>
 
           <button
             type="button"
@@ -346,8 +362,8 @@ export function EvidenceInspector({
         <footer className={styles.footer}>
           <p className={styles.instruction}>
             {editing
-              ? "Drag to censor sensitive information before saving."
-              : "This is what gets saved. Nothing under a mask leaves this machine."}
+              ? "Drag a box over names, amounts or anything else TeachOnce should not see. Then press Save."
+              : "Whatever is under a black box never leaves this computer."}
           </p>
           <div className={styles.actions}>
             <Button
@@ -371,12 +387,13 @@ export function EvidenceInspector({
             </Button>
             <Button
               type="button"
-              variant="primary"
-              onClick={() =>
-                editing ? onModeChange("preview") : onSave(localRegions)
-              }
+              variant="secondary"
+              onClick={() => onModeChange(editing ? "preview" : "editing")}
             >
-              {editing ? "Preview" : "Save"}
+              {editing ? "Preview" : "Edit boxes"}
+            </Button>
+            <Button type="button" variant="primary" onClick={() => onSave(localRegions)}>
+              Save
             </Button>
           </div>
         </footer>
