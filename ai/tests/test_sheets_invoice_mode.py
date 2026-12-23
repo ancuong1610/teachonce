@@ -260,6 +260,7 @@ def test_apply_trial_setup_google_sheets():
     assert sheets_node["parameters"]["documentId"] == {"__rl": True, "mode": "id", "value": "sheet-id-123"}
     assert sheets_node["parameters"]["sheetName"] == {"__rl": True, "mode": "name", "value": "Invoices"}
     assert sheets_node["parameters"]["columns"]["mappingMode"] == "autoMapInputData"
+    assert sheets_node["parameters"]["options"] == {"handlingExtraData": "error", "cellFormat": "RAW"}
 
 
 class _SheetsReviewMcp(ExcelReviewMcp):
@@ -346,3 +347,4 @@ def test_sheets_end_to_end_build_trial_and_run_workflow():
         "mappingMode": "autoMapInputData",
         "value": {},
     }
+    assert run_sheets_node["parameters"]["options"] == {"handlingExtraData": "error", "cellFormat": "RAW"}
