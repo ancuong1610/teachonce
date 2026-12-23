@@ -79,11 +79,13 @@ export function moveShot(
   if (!shot || shot.phaseId === steps[target].id) return unchanged;
 
   const { [captureId]: _own, ...rest } = moved;
-  const nextSteps = moveBoundary(steps, captures, captureId, target);
+  /* Past a neighbour, moving boundaries would carry the clicks of the steps between. */
+  const near = Math.abs(target - stepIndexAt(steps, shot.at)) <= 1;
+  const nextSteps = near ? moveBoundary(steps, captures, captureId, target) : steps;
   const onlyThisOne = assignSteps(captures, nextSteps, rest).every(
     (c, i) => c.phaseId === (c.id === captureId ? steps[target].id : before[i].phaseId),
   );
-  return onlyThisOne
+  return near && onlyThisOne
     ? { steps: nextSteps, moved: rest }
     : { steps, moved: { ...rest, [captureId]: steps[target].id } };
 }

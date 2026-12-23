@@ -253,6 +253,8 @@ export type SendState =
       sessionId: string;
       handoffUrl: string;
       outcome: { kind: "uploaded"; recordingId: string };
+      /** The library tab could not be opened, so nothing has made the draft yet. */
+      libraryNotOpened?: boolean;
     }
   | {
       phase: "failed";

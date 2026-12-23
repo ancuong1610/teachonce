@@ -15,7 +15,6 @@ import {
 
 import {
   CLEANED_SESSION_STORAGE_KEY,
-  DASHBOARD_URL,
   SEND_STATE_STORAGE_KEY,
   removedCapturesStorageKey,
   reviewDraftStorageKey,
@@ -785,11 +784,6 @@ export function useReview(sessionId: string | null, enabled: boolean) {
     }
   }, [isBusy, session]);
 
-  /* The library only: opening the hand-off link again would make a second draft. */
-  const openLibrary = useCallback(() => {
-    void chrome.tabs.create({ url: `${DASHBOARD_URL.replace(/\/+$/, "")}/library` });
-  }, []);
-
   return {
     loadStatus,
     session,
@@ -828,6 +822,5 @@ export function useReview(sessionId: string | null, enabled: boolean) {
     cleanAndSend,
     handleDownloadCleaned,
     handleDiscard,
-    openLibrary,
   };
 }

@@ -48,6 +48,15 @@ describe("repairing steps", () => {
     expect(ids(later.steps, later.moved)).toBe("abab");
   });
 
+  /* Regression: the step between has clicks but no picture. */
+  it("leaves the steps alone when the picture jumps over one", () => {
+    const steps = [step("a", 0), step("b", 15), step("c", 35)];
+    const two = shots.filter((c) => c.id === "1" || c.id === "4");
+    const { steps: next, moved } = moveShot(steps, two, {}, "1", 2);
+    expect(next).toEqual(steps);
+    expect(moved).toEqual({ "1": "c" });
+  });
+
   it("keeps the upload valid: ordered steps, every screenshot names one of them", () => {
     const steps = [step("a", 0), step("b", 15), step("c", 35)];
     const { steps: next, moved } = moveShot(steps, shots, {}, "4", 0);

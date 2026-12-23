@@ -729,6 +729,16 @@ body {
   margin-top: 3px;
 }
 
+.sp__bannerLink {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 .sp__banner[data-tone="error"] {
   border-color: #ffc9cc;
   background: var(--color-record-surface);

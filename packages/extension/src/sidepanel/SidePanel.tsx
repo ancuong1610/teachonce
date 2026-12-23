@@ -29,6 +29,7 @@ import {
 import { openReviewLayer } from "../layer/controller";
 import { IDLE_SEND_STATE } from "../sendFlow";
 import { TourContext } from "./Tour";
+import { showLibrary } from "./showLibrary";
 import { useReview } from "./useReview";
 
 const IDLE: RecorderState = {
@@ -87,6 +88,21 @@ export function SidePanel() {
   }, [confirmOpen]);
 
   useEffect(() => setMoveNote(""), [sessionId]);
+
+  /* The next recording starts with an empty name. */
+  useEffect(() => {
+    if (persistedSendState.phase === "sent") setName("");
+  }, [persistedSendState.phase]);
+
+  /* A picture moved by keyboard keeps the focus in its new step. */
+  const [focusShot, setFocusShot] = useState<string | null>(null);
+  useEffect(() => {
+    if (!focusShot) return;
+    document
+      .querySelector<HTMLElement>(`[data-capture="${CSS.escape(focusShot)}"] button`)
+      ?.focus();
+    setFocusShot(null);
+  });
 
   useEffect(() => {
     void chrome.storage.local
@@ -257,6 +273,18 @@ export function SidePanel() {
     review.isSent || (!sessionId && persistedSendState.phase === "sent");
 
   /* ---------- Start screen (no saved recording or discarded) ---------- */
+  const openSentLibrary = () => {
+    const sent = persistedSendState.phase === "sent" ? persistedSendState : null;
+    if (!sent?.libraryNotOpened) {
+      void showLibrary();
+      return;
+    }
+    const { libraryNotOpened: _, ...opened } = sent;
+    void showLibrary(sent.handoffUrl).then(() =>
+      chrome.storage.local.set({ [SEND_STATE_STORAGE_KEY]: opened }),
+    );
+  };
+
   if (
     justSent ||
     !sessionId ||
@@ -275,7 +303,13 @@ export function SidePanel() {
           {justSent && (
             <div className="sp__banner" data-tone="success" role="status">
               <Icon name="check" size={13} />
-              <span>Sent. Follow the progress in your workflow library.</span>
+              <span>
+                Sent. Follow the progress in your{" "}
+                <button type="button" className="sp__bannerLink" onClick={openSentLibrary}>
+                  workflow library
+                </button>
+                .
+              </span>
             </div>
           )}
           {review.discarded && (
@@ -363,7 +397,7 @@ export function SidePanel() {
           description={review.cleanError ?? "No matching recording was found in this browser."}
         />
         <div className="sp__body">
-          <Button variant="primary" onClick={review.openLibrary}>
+          <Button variant="primary" onClick={() => void showLibrary()}>
             Open workflow library
           </Button>
         </div>
@@ -375,7 +409,7 @@ export function SidePanel() {
 
   const moveShot = (captureId: string, target: number) => {
     const shot = review.keptCaptures.find((c) => c.id === captureId);
-    if (!shot || shot.phaseId === session.phases[target]?.id) return;
+    if (!shot || !session.phases[target] || shot.phaseId === session.phases[target].id) return;
     setMoveNote(`Moved the screenshot to step ${target + 1}.`);
     review.handleMoveCapture(captureId, target);
   };
@@ -450,7 +484,7 @@ export function SidePanel() {
         <div className="sp__stepsHead">
           <Hint label="How to change your steps" title="Your steps">
             Click a step name to change it. Click a picture to hide private details, or drag
-            it to another step. “Add step below” makes an empty step; “Delete step” removes one.
+            it to another step (or press Alt with ↑ or ↓). “Add step below” makes an empty step; “Delete step” removes one.
           </Hint>
           <div className="sp__countsRow">
             <span>
@@ -497,6 +531,10 @@ export function SidePanel() {
                 busy={review.isBusy}
                 stepCount={session.phases.length}
                 onMoveCapture={moveShot}
+                onKeyMove={(captureId, target) => {
+                  moveShot(captureId, target);
+                  setFocusShot(captureId);
+                }}
                 onAddStep={() => review.handleAddStep(index - 1)}
                 hasContent={review.stepsWithContent.has(index - 1)}
                 onRemoveStep={() => review.handleRemoveStep(index - 1)}
@@ -577,6 +615,7 @@ export function SidePanel() {
         {confirmOpen && (
           <section ref={confirmRef} className="sp__confirm" aria-label="Confirm before sending">
             <h3 className="sp__confirmTitle">Ready to send?</h3>
+            <p className="sp__note">TeachOnce and its AI receive:</p>
             <ul className="sp__sendList">
               <li>
                 {plural(session.phases.length, "step")} and{" "}
@@ -584,7 +623,7 @@ export function SidePanel() {
               </li>
               <li>Where you clicked and typed, not what you typed</li>
               <li>Button names and website addresses</li>
-              <li>Your workflow name, step names and notes</li>
+              <li>Your workflow name, step names, notes and picture descriptions</li>
             </ul>
             <p className="sp__note">Screenshots show everything you did not black out.</p>
             <div className="sp__confirmActions">
@@ -823,6 +862,7 @@ function ReviewStepCard({
   busy,
   stepCount,
   onMoveCapture,
+  onKeyMove,
   onAddStep,
   hasContent,
   onRemoveStep,
@@ -841,6 +881,7 @@ function ReviewStepCard({
   busy: boolean;
   stepCount: number;
   onMoveCapture: (captureId: string, targetStep: number) => void;
+  onKeyMove: (captureId: string, targetStep: number) => void;
   onAddStep: () => void;
   hasContent: boolean;
   onRemoveStep: () => void;
@@ -925,6 +966,14 @@ function ReviewStepCard({
                 key={cap.id}
                 className="sp__gridItem"
                 draggable={!busy}
+                data-capture={cap.id}
+                title="Drag, or press Alt with ↑ or ↓, to move it to another step"
+                onKeyDown={(e) => {
+                  const by = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
+                  if (!e.altKey || !by || busy) return;
+                  e.preventDefault();
+                  onKeyMove(cap.id, index - 1 + by);
+                }}
                 onDragStart={(e) => {
                   e.dataTransfer.setData(CAPTURE_DRAG, cap.id);
                   /* The ghost is the picture alone, never what sits beside it. */

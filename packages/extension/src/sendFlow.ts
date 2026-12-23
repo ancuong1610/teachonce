@@ -106,16 +106,19 @@ export async function runSendFlow(deps: SendFlowDeps): Promise<SendState> {
     } catch {
       // Upload already succeeded; keep the confirmed state.
     }
+    let libraryNotOpened = false;
     try {
       await deps.openTab(handoffUrl);
     } catch {
-      // Upload already succeeded; keep the confirmed state even if opening the tab fails.
+      // Upload already succeeded; the panel offers the link instead.
+      libraryNotOpened = true;
     }
     const sent: SendState = {
       phase: "sent",
       sessionId: session.id,
       handoffUrl,
       outcome: { kind: "uploaded", recordingId: uploaded.recordingId },
+      ...(libraryNotOpened && { libraryNotOpened }),
     };
     await deps.saveState(sent);
     return sent;
