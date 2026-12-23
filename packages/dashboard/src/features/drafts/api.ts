@@ -153,6 +153,7 @@ export async function call<T>(path: string, init?: RequestInit): Promise<T> {
     }
     throw new ApiError("http", res.status, code, detail);
   }
+  if (res.status === 204) return undefined as T;
   try {
     return (await res.json()) as T;
   } catch {

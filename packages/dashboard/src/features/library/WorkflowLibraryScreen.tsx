@@ -22,6 +22,7 @@ import {
   type DraftListItem,
   type DraftStatus,
 } from "@/features/drafts/api";
+import { ConnectionsSection } from "@/features/drafts/ConnectionsSection";
 import { classify, COPY, type Problem } from "@/features/drafts/recordingProblem";
 import {
   getSchedule,
@@ -723,6 +724,8 @@ export function WorkflowLibraryScreen() {
             </ul>
           </section>
         )}
+
+        <ConnectionsSection />
       </div>
 
       {creating && (
