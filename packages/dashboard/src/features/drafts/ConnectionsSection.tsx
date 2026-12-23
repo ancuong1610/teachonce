@@ -21,13 +21,25 @@ import {
 } from "./runsApi";
 
 const STATUS_META: Record<ConnectionStatus, { tone: BadgeTone; text: string }> = {
-  connected: { tone: "success", text: "Connected" },
-  not_checked: { tone: "neutral", text: "Not checked yet" },
-  not_connected: { tone: "stopped", text: "Not connected" },
+  connected: { tone: "neutral", text: "Worked in an earlier run" },
+  not_checked: { tone: "neutral", text: "Set up, not tried yet" },
+  not_connected: { tone: "stopped", text: "Not set up" },
   reconnect: { tone: "warning", text: "Sign in again" },
 };
 
-const NOT_CONNECTED_NOTE = "Ask the person who set up TeachOnce to connect this account.";
+/* The server only knows what happened in past runs, so no text here says an
+   account works now. */
+const ASK_NOTE = "Ask the person who set up TeachOnce to connect this account.";
+const NEXT_STEP: Record<ConnectionStatus, string> = {
+  connected: "Nothing to do. Your next run will show if it still works.",
+  not_checked: "Try one of your workflows to check it.",
+  not_connected: ASK_NOTE,
+  reconnect: ASK_NOTE,
+};
+const NEXT_STEP_WITH_BUTTON: Partial<Record<ConnectionStatus, string>> = {
+  not_connected: "Press Connect to sign in.",
+  reconnect: "Press Sign in again.",
+};
 
 type ViewState = "loading" | "ready" | "error" | "hidden";
 
@@ -115,6 +127,9 @@ export function ConnectionsSection() {
       await load();
     } catch {
       setActionError(`Could not disconnect ${APP_LABEL[app]}. Please try again.`);
+      /* It may have gone through anyway: ask the server what is true now. */
+      setConfirming(null);
+      await load();
     } finally {
       setBusy(null);
     }
@@ -167,9 +182,9 @@ export function ConnectionsSection() {
             {connections.map((conn) => {
               const meta = STATUS_META[conn.status] ?? STATUS_META.not_checked;
               const actions = canConnect ? actionsFor(conn) : [];
-              const needsSetup =
-                actions.length === 0 &&
-                (conn.status === "not_connected" || conn.status === "reconnect");
+              const nextStep =
+                (actions.length > 0 && NEXT_STEP_WITH_BUTTON[conn.status]) ||
+                (NEXT_STEP[conn.status] ?? NEXT_STEP.not_checked);
               const name = APP_LABEL[conn.app] ?? conn.app;
               return (
                 <li key={conn.app} className={styles.accountRow}>
@@ -178,12 +193,12 @@ export function ConnectionsSection() {
                     <StatusPill tone={meta.tone}>{meta.text}</StatusPill>
                   </div>
                   {conn.account && <p className={styles.reason}>{conn.account}</p>}
-                  {needsSetup && <p className={styles.reason}>{NOT_CONNECTED_NOTE}</p>}
+                  <p className={styles.reason}>{nextStep}</p>
                   {confirming === conn.app ? (
                     <>
                       <p className={styles.confirmText}>
-                        Disconnect {name}? TeachOnce will not be able to use it until you connect
-                        it again.
+                        Disconnect {name}? Scheduled workflows that use this account may stop
+                        working.
                       </p>
                       <div className={styles.actions}>
                         <Button

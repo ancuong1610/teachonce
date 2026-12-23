@@ -35,7 +35,7 @@ describe("coming back from sign-in", () => {
   it("explains cancelled and failed, and never claims connected", () => {
     expect(read("connect=gmail&result=cancelled")).toMatch(/cancelled/);
     expect(read("connect=sheets&result=failed")).toMatch(/Google Sheets did not work/);
-    expect(read("connect=gmail&result=connected")).toBeNull();
+    expect(read("connect=gmail&result=connected")).toBe("You're back from sign-in.");
     expect(read("connect=excel&result=failed")).toBeNull();
   });
 

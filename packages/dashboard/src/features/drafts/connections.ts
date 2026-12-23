@@ -16,12 +16,13 @@ export function actionsFor({ app, status }: ConnectionEntry): ConnectionAction[]
   return ["disconnect"];
 }
 
-/* What to say after coming back from the sign-in page. A "connected" result says
-   nothing: only the server's account list may claim that. */
+/* What to say after coming back from the sign-in page. A "connected" result
+   claims nothing: only the server's account list describes the account. */
 export function returnMessage(params: URLSearchParams): string | null {
   const app = params.get("connect");
   if (app !== "gmail" && app !== "sheets") return null;
   const result = params.get("result");
+  if (result === "connected") return "You're back from sign-in.";
   if (result === "cancelled") {
     return `You cancelled signing in to ${APP_LABEL[app]}. Nothing was changed.`;
   }
