@@ -538,8 +538,8 @@ export function WorkflowLibraryScreen() {
               <li>Press New workflow above.</li>
               <li>Name it and describe what it should do.</li>
               <li>
-                Press Start on the recorder toolbar and do the task once. TeachOnce shows the
-                steps back to you.
+                Open the recorder with the small tab at the bottom edge of the page, press Start,
+                and do the task once. TeachOnce shows the steps back to you.
               </li>
             </ol>
             <div className={styles.stateActions}>
@@ -745,7 +745,7 @@ export function WorkflowLibraryScreen() {
               </h2>
               <p className={styles.preparedText}>
                 {prepare === "ready"
-                  ? `“${newName.trim()}” is ready. Open the website where you do this task, press Start on the recorder toolbar, and do the task once. When you finish, TeachOnce will show the steps back to you here.`
+                  ? `“${newName.trim()}” is ready. Open the website where you do this task, open the recorder with the small tab at the bottom edge of the page, press Start, and do the task once. When you finish, TeachOnce will show the steps back to you here.`
                   : "Turn on or install the TeachOnce Recorder extension in Chrome, then press New workflow and try again."}
               </p>
               <div className={styles.preparedActions}>
