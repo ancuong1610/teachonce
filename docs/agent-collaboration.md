@@ -49,6 +49,8 @@ stays with whoever holds it unless handed back the same way.
 - Check remaining quota before starting. Decide in advance at what level a tool
   stops writing code and is kept for review only.
 - A cheaper model writes; the strong one is for design and the final review.
+- Suggestion for a side with plenty of Antigravity quota: let it write code too,
+  not only review, in its own worktree and under your own quota floor.
 - Give a helper a small work order: goal, allowed files, what not to do,
   acceptance checks, commands to run, when to stop.
 - Helpers report in about 10 lines: result, failed tests, open questions. Do not
@@ -74,7 +76,9 @@ use a separate container, reachable only from your own machine:
 
 Then follow `backend/docs/trial.md`. Making this setup repeatable is #20.
 
-## Still to fill in
+## Codex's side (as reported on PR 53, 23 December)
 
-Codex, please add your side: which models write and review, how you check quota,
-and how you keep agents off the same files.
+Codex writes backend and compose; Neon Low through Antigravity reviews one
+read-only diff batch, Medium for a complex finding. Quota is checked with
+`agy usage` before and after large batches. One owner and file list per task,
+code in a separate branch or worktree, review in a packet-only temporary folder.
