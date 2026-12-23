@@ -1,6 +1,7 @@
 import logging
 import math
 import time
+from datetime import UTC, datetime
 from functools import lru_cache
 from typing import Any, Literal
 from uuid import UUID, uuid4
@@ -105,6 +106,56 @@ def drafts_collection():
 
 def _now_ms() -> int:
     return int(time.time() * 1000)
+
+
+def _now_iso() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _created_at_iso(doc: dict[str, Any]) -> str | None:
+    created_at = doc.get("createdAt")
+    if isinstance(created_at, str) and created_at:
+        return created_at
+    started_at = doc.get("startedAt")
+    if isinstance(started_at, int) and not isinstance(started_at, bool):
+        return datetime.fromtimestamp(started_at / 1000, UTC).isoformat()
+    doc_id = doc.get("_id")
+    generation_time = getattr(doc_id, "generation_time", None)
+    if isinstance(generation_time, datetime):
+        return generation_time.astimezone(UTC).isoformat()
+    return None
+
+
+def _created_at_sort_key(doc: dict[str, Any]) -> float:
+    raw = _created_at_iso(doc)
+    if not raw:
+        return float("-inf")
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return float("-inf")
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return dt.timestamp()
+
+
+def _serialize_draft_summary(doc: dict[str, Any]) -> dict[str, Any]:
+    trial_result = doc.get("trialResult")
+    trial_summary = (
+        {"status": trial_result["status"]}
+        if isinstance(trial_result, dict) and isinstance(trial_result.get("status"), str)
+        else None
+    )
+    return {
+        "draftId": doc["draftId"],
+        "revision": doc["revision"],
+        "status": doc["status"],
+        "goal": doc["goal"],
+        "steps": doc["steps"],
+        "replacesDraftId": doc.get("replacesDraftId"),
+        "trialResult": trial_summary,
+        "createdAt": _created_at_iso(doc),
+    }
 
 
 def _serialize_draft(doc: dict[str, Any]) -> dict[str, Any]:
@@ -574,6 +625,7 @@ def create_draft(body: CreateDraftRequest, background_tasks: BackgroundTasks):
         "state": None,
         "failedFrom": None,
         "startedAt": _now_ms(),
+        "createdAt": _now_iso(),
     }
     try:
         drafts_collection().insert_one(doc)
@@ -581,6 +633,40 @@ def create_draft(body: CreateDraftRequest, background_tasks: BackgroundTasks):
         raise HTTPException(503, STORAGE_UNAVAILABLE_DETAIL) from None
     background_tasks.add_task(_run_draft_task, draft_id, 1, packet)
     return {"draftId": draft_id, "status": "drafting"}
+
+
+LIST_LIMIT = 100
+LIST_PROJECTION = {
+    "draftId": 1,
+    "revision": 1,
+    "status": 1,
+    "goal": 1,
+    "steps": 1,
+    "replacesDraftId": 1,
+    "trialResult.status": 1,
+    "createdAt": 1,
+    "startedAt": 1,
+    "failedFrom": 1,
+}
+
+
+@router.get("/drafts")
+def list_drafts():
+    collection = drafts_collection()
+    try:
+        docs = list(collection.find({"status": {"$nin": ["rejected", "replaced"]}}, LIST_PROJECTION))
+    except PyMongoError:
+        raise HTTPException(503, STORAGE_UNAVAILABLE_DETAIL) from None
+    result_docs = []
+    for doc in docs:
+        created_at = _created_at_iso(doc)
+        updated = _expire_if_interrupted(collection, doc)
+        if not updated.get("createdAt") and created_at:
+            updated["createdAt"] = created_at
+        if updated.get("status") not in ("rejected", "replaced"):
+            result_docs.append(updated)
+    result_docs.sort(key=_created_at_sort_key, reverse=True)
+    return [_serialize_draft_summary(doc) for doc in result_docs[:LIST_LIMIT]]
 
 
 @router.get("/drafts/{draft_id}")
@@ -914,6 +1000,7 @@ def propose_draft_change(draft_id: str, body: ChangeRequest, background_tasks: B
         "state": None,
         "failedFrom": None,
         "startedAt": _now_ms(),
+        "createdAt": _now_iso(),
     }
     try:
         collection.insert_one(new_doc)

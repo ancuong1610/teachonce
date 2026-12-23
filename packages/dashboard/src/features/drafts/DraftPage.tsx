@@ -1,15 +1,21 @@
 import { useEffect, useRef, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 
-import { StatusPill, type BadgeTone } from "@/components/ui";
+import { Icon, type IconName } from "@teachonce/shared";
+
+import { Stages } from "@/components/ui";
+import type { Progress } from "@/features/library/nextStep";
 
 import styles from "./Drafts.module.css";
 
 export interface DraftPageProps {
   title: string;
-  /** Short status chip above the title. */
-  chip?: { tone: BadgeTone; text: string };
+  /** Where it stands between Check, Try and Approve. */
+  progress?: Progress | null;
   /** One short sentence for screen readers, read out when the state changes. */
   announce?: string;
+  /** A picture of the state beside the title; the title says it in words. */
+  mark?: { icon: IconName; tone: "plain" | "good" | "bad" };
   /** Focus moves to the title whenever this changes. */
   focusKey: string;
   children?: ReactNode;
@@ -19,7 +25,7 @@ export interface DraftPageProps {
  * Frame shared by every state of the draft screens: one page title that takes
  * focus when the state changes, and a polite live region for the news.
  */
-export function DraftPage({ title, chip, announce, focusKey, children }: DraftPageProps) {
+export function DraftPage({ title, progress, mark, announce, focusKey, children }: DraftPageProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     heading.current?.focus({ preventScroll: false });
@@ -28,10 +34,20 @@ export function DraftPage({ title, chip, announce, focusKey, children }: DraftPa
     <div className={styles.page}>
       <div className={styles.column}>
         <header className={styles.head}>
-          {chip && <StatusPill tone={chip.tone}>{chip.text}</StatusPill>}
-          <h1 ref={heading} tabIndex={-1} className={styles.title}>
-            {title}
-          </h1>
+          <Link to="/library" className={styles.backLink}>
+            <Icon name="arrow-left" size={14} /> All workflows
+          </Link>
+          <div className={styles.titleRow}>
+            {mark && (
+              <span className={styles.mark} data-tone={mark.tone} aria-hidden="true">
+                <Icon name={mark.icon} size={20} />
+              </span>
+            )}
+            <h1 ref={heading} tabIndex={-1} className={styles.title}>
+              {title}
+            </h1>
+          </div>
+          {progress && <Stages {...progress} />}
         </header>
         <p role="status" aria-live="polite" className={styles.srOnly}>
           {announce ?? title}

@@ -1,307 +1,730 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 
-import { Icon, type Workflow } from "@teachonce/shared";
+import { Icon } from "@teachonce/shared";
+
 import {
   Button,
   CreateWorkflowSetup,
-  IconButton,
-  PhaseTimeline,
-  RecentRunRow,
-  RunStatus,
+  Making,
   SearchInput,
-  TriggerSchedule,
-  WorkflowRow,
-  type RunState,
-  type RunRowState,
+  Stages,
+  StatusPill,
+  Surface,
 } from "@/components/ui";
-import { workflows as allWorkflows } from "@/mocks";
 import { useFocusTrap } from "@/components/ui/useFocusTrap";
-import { EmptyDetailState } from "./EmptyDetailState";
-import { SchedulePopover } from "./SchedulePopover";
-import { WorkflowActionsMenu } from "./WorkflowActionsMenu";
+import {
+  ApiError,
+  decide,
+  draftIdForRecording,
+  getDraft,
+  listDrafts,
+  type DraftListItem,
+  type DraftStatus,
+} from "@/features/drafts/api";
+import { classify, COPY, type Problem } from "@/features/drafts/recordingProblem";
+import {
+  getSchedule,
+  listDraftRuns,
+  type RunRecord,
+  type ScheduleState,
+} from "@/features/drafts/runsApi";
+import { usePoll } from "@/features/drafts/usePoll";
+
+import { nextStep } from "./nextStep";
+
 import styles from "./WorkflowLibraryScreen.module.css";
 
-/*
- * Figma page 05 — Workflow Library · Desktop 56:2.
- *
- * Master pane 59:2 at 780, detail pane 63:47 at 820. Page 02's rule (195:5) is
- * that every element here is an instance of a phase-A component, so the list
- * rows are Workflow Row 45:235, the pills are Run Status 44:145, the schedule
- * is Trigger Schedule 43:170, the lane is Phase Timeline 51:239 and the run
- * history is Recent Run Row 52:236. Nothing on this screen re-implements one.
- */
+const APP_NAME = { gmail: "Gmail", excel: "Excel", sheets: "Google Sheets" } as const;
 
-/** The mocks' workflow statuses mapped onto the Run Status states. */
-const RUN_STATE: Record<Workflow["status"], RunState> = {
-  running: "running",
-  active: "running",
-  paused: "stopped",
-  stopped: "stopped",
-  failed: "failed",
-  draft: "draft",
-};
+const REMOVABLE_STATUSES: ReadonlySet<DraftStatus> = new Set([
+  "needs_answers",
+  "ready",
+  "tested",
+  "failed",
+]);
 
-/** A run's outcome in the mocks, named for Recent Run Row 52:236's states. */
-const RUN_ROW_STATE: Record<Workflow["runs"][number]["outcome"], RunRowState> =
-  {
-    success: "completed",
-    running: "running",
-    failed: "failed",
-  };
+function isSameLocalDay(a: Date, b: Date): boolean {
+  return (
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  );
+}
 
-function statusLabel(status: Workflow["status"]): string {
-  const map: Record<Workflow["status"], string> = {
-    running: "Running",
-    active: "Active",
-    paused: "Paused",
-    stopped: "Stopped",
-    failed: "Failed",
-    draft: "Draft",
-  };
-  return map[status];
+function formatRunWhen(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const now = new Date();
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  const timeText = new Intl.DateTimeFormat(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(date);
+  if (isSameLocalDay(date, now)) return `Today at ${timeText}`;
+  if (isSameLocalDay(date, yesterday)) return `Yesterday at ${timeText}`;
+  const dayText = new Intl.DateTimeFormat(undefined, {
+    day: "numeric",
+    month: "short",
+  }).format(date);
+  return `${dayText} at ${timeText}`;
+}
+
+function formatLastRun(run: RunRecord | null): string {
+  if (!run) return "Never run";
+  const when = formatRunWhen(run.startedAt);
+  const outcome =
+    run.status === "succeeded"
+      ? "succeeded"
+      : run.status === "failed"
+        ? "failed"
+        : "running now";
+  return when ? `${when} — ${outcome}` : outcome;
+}
+
+function formatSchedule(schedule: ScheduleState): string {
+  if (!schedule.enabled) return "Runs only when you start it";
+  const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const tz = schedule.timezone?.trim();
+  if (tz && browserTz && tz !== browserTz) {
+    return `Every day at ${schedule.time} (${tz})`;
+  }
+  return `Every day at ${schedule.time}`;
+}
+
+interface ApprovedMeta {
+  schedule?: ScheduleState | null;
+  lastRun?: RunRecord | null;
+  lastRunLoaded?: boolean;
+}
+
+/* How long a draft the recorder just sent gets to show up in the list. */
+const LOOK_FOR_MS = 30_000;
+
+type Lookup = "looking" | "gone" | "gaveUp";
+
+function stepSummary(item: DraftListItem): string {
+  const count = item.steps.length;
+  if (count === 0) return "";
+  const apps = [...new Set(item.steps.map((s) => (s.app ? APP_NAME[s.app] : null)))]
+    .filter(Boolean)
+    .join(" and ");
+  const steps = `${count} ${count === 1 ? "step" : "steps"}`;
+  return apps ? `${steps} with ${apps}` : steps;
 }
 
 export function WorkflowLibraryScreen() {
-  /* Empty Library 161:1701 and Loading 161:1813 are states this screen reaches
-     from data it does not have yet — there is no API behind it, and an empty
-     mock array would make the populated frame unreachable. `?state=` selects
-     them for review, the same way /ui exists to review primitives. */
+  /* The recorder opens /library?recording=<id> once a recording has been sent,
+     or ?draft=<id> when a draft already exists. */
   const [params, setParams] = useSearchParams();
-  const state = params.get("state");
-  const loading = state === "loading";
-  const workflows = state === "empty" ? [] : allWorkflows;
-  const failing = state === "failed";
-
-  const [selectedId, setSelectedId] = useState<string | null>(
-    allWorkflows[0].id,
-  );
+  const draftParam = params.get("draft")?.trim() || null;
+  const recordingParam = draftParam ? null : params.get("recording")?.trim() || null;
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [lookup, setLookup] = useState<Lookup>("looking");
+  const cardRef = useRef<HTMLDivElement>(null);
+  const scrolledToRef = useRef<string | null>(null);
+  const [items, setItems] = useState<DraftListItem[]>([]);
+  const [view, setView] = useState<"loading" | "ready" | "error">("loading");
+  const [refreshError, setRefreshError] = useState(false);
   const [query, setQuery] = useState("");
-  /* Create Workflow Empty 173:1693 and Ready 173:1786 are one modal over this
-     screen; Ready is simply the same form with both fields filled. */
+  const [metaById, setMetaById] = useState<Record<string, ApprovedMeta>>({});
+
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
+  const [removingId, setRemovingId] = useState<string | null>(null);
+  const [removeError, setRemoveError] = useState<string | null>(null);
+
   const [creating, setCreating] = useState(false);
-  /* 195:5 and navigation contract 195:2: "Start creating opens Recorder Ready,
-     not a live recording". The extension's content script runs on this page
-     and answers a same-origin message; no answer means no extension. */
-  const [prepare, setPrepare] = useState<
-    "idle" | "waiting" | "ready" | "missing"
-  >("idle");
-  /* 195:5 "Viewport & layout": from 1024 to 1279 the detail pane becomes an
-     overlay drawer. Selecting a row opens it; the Back control already drawn
-     in Title Row 63:49 closes it. At 1280 and up this state is simply unused. */
-  const [detailOpen, setDetailOpen] = useState(false);
+  const [prepare, setPrepare] = useState<"idle" | "waiting" | "ready" | "missing">("idle");
+  const [newName, setNewName] = useState("");
+  const [newGoal, setNewGoal] = useState("");
+  const modalRef = useRef<HTMLDivElement>(null);
+  const preparedRef = useRef<HTMLDivElement>(null);
+  const prepareListenerRef = useRef<((e: MessageEvent) => void) | null>(null);
+  const prepareTimerRef = useRef<number | null>(null);
+
+  const mountedRef = useRef(true);
+  const hasLoadedRef = useRef(false);
+  const loadSeqRef = useRef(0);
+
+  const clearPrepare = useCallback(() => {
+    if (prepareListenerRef.current) {
+      window.removeEventListener("message", prepareListenerRef.current);
+      prepareListenerRef.current = null;
+    }
+    if (prepareTimerRef.current !== null) {
+      window.clearTimeout(prepareTimerRef.current);
+      prepareTimerRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
-    if (!detailOpen || creating) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setDetailOpen(false);
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearPrepare();
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [detailOpen, creating]);
-  const [draftName, setDraftName] = useState("");
-  const [draftGoal, setDraftGoal] = useState("");
-  const modalRef = useRef<HTMLDivElement>(null);
+  }, [clearPrepare]);
 
-  function startCreating() {
-    setPrepare("waiting");
-    let answered = false;
-    const onMessage = (e: MessageEvent) => {
-      if (e.source !== window || e.origin !== window.location.origin) return;
-      if ((e.data as { type?: string } | null)?.type !== "teachonce:prepared")
-        return;
-      answered = true;
-      window.removeEventListener("message", onMessage);
-      setPrepare("ready");
+  const loadList = useCallback(async (showSpinner = false) => {
+    const seq = ++loadSeqRef.current;
+    if (showSpinner) {
+      setView("loading");
+      setRefreshError(false);
+    }
+    try {
+      const data = await listDrafts();
+      if (!mountedRef.current || seq !== loadSeqRef.current) return;
+      hasLoadedRef.current = true;
+      setItems(Array.isArray(data) ? data : []);
+      setView("ready");
+      setRefreshError(false);
+    } catch {
+      if (!mountedRef.current || seq !== loadSeqRef.current) return;
+      if (showSpinner || !hasLoadedRef.current) {
+        setView("error");
+      } else {
+        setRefreshError(true);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadList(true);
+  }, [loadList]);
+
+  const hasActive = useMemo(
+    () => items.some((i) => i.status === "drafting" || i.status === "testing"),
+    [items],
+  );
+  usePoll(view === "ready" && hasActive, () => void loadList(false));
+
+  /* Turn the recording into a draft (once: see api.ts), then treat it like
+     any other draft the recorder pointed at. */
+  useEffect(() => {
+    setProblem(null);
+    if (!recordingParam) return;
+    let cancelled = false;
+    draftIdForRecording(recordingParam)
+      .then((id) => {
+        if (cancelled) return;
+        setParams({ draft: id }, { replace: true });
+        void loadList(false);
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) setProblem(classify(e));
+      });
+    return () => {
+      cancelled = true;
     };
-    window.addEventListener("message", onMessage);
-    window.postMessage(
-      {
-        type: "teachonce:prepare",
-        name: draftName.trim(),
-        goal: draftGoal.trim(),
-      },
-      window.location.origin,
-    );
-    window.setTimeout(() => {
-      if (answered) return;
-      window.removeEventListener("message", onMessage);
-      setPrepare("missing");
-    }, 1200);
-  }
+  }, [recordingParam, attempt, setParams, loadList]);
+
+  const target = draftParam ? (items.find((i) => i.draftId === draftParam) ?? null) : null;
+  const targetId = target?.draftId ?? null;
+  const missing = view === "ready" && draftParam !== null && !target;
+  const looking = missing && lookup === "looking";
+
+  useEffect(() => setLookup("looking"), [draftParam]);
+
+  /* Not in the list: it may be a moment late, or gone for good. */
+  usePoll(looking, () => void loadList(false));
+  useEffect(() => {
+    if (!looking || !draftParam) return;
+    let cancelled = false;
+    getDraft(draftParam)
+      .then((d) => {
+        if (!cancelled && (d.status === "rejected" || d.status === "replaced")) setLookup("gone");
+      })
+      .catch(() => {
+        /* Not there yet, or unreachable: keep looking until the time is up. */
+      });
+    const timer = window.setTimeout(() => setLookup("gaveUp"), LOOK_FOR_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [looking, draftParam]);
+
+  useEffect(() => {
+    const card = cardRef.current;
+    if (!targetId || !card || scrolledToRef.current === targetId) return;
+    scrolledToRef.current = targetId;
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    card.focus({ preventScroll: true });
+    card.scrollIntoView({ block: "center", behavior: still ? "auto" : "smooth" });
+  }, [targetId]);
+
+  const approvedKey = useMemo(
+    () =>
+      items
+        .filter((i) => i.status === "approved")
+        .map((i) => `${i.draftId}:${i.revision}`)
+        .sort()
+        .join(","),
+    [items],
+  );
+
+  useEffect(() => {
+    if (!approvedKey) {
+      setMetaById({});
+      return;
+    }
+    const approvedIds = items.filter((i) => i.status === "approved").map((i) => i.draftId);
+    let cancelled = false;
+
+    for (const id of approvedIds) {
+      void getSchedule(id)
+        .then((schedule) => {
+          if (cancelled) return;
+          setMetaById((prev) => ({ ...prev, [id]: { ...prev[id], schedule } }));
+        })
+        .catch(() => {
+          /* Omit schedule line on failure; never invent values. */
+        });
+
+      void listDraftRuns(id, 1)
+        .then((runs) => {
+          if (cancelled) return;
+          const lastRun = Array.isArray(runs) && runs.length > 0 ? runs[0] : null;
+          setMetaById((prev) => ({
+            ...prev,
+            [id]: { ...prev[id], lastRun, lastRunLoaded: true },
+          }));
+        })
+        .catch(() => {
+          /* Omit last-run line on failure; never invent values. */
+        });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [approvedKey]);
+
   useFocusTrap(modalRef, creating);
+
+  useEffect(() => {
+    if (creating && (prepare === "ready" || prepare === "missing")) {
+      preparedRef.current?.focus();
+    }
+  }, [creating, prepare]);
 
   useEffect(() => {
     if (!creating) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setCreating(false);
+      if (e.key === "Escape") closeCreateModal();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [creating]);
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return workflows;
-    return workflows.filter(
-      (w) =>
-        w.name.toLowerCase().includes(q) ||
-        w.description.toLowerCase().includes(q),
-    );
-  }, [query, workflows]);
+  function openCreateModal() {
+    clearPrepare();
+    setPrepare("idle");
+    setCreating(true);
+  }
 
-  const found =
-    filtered.find((w) => w.id === selectedId) ?? filtered[0] ?? null;
-  /* Run Failed 156:1620 is the same workflow after a bad run, not a different
-     one, so the switch marks the selected workflow rather than swapping data. */
-  const selected: Workflow | null =
-    found && failing ? { ...found, status: "failed" } : found;
-  const searching = query.trim().length > 0;
+  function closeCreateModal() {
+    clearPrepare();
+    setCreating(false);
+    setPrepare("idle");
+  }
+
+  function startCreating() {
+    clearPrepare();
+    setPrepare("waiting");
+    const onMessage = (e: MessageEvent) => {
+      if (e.source !== window || e.origin !== window.location.origin) return;
+      if ((e.data as { type?: string } | null)?.type !== "teachonce:prepared") return;
+      clearPrepare();
+      setPrepare("ready");
+    };
+    prepareListenerRef.current = onMessage;
+    window.addEventListener("message", onMessage);
+    window.postMessage(
+      {
+        type: "teachonce:prepare",
+        name: newName.trim(),
+        goal: newGoal.trim(),
+      },
+      window.location.origin,
+    );
+    prepareTimerRef.current = window.setTimeout(() => {
+      clearPrepare();
+      setPrepare("missing");
+    }, 1200);
+  }
+
+  async function confirmRemove(item: DraftListItem) {
+    setRemovingId(item.draftId);
+    setRemoveError(null);
+    try {
+      await decide(item.draftId, item.revision, "reject");
+      setConfirmRemoveId(null);
+      if (item.draftId === draftParam) setParams({}, { replace: true });
+      await loadList(false);
+    } catch (err) {
+      const changed = err instanceof ApiError && err.status === 409;
+      setRemoveError(
+        changed
+          ? "This workflow changed in the meantime, so nothing was removed. The list is now up to date."
+          : "We couldn't remove that workflow right now. Please try again.",
+      );
+      if (changed) {
+        setConfirmRemoveId(null);
+        await loadList(false);
+      }
+    } finally {
+      if (mountedRef.current) setRemovingId(null);
+    }
+  }
+
+  const showSearch = items.length > 5;
+  const trimmedQuery = query.trim().toLowerCase();
+  const filtered = useMemo(() => {
+    if (!showSearch || !trimmedQuery) return items;
+    return items.filter(
+      (i) =>
+        i.draftId === draftParam ||
+        i.goal.toLowerCase().includes(trimmedQuery) ||
+        i.steps.some((s) => s.label.toLowerCase().includes(trimmedQuery)),
+    );
+  }, [items, showSearch, trimmedQuery, draftParam]);
+  const waitingItems = items.filter((i) => nextStep(i.status, i.trialResult?.status).needsYou);
+  const waiting = waitingItems.length;
 
   return (
-    <div className={styles.screen} data-loading={loading || undefined}>
-      {/* Master Pane 59:2 */}
-      <section className={styles.master}>
-        {/* Intro 59:3 */}
-        <div className={styles.intro}>
-          <p className={styles.eyebrow}>WORKFLOW LIBRARY</p>
-          <h1 className={styles.title}>Workflows</h1>
-          <p className={styles.subtitle}>
-            Your taught automations, ready to run.
-          </p>
-        </div>
-
-        {/* Search and Create 59:7 */}
-        <div className={styles.searchRow}>
-          <SearchInput
-            placeholder="Search workflows"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            className={styles.search}
-          />
-          <Button
-            variant="primary"
-            icon="plus"
-            onClick={() => setCreating(true)}
-          >
+    <div className={styles.page}>
+      <div className={styles.column}>
+        <header className={styles.header}>
+          <div className={styles.headingGroup}>
+            <p className={styles.eyebrow}>WORKFLOW LIBRARY</p>
+            <h1 className={styles.title}>Your workflows</h1>
+            <p className={styles.subtitle}>
+              Tasks you taught TeachOnce, ready to finish, try, or run.
+            </p>
+          </div>
+          <Button variant="primary" icon="plus" onClick={openCreateModal}>
             New workflow
           </Button>
-        </div>
+        </header>
 
-        {/* Workflow List 60:8 */}
-        <div className={styles.list}>
-          <div className={styles.listHead}>
-            <h2 className={styles.listTitle}>All workflows</h2>
-            {/* Count 60:11 counts workflows, 161:1780 counts results. The word
-                follows whether a search is narrowing the list. */}
-            <span className={styles.listCount}>
-              {filtered.length}{" "}
-              {searching
-                ? filtered.length === 1
-                  ? "result"
-                  : "results"
-                : filtered.length === 1
-                  ? "workflow"
-                  : "workflows"}
-            </span>
-            <span className={styles.spacer} />
-            {/* Legend 60:13. Figma draws it as one text run of two dots and two
-                words; the dots are what the legend is for, so they are real
-                marks rather than characters in a string. Hidden in 161:1722 and
-                161:1778 — with no rows, it explains nothing. */}
-            {filtered.length > 0 && (
-              <span className={styles.legend}>
-                <span className={styles.legendItem}>
-                  <span
-                    className={styles.legendDot}
-                    data-state="running"
-                    aria-hidden="true"
-                  />
-                  Running
-                </span>
-                <span className={styles.legendItem}>
-                  <span
-                    className={styles.legendDot}
-                    data-state="stopped"
-                    aria-hidden="true"
-                  />
-                  Stopped
-                </span>
-              </span>
+        {view === "ready" && showSearch && (
+          <div className={styles.searchRow}>
+            <SearchInput
+              placeholder="Search your workflows"
+              aria-label="Search your workflows"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              className={styles.search}
+            />
+          </div>
+        )}
+
+        {view === "ready" && refreshError && (
+          <p role="status" className={styles.notice}>
+            <Icon name="info" size={16} />
+            <span>Couldn&apos;t refresh your workflows. Showing the last list we loaded.</span>
+          </p>
+        )}
+
+        {removeError && (
+          <p role="alert" className={styles.alert}>
+            <Icon name="info" size={16} />
+            <span>{removeError}</span>
+          </p>
+        )}
+
+        {view === "loading" && (
+          <p className={styles.loading} role="status">
+            <span className={styles.spinner} aria-hidden="true" />
+            Loading your workflows…
+          </p>
+        )}
+
+        {view === "error" && (
+          <Surface padding="lg" className={styles.stateCard}>
+            <h2 className={styles.stateTitle}>TeachOnce isn&apos;t responding</h2>
+            <p className={styles.stateBody}>
+              Your workflows are safe. Check that TeachOnce is running, then try again.
+            </p>
+            <div className={styles.stateActions}>
+              <Button variant="primary" onClick={() => void loadList(true)}>
+                Try again
+              </Button>
+            </div>
+          </Surface>
+        )}
+
+        {recordingParam && !problem && (
+          <div className={styles.arrival} role="status">
+            <div className={styles.arrivalText}>
+              <p className={styles.arrivalTitle}>Getting your workflow ready…</p>
+              <Making phase="opening" />
+            </div>
+          </div>
+        )}
+
+        {recordingParam && problem && (
+          <div className={styles.arrival} role="alert">
+            <Icon name="info" size={18} />
+            <div className={styles.arrivalText}>
+              <p className={styles.arrivalTitle}>{COPY[problem].title}</p>
+              <p>{COPY[problem].body}</p>
+              <div className={styles.stateActions}>
+                {COPY[problem].retry && (
+                  <Button variant="primary" onClick={() => setAttempt((n) => n + 1)}>
+                    Try again
+                  </Button>
+                )}
+                <Button variant="ghost" onClick={() => setParams({}, { replace: true })}>
+                  Dismiss
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {missing && (
+          <div className={styles.arrival} role="status">
+            {lookup === "looking" ? (
+              <>
+                <span className={styles.spinner} aria-hidden="true" />
+                <div className={styles.arrivalText}>
+                  <p className={styles.arrivalTitle}>Looking for your new workflow…</p>
+                  <p>It can take a moment to appear. You don&apos;t need to do anything.</p>
+                </div>
+              </>
+            ) : (
+              <>
+                <Icon name="info" size={18} />
+                <div className={styles.arrivalText}>
+                  <p className={styles.arrivalTitle}>
+                    {lookup === "gone"
+                      ? "That workflow is no longer in your library"
+                      : "We can't find that workflow yet"}
+                  </p>
+                  <p>
+                    {lookup === "gone"
+                      ? "It was removed or replaced by a newer version."
+                      : "It may still be on its way, or it was removed. Your other workflows are fine."}
+                  </p>
+                  <div className={styles.stateActions}>
+                    {lookup === "gone" ? (
+                      <Link to={`/drafts/${encodeURIComponent(draftParam)}`} className={styles.secondaryLink}>
+                        Open it
+                      </Link>
+                    ) : (
+                      <Button onClick={() => setLookup("looking")}>Check again</Button>
+                    )}
+                    <Button variant="ghost" onClick={() => setParams({}, { replace: true })}>
+                      Dismiss
+                    </Button>
+                  </div>
+                </div>
+              </>
             )}
           </div>
+        )}
 
-          {filtered.map((w) => (
-            <WorkflowRow
-              key={w.id}
-              title={w.name}
-              description={w.description}
-              icon={w.icon}
-              state={RUN_STATE[w.status]}
-              triggerLabel={w.triggerLabel}
-              lastRunLabel={w.lastRunLabel}
-              successRate={w.successRate}
-              selected={w.id === selectedId}
-              disabled={w.status === "draft"}
-              onClick={() => {
-                setSelectedId(w.id);
-                setDetailOpen(true);
-              }}
-            />
-          ))}
-
-          {/* List helper 60:60. Hidden outright in Empty Library 161:1729 —
-              there is nothing to select and the detail pane already says so. */}
-          {searching && filtered.length === 0 ? (
-            <p className={styles.helper}>
-              No workflows match “{query}”. Try a different name or clear the
-              search.
+        {view === "ready" && items.length === 0 && !looking && !recordingParam && (
+          <Surface padding="lg" className={`${styles.stateCard} ${styles.empty}`}>
+            <h2 className={styles.stateTitle}>Teach your first task</h2>
+            <p className={styles.stateBody}>
+              Show TeachOnce a task once and it turns it into a workflow you can reuse.
             </p>
-          ) : filtered.length > 0 ? (
-            <p className={styles.helper}>
-              Select a workflow to inspect phases, test with sample data, or
-              manage its schedule.
+            <ol className={styles.onboardSteps}>
+              <li>Press New workflow above.</li>
+              <li>Name it and describe what it should do.</li>
+              <li>
+                Open the recorder with the small tab at the bottom edge of the page, press Start,
+                and do the task once. TeachOnce shows the steps back to you.
+              </li>
+            </ol>
+            <div className={styles.stateActions}>
+              <Button variant="primary" icon="plus" onClick={openCreateModal}>
+                New workflow
+              </Button>
+            </div>
+          </Surface>
+        )}
+
+        {view === "ready" && items.length > 0 && filtered.length === 0 && (
+          <Surface padding="lg" className={styles.stateCard}>
+            <h2 className={styles.stateTitle}>No matching workflows</h2>
+            <p className={styles.stateBody}>
+              Nothing matches “{query.trim()}”. Try another word or clear the search.
             </p>
-          ) : null}
-        </div>
-      </section>
+            <div className={styles.stateActions}>
+              <Button variant="secondary" onClick={() => setQuery("")}>
+                Clear search
+              </Button>
+            </div>
+          </Surface>
+        )}
 
-      {/* Detail Pane 63:47 */}
-      {selected ? (
-        <WorkflowDetail
-          workflow={selected}
-          open={detailOpen}
-          onBack={() => setDetailOpen(false)}
-        />
-      ) : searching ? (
-        /* Search Empty 163:1915 */
-        <section className={styles.detailEmpty}>
-          <EmptyDetailState
-            title="No workflow selected"
-            description="Clear the search to browse your taught workflows."
-            actionLabel="Clear search"
-            onAction={() => setQuery("")}
-          />
-        </section>
-      ) : (
-        /* Empty Library 163:1909 */
-        <section className={styles.detailEmpty}>
-          <EmptyDetailState
-            title="Teach your first workflow"
-            description="Record a task once, review its phases, then TeachOnce can run it again."
-            actionLabel="New workflow"
-            onAction={() => {
-              setParams({});
-              setCreating(true);
-            }}
-          />
-        </section>
-      )}
+        {view === "ready" && filtered.length > 0 && (
+          <section className={styles.listSection} aria-labelledby="all-h">
+            <div className={styles.listHead}>
+              <h2 id="all-h" className={styles.listTitle}>
+                All workflows
+              </h2>
+              <p className={styles.count}>
+                {items.length} {items.length === 1 ? "workflow" : "workflows"}
+                {waiting > 0 && ` · ${waiting} waiting for you`}
+              </p>
+            </div>
+            <ul className={styles.list} aria-label="Workflows">
+              {filtered.map((item) => {
+                const next = nextStep(item.status, item.trialResult?.status);
+                const arrived = item.draftId === targetId;
+                const making = arrived && item.status === "drafting";
+                const title =
+                  item.goal.trim() || (item.status === "drafting" ? "New recording" : "Untitled workflow");
+                const isChangeWaiting =
+                  Boolean(item.replacesDraftId) &&
+                  (item.status === "needs_answers" ||
+                    item.status === "ready" ||
+                    (item.status === "tested" && item.trialResult?.status === "succeeded"));
+                const canRemove = REMOVABLE_STATUSES.has(item.status);
+                const confirming = confirmRemoveId === item.draftId;
+                const removing = removingId === item.draftId;
+                const approvedMeta = item.status === "approved" ? metaById[item.draftId] : undefined;
+                const showSchedule = Boolean(approvedMeta?.schedule);
+                const showLastRun = Boolean(approvedMeta?.lastRunLoaded);
+                const summary = stepSummary(item);
+                /* One dark button draws the eye: the new one if there is one,
+                   otherwise the first that is waiting for the person. */
+                const primary = !making && item.draftId === (targetId ?? waitingItems[0]?.draftId);
 
-      {/* Create Workflow 173:1693 / 173:1786 — Modal backdrop 173:1845 with the
-          phase-A setup card centred on it. Clicking the backdrop or pressing
-          Escape closes; neither frame draws that, and a modal with no exit is a
-          trap. */}
+                return (
+                  <li key={item.draftId}>
+                    <div
+                      ref={arrived ? cardRef : undefined}
+                      tabIndex={arrived ? -1 : undefined}
+                      className={`${styles.card} ${arrived ? styles.arrived : ""}`}
+                      aria-labelledby={`wf-${item.draftId}`}
+                      role="group"
+                    >
+                      {arrived && <p className={styles.arrivedTag}>Your new workflow</p>}
+                      <div className={styles.cardHead}>
+                        <h3 id={`wf-${item.draftId}`} className={styles.cardTitle}>
+                          {title}
+                        </h3>
+                        <div className={styles.chips}>
+                          {item.replacesDraftId && item.status !== "approved" && (
+                            <StatusPill tone="warning">
+                              {isChangeWaiting ? "Change waiting for you" : "Change to a workflow"}
+                            </StatusPill>
+                          )}
+                          <StatusPill tone={next.tone}>{next.label}</StatusPill>
+                        </div>
+                      </div>
+
+                      {arrived && !making && next.progress && <Stages {...next.progress} />}
+
+                      {making && <Making phase="working" stalled={refreshError} />}
+
+                      {arrived && next.needsYou && <p className={styles.nextLabel}>What to do next</p>}
+
+                      {!making && (arrived || item.status !== "approved") && (
+                        <p className={arrived ? styles.nextStrong : styles.next}>
+                          {next.sentence}
+                        </p>
+                      )}
+
+                      {arrived && item.steps.length > 0 ? (
+                        <ol className={styles.steps}>
+                          {item.steps.map((step, idx) => (
+                            <li key={step.id} className={styles.step}>
+                              <span className={styles.stepIndex} aria-hidden="true">
+                                {idx + 1}.
+                              </span>
+                              <span>{step.label}</span>
+                            </li>
+                          ))}
+                        </ol>
+                      ) : (
+                        summary && <p className={styles.summary}>{summary}</p>
+                      )}
+
+                      {(showSchedule || showLastRun) && (
+                        <dl className={styles.metaList}>
+                          {showSchedule && (
+                            <div className={styles.metaRow}>
+                              <dt className={styles.metaLabel}>Schedule</dt>
+                              <dd className={styles.metaValue}>
+                                {formatSchedule(approvedMeta!.schedule!)}
+                              </dd>
+                            </div>
+                          )}
+                          {showLastRun && (
+                            <div className={styles.metaRow}>
+                              <dt className={styles.metaLabel}>Last run</dt>
+                              <dd className={styles.metaValue}>
+                                {formatLastRun(approvedMeta!.lastRun ?? null)}
+                              </dd>
+                            </div>
+                          )}
+                        </dl>
+                      )}
+
+                      {confirming ? (
+                        <div className={styles.confirmBox} role="region" aria-label={`Remove ${title}`}>
+                          <p className={styles.confirmText}>Remove “{title}” from your library?</p>
+                          <div className={styles.confirmActions}>
+                            <Button
+                              variant="primary"
+                              aria-label={`Yes, remove ${title}`}
+                              disabled={removing}
+                              onClick={() => void confirmRemove(item)}
+                            >
+                              {removing ? "Removing…" : "Yes, remove"}
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              aria-label={`Cancel removing ${title}`}
+                              disabled={removing}
+                              onClick={() => setConfirmRemoveId(null)}
+                            >
+                              Cancel
+                            </Button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className={styles.cardActions}>
+                          <Link
+                            to={`/drafts/${encodeURIComponent(item.draftId)}`}
+                            aria-label={`${next.action}: ${title}`}
+                            className={primary ? styles.primaryLink : styles.secondaryLink}
+                          >
+                            {next.action}
+                          </Link>
+                          {canRemove && (
+                            <Button
+                              variant="ghost"
+                              className={styles.remove}
+                              aria-label={`Remove ${title}`}
+                              onClick={() => {
+                                setRemoveError(null);
+                                setConfirmRemoveId(item.draftId);
+                              }}
+                            >
+                              Remove
+                            </Button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
+      </div>
+
       {creating && (
         <div
           ref={modalRef}
@@ -310,255 +733,40 @@ export function WorkflowLibraryScreen() {
           aria-label="Create a new workflow"
           className={styles.modalBackdrop}
           onPointerDown={(e) => {
-            if (e.target === e.currentTarget) setCreating(false);
+            if (e.target === e.currentTarget) closeCreateModal();
           }}
         >
           {prepare === "ready" || prepare === "missing" ? (
-            <div className={styles.prepared} role="status">
-              <p className={styles.preparedTitle}>
+            <div ref={preparedRef} tabIndex={-1} className={styles.prepared} role="status">
+              <h2 className={styles.preparedTitle}>
                 {prepare === "ready"
-                  ? "Ready to teach"
-                  : "TeachOnce Recorder isn't on"}
-              </p>
+                  ? "Ready to record"
+                  : "Recorder extension isn't turned on"}
+              </h2>
               <p className={styles.preparedText}>
                 {prepare === "ready"
-                  ? `“${draftName.trim()}” is set up. Open the target page, then press Start on the toolbar.`
-                  : "Install or switch on the TeachOnce Recorder extension, then press Start creating again."}
+                  ? `“${newName.trim()}” is ready. Open the website where you do this task, open the recorder with the small tab at the bottom edge of the page, press Start, and do the task once. When you finish, TeachOnce will show the steps back to you here.`
+                  : "Turn on or install the TeachOnce Recorder extension in Chrome, then press New workflow and try again."}
               </p>
               <div className={styles.preparedActions}>
-                <Button
-                  variant="primary"
-                  onClick={() => {
-                    setCreating(false);
-                    setPrepare("idle");
-                  }}
-                >
-                  {prepare === "ready" ? "Done" : "Close"}
+                <Button variant="primary" onClick={closeCreateModal}>
+                  {prepare === "ready" ? "Got it" : "Close"}
                 </Button>
               </div>
             </div>
           ) : (
             <CreateWorkflowSetup
-              name={draftName}
-              goal={draftGoal}
-              onNameChange={setDraftName}
-              onGoalChange={setDraftGoal}
-              onCancel={() => setCreating(false)}
+              name={newName}
+              goal={newGoal}
+              onNameChange={setNewName}
+              onGoalChange={setNewGoal}
+              onCancel={closeCreateModal}
               onStart={startCreating}
               busy={prepare === "waiting"}
             />
           )}
         </div>
       )}
-
-      {/* Loading veil 163:1921 and Loading status 163:1922 */}
-      {loading && (
-        <div className={styles.veil} role="status">
-          <span className={styles.loadingPill}>
-            <span className={styles.spinner} aria-hidden="true" />
-            Loading workflows…
-          </span>
-        </div>
-      )}
     </div>
-  );
-}
-
-function WorkflowDetail({
-  workflow,
-  open,
-  onBack,
-}: {
-  workflow: Workflow;
-  open: boolean;
-  onBack: () => void;
-}) {
-  const [openLayer, setOpenLayer] = useState<"schedule" | "actions" | null>(
-    null,
-  );
-  const [scheduleRow, setScheduleRow] = useState("frequency");
-  const done = workflow.steps.every((s) => s.state === "done");
-  const failed = workflow.status === "failed";
-  const live = workflow.status === "running" || workflow.status === "active";
-  /* 156:1669 ends the status line with why the run stopped, not with the step
-     it was in the middle of. The reason is the failure's own title, so the two
-     cannot drift apart. */
-  const detail =
-    failed && workflow.failure
-      ? workflow.failure.title
-      : workflow.currentStepDetail;
-
-  return (
-    <section className={styles.detail} data-open={open || undefined}>
-      {/* Title Row 63:48 */}
-      <header className={styles.titleRow}>
-        <IconButton
-          icon="chevron-left"
-          label="Back to list"
-          size="md"
-          onClick={onBack}
-        />
-        <span className={styles.detailIcon}>
-          <Icon name={workflow.icon} size={22} />
-        </span>
-        <span className={styles.identity}>
-          <h2 className={styles.detailTitle}>{workflow.name}</h2>
-          <p className={styles.detailDescription}>{workflow.description}</p>
-        </span>
-        <RunStatus
-          state={RUN_STATE[workflow.status]}
-          label={statusLabel(workflow.status)}
-        />
-        <span className={styles.anchor}>
-          <IconButton
-            icon="ellipsis"
-            label="Workflow menu"
-            size="md"
-            aria-expanded={openLayer === "actions"}
-            onClick={() =>
-              setOpenLayer(openLayer === "actions" ? null : "actions")
-            }
-          />
-          {openLayer === "actions" && (
-            <WorkflowActionsMenu
-              onClose={() => setOpenLayer(null)}
-              onEdit={() => undefined}
-              onDuplicate={() => undefined}
-              onShare={() => undefined}
-              onDelete={() => undefined}
-            />
-          )}
-        </span>
-      </header>
-
-      {/* Actions 63:62. The frames disagree about the last control on purpose:
-          56:2 (running) draws Stop, 156:1508 (stopped) draws Run, 156:1620
-          (failed) draws Retry. Run now is only lit while the workflow is live —
-          there is nothing to run "now" on top of a schedule that is switched
-          off. */}
-      <div className={styles.actions}>
-        <Button variant="primary" disabled={!live}>
-          Run now
-        </Button>
-        <Button
-          variant="secondary"
-          icon="flask"
-          /* Navigation contract 195:2: "Test with sample data opens Test Lab in
-             a separate dev-environment tab", so the library stays where it was. */
-          onClick={() => window.open("/test-lab", "_blank", "noopener")}
-        >
-          Test with sample data
-        </Button>
-        <span className={styles.anchor}>
-          <TriggerSchedule
-            value={workflow.triggerLabel}
-            onClick={() =>
-              setOpenLayer(openLayer === "schedule" ? null : "schedule")
-            }
-          />
-          {openLayer === "schedule" && (
-            <SchedulePopover
-              options={[
-                { id: "frequency", label: "Frequency", value: "Daily" },
-                {
-                  id: "time",
-                  label: "Time",
-                  value: workflow.triggerLabel.split("· ")[1] ?? "09:00",
-                },
-                { id: "timezone", label: "Timezone", value: "Local time" },
-              ]}
-              activeId={scheduleRow}
-              onActivate={setScheduleRow}
-              onCancel={() => setOpenLayer(null)}
-              onSave={() => setOpenLayer(null)}
-            />
-          )}
-        </span>
-        {failed ? (
-          <Button variant="secondary" icon="refresh">
-            Retry
-          </Button>
-        ) : live ? (
-          <Button variant="secondary" icon="stop">
-            Stop
-          </Button>
-        ) : (
-          <Button variant="secondary" icon="play">
-            Run
-          </Button>
-        )}
-      </div>
-
-      {/* Run Failure Banner 160:1568. The frame floats it over the top of the
-          timeline; here it sits in the flow above it, so it covers nothing. */}
-      {failed && workflow.failure && (
-        <div className={styles.failure} role="alert">
-          <span className={styles.failureDot} aria-hidden="true" />
-          <span className={styles.failureCopy}>
-            <span className={styles.failureTitle}>
-              {workflow.failure.title}
-            </span>
-            <span className={styles.failureText}>
-              {workflow.failure.description}
-            </span>
-          </span>
-        </div>
-      )}
-
-      {/* Selected workflow timeline 63:80 */}
-      <div className={styles.timeline}>
-        <PhaseTimeline
-          phases={workflow.steps.map((step) => ({
-            id: step.id,
-            step: String(step.index),
-            label: step.title,
-            supportingText: step.caption,
-            state:
-              step.state === "done"
-                ? "completed"
-                : step.state === "current"
-                  ? workflow.status === "failed"
-                    ? "failed"
-                    : "active"
-                  : "upcoming",
-          }))}
-          summary={
-            done
-              ? `${statusLabel(workflow.status)} · ${workflow.steps.length} of ${workflow.steps.length} phases`
-              : `${statusLabel(workflow.status)} · Step ${workflow.currentStepIndex + 1} of ${workflow.steps.length} · ${detail}`
-          }
-          summaryTone={done ? "success" : "neutral"}
-        />
-      </div>
-
-      {/* Recent Runs 63:133 */}
-      <div className={styles.runsHead}>
-        <h3 className={styles.runsTitle}>Recent runs</h3>
-        <span className={styles.spacer} />
-        <button type="button" className={styles.viewAll}>
-          View all
-        </button>
-      </div>
-
-      <ul className={styles.runs}>
-        {workflow.runs.map((run) => (
-          <li key={run.id}>
-            <RecentRunRow
-              state={RUN_ROW_STATE[run.outcome]}
-              timestamp={run.startedAt}
-              message={run.summary}
-              duration={run.duration ?? "—"}
-              actionLabel={
-                run.outcome === "failed"
-                  ? "Open logs"
-                  : run.outcome === "running"
-                    ? "Watch live"
-                    : "View evidence"
-              }
-            />
-          </li>
-        ))}
-      </ul>
-    </section>
   );
 }

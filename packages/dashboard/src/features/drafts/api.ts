@@ -74,6 +74,17 @@ export interface Draft {
   replacedByDraftId?: string | null;
 }
 
+export interface DraftListItem {
+  draftId: string;
+  revision: number;
+  status: DraftStatus;
+  goal: string;
+  steps: DraftStep[];
+  replacesDraftId?: string | null;
+  trialResult?: { status: string } | null;
+  createdAt?: string | null;
+}
+
 export interface DraftStatusResponse {
   draftId: string;
   revision: number;
@@ -156,6 +167,9 @@ const post = (path: string, body: unknown) =>
 export const createDraft = (recordingId: string) =>
   post("/drafts", { recordingId }) as Promise<{ draftId: string }>;
 
+export const listDrafts = () =>
+  call<DraftListItem[]>("/drafts");
+
 export const getDraft = (draftId: string) =>
   call<Draft>(`/drafts/${encodeURIComponent(draftId)}`);
 
@@ -181,7 +195,7 @@ const KEY_OF = (draftId: string) => `teachonce:recording-of:${draftId}`;
 
 function store(): Storage | null {
   try {
-    return window.sessionStorage;
+    return window.localStorage;
   } catch {
     return null;
   }
@@ -202,26 +216,33 @@ export function forgetRecording(recordingId: string) {
 }
 
 /*
- * One create call per recording, however many times the page asks (React
- * strict mode mounts twice). The draft id is written to sessionStorage inside
- * the shared promise, so a reload or the back button finds it and creates
- * nothing.
+ * One create call per recording, however many times and in however many tabs
+ * the page asks (React strict mode mounts twice). The draft id is shared through
+ * localStorage; a lock across tabs covers the time before it is written.
  */
 const inFlight = new Map<string, Promise<string>>();
+
+async function createOnce(recordingId: string): Promise<string> {
+  /* Another tab may have finished while this one waited for the lock. */
+  const known = draftForRecording(recordingId);
+  if (known) return known;
+  const { draftId } = await createDraft(recordingId);
+  const s = store();
+  s?.setItem(KEY_FOR(recordingId), draftId);
+  s?.setItem(KEY_OF(draftId), recordingId);
+  return draftId;
+}
 
 export function draftIdForRecording(recordingId: string): Promise<string> {
   const known = draftForRecording(recordingId);
   if (known) return Promise.resolve(known);
   const running = inFlight.get(recordingId);
   if (running) return running;
-  const p = createDraft(recordingId)
-    .then(({ draftId }) => {
-      const s = store();
-      s?.setItem(KEY_FOR(recordingId), draftId);
-      s?.setItem(KEY_OF(draftId), recordingId);
-      return draftId;
-    })
-    .finally(() => inFlight.delete(recordingId));
+  const create = () => createOnce(recordingId);
+  /* `await` flattens what the lock's typing wraps twice. */
+  const locked = async () =>
+    navigator.locks ? await navigator.locks.request(KEY_FOR(recordingId), create) : await create();
+  const p = locked().finally(() => inFlight.delete(recordingId));
   inFlight.set(recordingId, p);
   return p;
 }
