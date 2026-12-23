@@ -227,6 +227,10 @@ def _configure_trial_settings(monkeypatch, overrides: dict | None = None):
         monkeypatch.setattr(settings, key, value)
 
 
+def _export_response(workflow: dict) -> dict:
+    return {"returncode": 0, "stdout": json.dumps([workflow]), "stderr": ""}
+
+
 class FakeDockerRunner:
     def __init__(
         self,
@@ -253,11 +257,134 @@ class FakeDockerRunner:
             return {"returncode": 0, "stdout": "", "stderr": ""}
         if "import:workflow" in command:
             return self._import_response
+        if "export:workflow" in command:
+            return _export_response(self.captured_workflows[-1])
         if "execute" in command:
             if isinstance(self._execute_response, Exception):
                 raise self._execute_response
             return self._execute_response
         return {"returncode": 0, "stdout": "", "stderr": ""}
+
+
+def _workflow_with_credential_refs() -> dict:
+    workflow = _valid_trial_workflow()
+    workflow["nodes"][1]["credentials"] = {
+        "gmailOAuth2": {"id": "expected-gmail", "name": "Gmail account"},
+    }
+    workflow["nodes"][2]["credentials"] = {
+        "microsoftExcelOAuth2Api": {"id": "expected-excel", "name": "Microsoft Excel account"},
+    }
+    return workflow
+
+
+@pytest.mark.parametrize(
+    "change_export",
+    [
+        pytest.param(lambda wf: wf.update(active=True), id="active"),
+        pytest.param(lambda wf: wf.update(activeVersionId="published"), id="published"),
+        pytest.param(lambda wf: wf.update(id="other-workflow"), id="wrong-workflow"),
+        pytest.param(
+            lambda wf: wf["nodes"][1]["credentials"]["gmailOAuth2"].update(id="matched-by-name"),
+            id="repaired-gmail-id",
+        ),
+        pytest.param(
+            lambda wf: wf["nodes"][2]["credentials"]["microsoftExcelOAuth2Api"].update(
+                id="matched-by-name"
+            ),
+            id="repaired-excel-id",
+        ),
+        pytest.param(
+            lambda wf: wf["nodes"][1]["credentials"].update(
+                otherType=wf["nodes"][1]["credentials"].pop("gmailOAuth2")
+            ),
+            id="credential-type",
+        ),
+        pytest.param(
+            lambda wf: wf["nodes"][2]["parameters"]["worksheet"].update(value="other-sheet"),
+            id="worksheet",
+        ),
+        pytest.param(
+            lambda wf: wf["nodes"][4]["parameters"].update(sendTo="other@example.com"),
+            id="recipient",
+        ),
+        pytest.param(lambda wf: wf["nodes"][3].update(disabled=1), id="changed-disabled-flag"),
+        pytest.param(lambda wf: wf["settings"].update(errorWorkflow="other"), id="settings"),
+        pytest.param(lambda wf: wf.update(connections={"unexpected": {}}), id="connections"),
+        pytest.param(lambda wf: wf.update(pinData={"unexpected": [{}]}), id="pinned-data"),
+    ],
+)
+def test_shared_runner_blocks_execution_when_import_rewrites_workflow(change_export):
+    workflow = _workflow_with_credential_refs()
+    underlying_runner = FakeDockerRunner({"returncode": 0})
+
+    def runner(command, *, timeout):
+        response = underlying_runner(command, timeout=timeout)
+        if "export:workflow" in command:
+            actual = copy.deepcopy(underlying_runner.captured_workflows[-1])
+            change_export(actual)
+            return _export_response(actual)
+        return response
+
+    result = trial_runner.execute_workflow_in_container(
+        workflow, container="n8n-test", workflow_id=workflow["id"], timeout_seconds=30, runner=runner
+    )
+
+    assert result == trial_runner.DockerExecutionResult(stage="import", status="failed")
+    assert not any("execute" in cmd for cmd in underlying_runner.commands)
+    export_command = next(cmd for cmd in underlying_runner.commands if "export:workflow" in cmd)
+    assert export_command[-2:] == ["export:workflow", f"--id={workflow['id']}"]
+    assert underlying_runner.commands[-1][-2:] == [
+        export_command[-3].removesuffix(".export"), export_command[-3]
+    ]
+
+
+@pytest.mark.parametrize("export_result", [
+    {"returncode": 0, "stdout": "private text that is not JSON"},
+    {"returncode": 0, "stdout": "[]"},
+    {"returncode": 1, "stderr": "private error text"},
+    subprocess.TimeoutExpired(cmd=["docker"], timeout=30),
+])
+def test_shared_runner_blocks_execution_when_export_fails(export_result):
+    workflow = _workflow_with_credential_refs()
+    underlying_runner = FakeDockerRunner({"returncode": 0})
+
+    def runner(command, *, timeout):
+        response = underlying_runner(command, timeout=timeout)
+        if "export:workflow" not in command:
+            return response
+        if isinstance(export_result, Exception):
+            raise export_result
+        return export_result
+
+    result = trial_runner.execute_workflow_in_container(
+        workflow, container="n8n-test", workflow_id=workflow["id"], timeout_seconds=30, runner=runner
+    )
+
+    assert result == trial_runner.DockerExecutionResult(stage="import", status="failed")
+    assert not any("execute" in cmd for cmd in underlying_runner.commands)
+    assert "rm" in underlying_runner.commands[-1]
+
+
+def test_shared_runner_allows_n8n_metadata_and_credential_display_name_update():
+    workflow = _workflow_with_credential_refs()
+    workflow["nodes"][0]["typeVersion"] = 1.0
+    underlying_runner = FakeDockerRunner({"returncode": 0})
+
+    def runner(command, *, timeout):
+        response = underlying_runner(command, timeout=timeout)
+        if "export:workflow" in command:
+            actual = copy.deepcopy(underlying_runner.captured_workflows[-1])
+            actual.update(versionId="new", activeVersionId=None, staticData=None, pinData={})
+            actual["nodes"][0].update(id="assigned-by-n8n", typeVersion=1)
+            actual["nodes"][1]["credentials"]["gmailOAuth2"]["name"] = "Updated name"
+            return _export_response(actual)
+        return response
+
+    result = trial_runner.execute_workflow_in_container(
+        workflow, container="n8n-test", workflow_id=workflow["id"], timeout_seconds=30, runner=runner
+    )
+
+    assert result == trial_runner.DockerExecutionResult(stage="execute", status="ok", returncode=0)
 
 
 @pytest.mark.parametrize(
@@ -462,6 +589,8 @@ def test_trial_success_with_rows_and_cleanup(monkeypatch, caplog):
             return {"returncode": 0, "stdout": "", "stderr": ""}
         if "import:workflow" in command:
             return {"returncode": 0, "stdout": "Successfully imported 1 workflow.\n", "stderr": ""}
+        if "export:workflow" in command:
+            return _export_response(captured_workflows[-1])
         if "execute" in command:
             wf = captured_workflows[0]
             gmail_name = next(
@@ -562,6 +691,8 @@ def test_trial_no_matching_emails(monkeypatch):
             return {"returncode": 0, "stdout": "", "stderr": ""}
         if "import:workflow" in command:
             return {"returncode": 0, "stdout": "Successfully imported 1 workflow.\n", "stderr": ""}
+        if "export:workflow" in command:
+            return _export_response(runner.captured_workflows[-1])
         if "execute" in command:
             wf = runner.captured_workflows[0]
             gmail_name = next(
@@ -613,6 +744,8 @@ def test_trial_counts_rows_written_from_excel_node(monkeypatch):
             return {"returncode": 0, "stdout": "", "stderr": ""}
         if "import:workflow" in command:
             return {"returncode": 0, "stdout": "Successfully imported 1 workflow.\n", "stderr": ""}
+        if "export:workflow" in command:
+            return _export_response(captured[-1])
         if "execute" in command:
             wf = captured[0]
             gmail_name = next(
@@ -1052,12 +1185,16 @@ def test_trial_only_touches_its_own_workflow_and_temp_file(monkeypatch):
     assert wf["name"].startswith("TeachOnce trial ")
     assert wf["settings"]["timezone"] == "Europe/Berlin"
     own_id = wf["id"]
-    n8n_subcommands = []
-    for cmd in runner.commands:
-        assert cmd[0] == "docker"
-        if "n8n" in cmd:
-            n8n_subcommands.append(cmd[cmd.index("n8n") + 1])
-    assert n8n_subcommands == ["import:workflow", "execute"]
+    assert all(cmd[0] == "docker" for cmd in runner.commands)
+    n8n_subcommands = [
+        arg
+        for cmd in runner.commands
+        for arg in cmd
+        if arg in {"import:workflow", "export:workflow", "execute"}
+    ]
+    assert n8n_subcommands == ["import:workflow", "export:workflow", "execute"]
+    export_cmd = next(c for c in runner.commands if "export:workflow" in c)
+    assert f"--id={own_id}" in export_cmd
     exec_cmd = next(c for c in runner.commands if "execute" in c)
     assert f"--id={own_id}" in exec_cmd
     assert not any("--activeState" in a or "update:workflow" in a or "delete" in a
@@ -1119,11 +1256,16 @@ def test_two_trials_at_once_are_serialized_per_container_and_blocked_per_draft()
     active_lock = threading.Lock()
     active = 0
     max_active = 0
+    thread_workflow = threading.local()
 
     def slow_runner(command: list[str], *, timeout: int = 120):
         nonlocal active, max_active
+        if command[:2] == ["docker", "cp"]:
+            thread_workflow.value = json.loads(Path(command[2]).read_text(encoding="utf-8"))
         if "import:workflow" in command:
             return {"returncode": 0, "stdout": "Successfully imported 1 workflow.\n", "stderr": ""}
+        if "export:workflow" in command:
+            return _export_response(thread_workflow.value)
         if "execute" in command:
             with active_lock:
                 active += 1
@@ -1167,13 +1309,13 @@ def test_two_trials_at_once_are_serialized_per_container_and_blocked_per_draft()
     release = threading.Event()
     same_errors: list[Exception] = []
 
+    underlying_runner = FakeDockerRunner({"returncode": 0, "stdout": "", "stderr": ""})
+
     def blocking_runner(command: list[str], *, timeout: int = 120):
-        if "import:workflow" in command:
-            return {"returncode": 0, "stdout": "Successfully imported 1 workflow.\n", "stderr": ""}
         if "execute" in command:
             started.set()
             release.wait(timeout=2)
-        return {"returncode": 0, "stdout": "", "stderr": ""}
+        return underlying_runner(command, timeout=timeout)
 
     wf_same = _valid_trial_workflow()
     wf_same["id"] = trial_runner.trial_workflow_id("same_draft_guard")
