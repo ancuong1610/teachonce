@@ -171,6 +171,9 @@ Online (default is `excel`).
    and copy its ID.
 2. Create a test Google Sheet with a tab named `Invoices` (or your chosen name)
    and exact headers in row 1: `From`, `Subject`, `Received`.
+   TeachOnce never adds or changes headers: if one of the chosen columns is
+   missing, nothing is appended. Values are written as plain text (`Received`
+   looks like `2026-12-23 14:05`, so it still sorts in time order).
 3. Copy the spreadsheet ID from the sheet URL (`/spreadsheets/d/<id>/edit`).
 4. Set these variables (Excel variables are not required in sheets mode):
 
