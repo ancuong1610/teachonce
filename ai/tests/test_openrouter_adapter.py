@@ -37,6 +37,7 @@ def test_sends_json_object_request_to_pinned_chat_completions_model():
         "messages": [{"role": "user", "content": '{"goal":"Build"}'}],
         "response_format": {"type": "json_object"},
         "max_tokens": 123,
+        "provider": {"data_collection": "deny"},
     }
     assert request.get_header("Authorization") == "Bearer secret-api-key"
 

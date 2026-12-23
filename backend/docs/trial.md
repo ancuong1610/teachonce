@@ -126,7 +126,7 @@ export TEACHONCE_TRIAL_LABEL_ID="<label-id>"
 export TEACHONCE_TRIAL_TIMEZONE=Europe/Berlin   # IANA name, validated
 export TEACHONCE_TRIAL_TIMEOUT_SECONDS=120      # minimum 30
 # TEACHONCE_DRAFT_TIMEOUT_SECONDS (default 600) must exceed
-# 2 * 30s setup + 2 * trial timeout + 30s cleanup.
+# 3 * 30s setup and verification + 2 * trial timeout + 30s cleanup.
 ```
 
 If any of the six name/ID variables is missing, a trial returns
@@ -150,6 +150,8 @@ PYTHONPATH=.:../ai/src poetry run uvicorn app.main:app --host 127.0.0.1 --port 8
 - Gmail search is capped at 5 messages; label and summary-email nodes are
   disabled; Excel append must match the configured workbook and worksheet
 - credentials are limited to the two configured credential IDs
+- after import, the runner exports the saved inactive workflow and verifies its
+  credential types and IDs, destinations, and execution settings before running it
 - `import:workflow` and `execute` run under `timeout -k 5` with an inner limit
   below the host timeout; exit codes 124, 137 and 143 count as a timeout
 - `n8n execute` gets its own broker port
@@ -159,6 +161,35 @@ PYTHONPATH=.:../ai/src poetry run uvicorn app.main:app --host 127.0.0.1 --port 8
   `finished: true`, `status: "success"` and every node run successful
 - one trial at a time per container; raw n8n errors, email contents and IDs
   are never returned or logged
+
+## Google Sheets mode
+
+Set `TEACHONCE_SPREADSHEET=sheets` to target Google Sheets instead of Excel
+Online (default is `excel`).
+
+1. In n8n, add a **Google Sheets OAuth2 API** credential (`googleSheetsOAuth2Api`)
+   and copy its ID.
+2. Create a test Google Sheet with a tab named `Invoices` (or your chosen name)
+   and exact headers in row 1: `From`, `Subject`, `Received`.
+   TeachOnce never adds or changes headers: if one of the chosen columns is
+   missing, nothing is appended. Values are written as plain text (`Received`
+   looks like `2026-12-23 14:05`, so it still sorts in time order).
+3. Copy the spreadsheet ID from the sheet URL (`/spreadsheets/d/<id>/edit`).
+4. Set these variables (Excel variables are not required in sheets mode):
+
+```bash
+export TEACHONCE_SPREADSHEET=sheets
+export TEACHONCE_TRIAL_CONTAINER_NAME="<your-n8n-container>"
+export TEACHONCE_TRIAL_GMAIL_CREDENTIAL_ID="<gmail-credential-id>"
+export TEACHONCE_TRIAL_SHEETS_CREDENTIAL_ID="<sheets-credential-id>"
+export TEACHONCE_TRIAL_SPREADSHEET_ID="<spreadsheet-id>"
+export TEACHONCE_TRIAL_SHEET_NAME="Invoices"   # default
+export TEACHONCE_TRIAL_LABEL_ID="<label-id>"
+```
+
+For live runs in sheets mode, also set `TEACHONCE_LIVE_RUN_SHEETS_CREDENTIAL_ID`,
+`TEACHONCE_LIVE_RUN_SPREADSHEET_ID`, and `TEACHONCE_LIVE_RUN_SHEET_NAME`
+(default `Invoices`). Drafts created in one mode cannot be run in the other.
 
 ## 8. Clean up afterwards
 

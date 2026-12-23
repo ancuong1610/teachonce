@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -11,6 +13,10 @@ from app.trial_runner import (
 
 class Settings(BaseSettings):
     mongodb_uri: str = "mongodb://localhost:27017"
+    spreadsheet: Literal["excel", "sheets"] = Field(
+        default="excel",
+        validation_alias=AliasChoices("TEACHONCE_SPREADSHEET", "spreadsheet"),
+    )
     draft_provider: str = Field(
         default="unavailable",
         validation_alias=AliasChoices("TEACHONCE_DRAFT_PROVIDER", "draft_provider"),
@@ -44,6 +50,24 @@ class Settings(BaseSettings):
         default="",
         validation_alias=AliasChoices("TEACHONCE_TRIAL_WORKSHEET_ID", "trial_worksheet_id"),
     )
+    trial_sheets_credential_id: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "TEACHONCE_TRIAL_SHEETS_CREDENTIAL_ID", "trial_sheets_credential_id"
+        ),
+    )
+    trial_spreadsheet_id: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "TEACHONCE_TRIAL_SPREADSHEET_ID", "trial_spreadsheet_id"
+        ),
+    )
+    trial_sheet_name: str = Field(
+        default="Invoices",
+        validation_alias=AliasChoices(
+            "TEACHONCE_TRIAL_SHEET_NAME", "trial_sheet_name"
+        ),
+    )
     trial_label_id: str = Field(
         default="",
         validation_alias=AliasChoices("TEACHONCE_TRIAL_LABEL_ID", "trial_label_id"),
@@ -57,6 +81,29 @@ class Settings(BaseSettings):
     trial_timezone: str = Field(
         default=DEFAULT_TRIAL_TIMEZONE,
         validation_alias=AliasChoices("TEACHONCE_TRIAL_TIMEZONE", "trial_timezone"),
+    )
+
+    live_run_enabled: bool = Field(default=False, validation_alias="TEACHONCE_LIVE_RUN_ENABLED")
+    live_run_container_name: str = Field(default="", validation_alias="TEACHONCE_LIVE_RUN_CONTAINER_NAME")
+    live_run_gmail_credential_id: str = Field(default="", validation_alias="TEACHONCE_LIVE_RUN_GMAIL_CREDENTIAL_ID")
+    live_run_excel_credential_id: str = Field(default="", validation_alias="TEACHONCE_LIVE_RUN_EXCEL_CREDENTIAL_ID")
+    live_run_workbook_id: str = Field(default="", validation_alias="TEACHONCE_LIVE_RUN_WORKBOOK_ID")
+    live_run_worksheet_id: str = Field(default="", validation_alias="TEACHONCE_LIVE_RUN_WORKSHEET_ID")
+    live_run_sheets_credential_id: str = Field(
+        default="", validation_alias="TEACHONCE_LIVE_RUN_SHEETS_CREDENTIAL_ID"
+    )
+    live_run_spreadsheet_id: str = Field(
+        default="", validation_alias="TEACHONCE_LIVE_RUN_SPREADSHEET_ID"
+    )
+    live_run_sheet_name: str = Field(
+        default="Invoices", validation_alias="TEACHONCE_LIVE_RUN_SHEET_NAME"
+    )
+    live_run_label_id: str = Field(default="", validation_alias="TEACHONCE_LIVE_RUN_LABEL_ID")
+    live_run_timeout_seconds: int = Field(
+        default=300,
+        ge=MIN_TRIAL_TIMEOUT_SECONDS,
+        le=3600,
+        validation_alias="TEACHONCE_LIVE_RUN_TIMEOUT_SECONDS",
     )
 
     @field_validator("trial_timezone")

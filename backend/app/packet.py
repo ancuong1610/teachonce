@@ -11,6 +11,7 @@ APPLICATIONS = {
     "mail.google.com",
     "gmail.google.com",
     "docs.google.com",
+    "sheets.google.com",
     "excel.cloud.microsoft",
     "excel.office.com",
     "office.live.com",
@@ -70,49 +71,76 @@ _PEM = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY-----")
 _LONG = re.compile(r"[\w+/=-]{24,}")
 
 
-def _jwt(match):
-    text = match.group()
-    return REMOVED if text.startswith("eyJ") or any(c.isdigit() for c in text) else text
-
-
-def _long_secret(match):
-    text = match.group()
-    has_both = any(c.isalpha() for c in text) and any(c.isdigit() for c in text)
-    return REMOVED if has_both else text
-
-
-def _redact(text):
-    text = _PEM.sub(REMOVED, text)
-    text = _PREFIXED.sub(REMOVED, text)
-    text = _JWT.sub(_jwt, text)
-    text = _BEARER.sub(REMOVED, text)
-    # "label is [removed]", never "label: [removed]": the AI contract refuses the latter.
-    text = _LABELLED.sub(lambda m: f"{m.group(1)} is {REMOVED}", text)
-    text = _BARE.sub(lambda m: f"{m.group(1)} is {REMOVED}", text)
-    return _LONG.sub(_long_secret, text)
-
-
-def description_text(value, limit=1000):
-    """The user's own task description: free text, only secret-looking parts removed."""
+def _clean_free_text(value, limit=1000):
     if not isinstance(value, str):
-        return ""
+        return "", False
     value = "".join(
         " " if c.isspace() else ("" if unicodedata.category(c) in ("Cc", "Cf", "Co", "Cs") else c)
         for c in value
     )
     value = re.sub(r" +", " ", value).strip()
     if not value or len(value) > limit:
-        return ""
+        return "", False
+    found = False
+
+    def mark():
+        nonlocal found
+        found = True
+
+    def removed(match):
+        mark()
+        return REMOVED
+
+    def labelled(match):
+        mark()
+        # "label is [removed]", never "label: [removed]": the AI contract refuses the latter.
+        return f"{match.group(1)} is {REMOVED}"
+
+    def jwt(match):
+        text = match.group()
+        if text.startswith("eyJ") or any(c.isdigit() for c in text):
+            mark()
+            return REMOVED
+        return text
+
+    def long_secret(match):
+        text = match.group()
+        if any(c.isalpha() for c in text) and any(c.isdigit() for c in text):
+            mark()
+            return REMOVED
+        return text
+
+    def redact(segment):
+        segment = _PEM.sub(removed, segment)
+        segment = _PREFIXED.sub(removed, segment)
+        segment = _JWT.sub(jwt, segment)
+        segment = _BEARER.sub(removed, segment)
+        segment = _LABELLED.sub(labelled, segment)
+        segment = _BARE.sub(labelled, segment)
+        return _LONG.sub(long_secret, segment)
+
     # Secret removal wins over keeping addresses: do it before addresses are set aside.
-    value = _LABELLED.sub(lambda m: f"{m.group(1)} is {REMOVED}", value)
-    value = _LABELLED_ADDRESS.sub(lambda m: f"{m.group(1)} is {REMOVED}", value)
+    value = _LABELLED.sub(labelled, value)
+    value = _LABELLED_ADDRESS.sub(labelled, value)
     out, last = [], 0
     for m in EMAIL.finditer(value):  # addresses are kept as typed
-        out.append(_redact(value[last : m.start()]))
+        out.append(redact(value[last : m.start()]))
         out.append(m.group())
         last = m.end()
-    out.append(_redact(value[last:]))
-    return re.sub(r" +", " ", "".join(out)).strip()
+    out.append(redact(value[last:]))
+    return re.sub(r" +", " ", "".join(out)).strip(), found
+
+
+def has_secret(value, limit=1000) -> bool:
+    """Return True if free text contains any secret-looking part."""
+    _, found = _clean_free_text(value, limit=limit)
+    return found
+
+
+def description_text(value, limit=1000):
+    """The user's own task description: free text, only secret-looking parts removed."""
+    cleaned, _ = _clean_free_text(value, limit=limit)
+    return cleaned
 
 
 def application(url):

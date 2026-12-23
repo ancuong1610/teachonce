@@ -406,3 +406,42 @@ def test_invalid_answer_restores_needs_answers_and_allows_retry(ai_env, monkeypa
     assert ready["error"] is None
     assert ready["questions"] == []
     assert len(model.calls) == 1
+
+
+@pytest.mark.parametrize(("gmail_count", "rows_written", "applications"), [
+    (0, 0, {"gmail"}),
+    (1, 2, {"gmail", "excel"}),
+])
+def test_real_trial_reports_only_exercised_credentials(monkeypatch, gmail_count, rows_written, applications):
+    from app.connection_evidence import connection_evidence
+    from app.trial_runner import TrialExecutionResult
+
+    setup = {
+        "container": "n8n-test",
+        "gmailCredentialId": "gmail-ref",
+        "excelCredentialId": "excel-ref",
+        "workbookId": "test-workbook",
+        "worksheetId": "test-sheet",
+        "labelId": "test-label",
+    }
+    drafting = Mock()
+    ai_draft = drafting.DraftResult.model_validate_json.return_value
+    ai_draft.steps = []
+    ai_draft.workflow_draft.steps = []
+    trial_command = Mock(return_value=TrialExecutionResult(
+        status="succeeded", gmail_count=gmail_count, rows_written=rows_written,
+    ))
+    monkeypatch.setattr(ai_provider, "_read_trial_settings", lambda: setup)
+    monkeypatch.setattr(ai_provider, "_import_drafting", lambda: drafting)
+    monkeypatch.setattr(ai_provider, "prepare_trial_workflow", Mock())
+    monkeypatch.setattr(ai_provider, "run_trial_workflow", trial_command)
+
+    result = ai_provider.AiDraftProvider(dependencies=object()).run_trial(
+        {"provider": "ai", "draft": "{}"}, confirmation={"confirmed": True},
+    )
+
+    trial_command.assert_called_once()
+    assert result.verifiedConnections == {
+        app: connection_evidence(app, "n8n-test", setup[f"{app}CredentialId"])
+        for app in applications
+    }

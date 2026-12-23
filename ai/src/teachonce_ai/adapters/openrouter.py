@@ -66,6 +66,8 @@ class OpenRouterStructuredModel:
             "messages": [{"role": "user", "content": message}],
             "response_format": response_format,
             "max_tokens": max_output_tokens,
+            # Recordings can hold real text: skip providers that keep or train on prompts.
+            "provider": {"data_collection": "deny"},
         }).encode()
         http_request = Request(
             OPENROUTER_CHAT_COMPLETIONS_URL,

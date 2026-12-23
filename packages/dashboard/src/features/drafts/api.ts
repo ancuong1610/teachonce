@@ -11,6 +11,7 @@ export type DraftStatus =
   | "testing"
   | "tested"
   | "approved"
+  | "replaced"
   | "rejected"
   | "failed";
 
@@ -42,6 +43,7 @@ export interface DraftQuestion {
   options?: OptionValue[] | null;
   required?: boolean;
   suggestedAnswer?: unknown;
+  currentAnswer?: unknown;
 }
 
 export interface TrialStep {
@@ -68,6 +70,8 @@ export interface Draft {
   trialResult: TrialResult | null;
   error: { code: string; message: string } | null;
   canRetryTrial?: boolean;
+  replacesDraftId?: string | null;
+  replacedByDraftId?: string | null;
 }
 
 export interface DraftStatusResponse {
@@ -85,10 +89,19 @@ export class ApiError extends Error {
   /** `network` = the request never got an answer. */
   readonly kind: "network" | "http";
   readonly status: number;
-  constructor(kind: "network" | "http", status: number) {
+  readonly code: string | null;
+  readonly detail: string | null;
+  constructor(
+    kind: "network" | "http",
+    status: number,
+    code: string | null = null,
+    detail: string | null = null,
+  ) {
     super(kind === "network" ? "network" : `http ${status}`);
     this.kind = kind;
     this.status = status;
+    this.code = code;
+    this.detail = detail;
   }
 }
 
@@ -98,7 +111,7 @@ const ORIGIN = (import.meta.env.VITE_TEACHONCE_API_URL ?? "http://localhost:8000
 );
 const BASE = `${ORIGIN}/api/v1`;
 
-async function call<T>(path: string, init?: RequestInit): Promise<T> {
+export async function call<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${BASE}${path}`, {
@@ -108,7 +121,27 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   } catch {
     throw new ApiError("network", 0);
   }
-  if (!res.ok) throw new ApiError("http", res.status);
+  if (!res.ok) {
+    let code: string | null = null;
+    let detail: string | null = null;
+    try {
+      const body = (await res.json()) as { detail?: unknown };
+      if (body && typeof body === "object") {
+        if (typeof body.detail === "string") {
+          detail = body.detail;
+        } else if (
+          body.detail &&
+          typeof body.detail === "object" &&
+          typeof (body.detail as { code?: unknown }).code === "string"
+        ) {
+          code = (body.detail as { code: string }).code;
+        }
+      }
+    } catch {
+      /* Body may be empty or not JSON. */
+    }
+    throw new ApiError("http", res.status, code, detail);
+  }
   try {
     return (await res.json()) as T;
   } catch {
@@ -135,6 +168,12 @@ export const startTrial = (draftId: string, revision: number) =>
 export const decide = (draftId: string, revision: number, decision: "approve" | "reject") =>
   post(`/drafts/${encodeURIComponent(draftId)}/decision`, { revision, decision }) as Promise<Draft>;
 
+export const requestChange = (draftId: string, revision: number, message: string) =>
+  post(`/drafts/${encodeURIComponent(draftId)}/changes`, { revision, message }) as Promise<{
+    draftId: string;
+    status: DraftStatus;
+  }>;
+
 /* ---------- which draft belongs to which recording ---------- */
 
 const KEY_FOR = (recordingId: string) => `teachonce:draft-for:${recordingId}`;
@@ -150,6 +189,10 @@ function store(): Storage | null {
 
 export const draftForRecording = (recordingId: string) => store()?.getItem(KEY_FOR(recordingId)) ?? null;
 export const recordingOfDraft = (draftId: string) => store()?.getItem(KEY_OF(draftId)) ?? null;
+
+export function rememberRecordingForDraft(draftId: string, recordingId: string) {
+  store()?.setItem(KEY_OF(draftId), recordingId);
+}
 
 export function forgetRecording(recordingId: string) {
   const s = store();

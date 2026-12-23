@@ -21,6 +21,13 @@ from .build import (
     _validate_gmail_query,
     compile_review_workflow,
 )
+from .change import (
+    CHANGE_NOT_SUPPORTED_MESSAGE,
+    ChangeFailed,
+    ChangeInvalid,
+    ChangeNotSupported,
+    propose_gmail_to_excel_change,
+)
 from .contracts.clarification import AnswerType
 from .contracts.workflow_draft import (
     ConfiguredField,
@@ -82,15 +89,56 @@ _SETUP_KEYS = frozenset({
     "worksheetId",
     "labelId",
 })
+_SHEETS_SETUP_KEYS = frozenset({
+    "gmailCredentialId",
+    "sheetsCredentialId",
+    "spreadsheetId",
+    "sheetName",
+    "labelId",
+})
 _GMAIL_CREDENTIAL_TYPE = "gmailOAuth2"
 _GMAIL_CREDENTIAL_NAME = "Gmail account"
 _EXCEL_CREDENTIAL_TYPE = "microsoftExcelOAuth2Api"
 _EXCEL_CREDENTIAL_NAME = "Microsoft Excel account"
+_SHEETS_CREDENTIAL_TYPE = "googleSheetsOAuth2Api"
+_SHEETS_CREDENTIAL_NAME = "Google Sheets account"
+
+_GMAIL_TO_EXCEL_CAPABILITIES = (
+    "workflow.manual_start",
+    "gmail.search_messages",
+    "n8n.map_fields",
+    "microsoft_excel.append_rows",
+    "gmail.mark_processed",
+    "gmail.send_message",
+)
+_GMAIL_INVOICES_TO_SHEETS_CAPABILITIES = (
+    "workflow.manual_start",
+    "gmail.search_messages",
+    "n8n.map_fields",
+    "google_sheets.append_rows",
+    "gmail.mark_processed",
+    "gmail.send_message",
+)
+_INVOICE_TASK_CAPABILITIES: dict[str, tuple[str, ...]] = {
+    "gmail-to-excel": _GMAIL_TO_EXCEL_CAPABILITIES,
+    "gmail-invoices-to-sheets": _GMAIL_INVOICES_TO_SHEETS_CAPABILITIES,
+}
+
+_CHANGE_KEY_TO_TARGET: dict[str, tuple[str, str]] = {
+    "query": ("gmail.search_messages", "query"),
+    "columns": ("n8n.map_fields", "columnMapping"),
+    "sendTo": ("gmail.send_message", "sendTo"),
+}
 
 _FIXED_FIELD_VALUES: dict[tuple[str, str], Any] = {
     ("gmail.search_messages", "limit"): 50,
     ("gmail.send_message", "subject"): "Invoice log summary",
     ("gmail.send_message", "message"): "Your invoice emails have been added to Excel.",
+}
+_FIXED_FIELD_VALUES_SHEETS: dict[tuple[str, str], Any] = {
+    ("gmail.search_messages", "limit"): 50,
+    ("gmail.send_message", "subject"): "Invoice log summary",
+    ("gmail.send_message", "message"): "Your invoice emails have been added to Google Sheets.",
 }
 
 
@@ -189,6 +237,7 @@ class DraftQuestion(_DraftModel):
     options: list[str] = Field(default_factory=list)
     required: bool = True
     suggested_answer: Any = None
+    current_answer: Any = None
 
 
 class DraftResult(_DraftModel):
@@ -252,13 +301,15 @@ def create_draft(
         )
     )
     try:
-        if dependencies.task == "gmail-to-excel":
+        if dependencies.task in _INVOICE_TASK_CAPABILITIES:
+            spreadsheet = "sheets" if dependencies.task == "gmail-invoices-to-sheets" else "excel"
             workflow_draft = plan_gmail_to_excel(
                 adapted,
                 draft_id=draft_id,
                 model=dependencies.model,
                 catalog=dependencies.catalog,
                 policy=dependencies.policy,
+                spreadsheet=spreadsheet,
             )
         else:
             workflow_draft = PlanService(
@@ -293,18 +344,15 @@ def create_draft(
         raise DraftingError(
             "PLAN_FAILED", "Could not generate a valid workflow draft"
         ) from None
-    normalized = _apply_fixed_field_values(workflow_draft)
+    normalized = _apply_fixed_field_values(workflow_draft, task=dependencies.task)
     return _to_draft_result(normalized)
 
 
-def answer_questions(
+def _validate_draft_context(
     draft: DraftResult,
-    answers: list[dict],
-    *,
     packet: dict,
     dependencies: LocalPipelineDependencies,
-) -> DraftResult:
-    """Validate answers, update config with user_edit provenance, and recompute readiness."""
+) -> None:
     if not isinstance(draft, DraftResult):
         raise DraftingError("INVALID_DRAFT", "Draft must be a valid DraftResult")
     adapted = _adapt_packet(packet)
@@ -323,6 +371,161 @@ def answer_questions(
         raise DraftingError(
             "VERSION_MISMATCH", "Draft does not match the current configuration"
         )
+
+
+def _extract_current_values(workflow_draft: WorkflowDraft) -> dict[str, Any]:
+    values: dict[str, Any] = {
+        "emailSearch": None,
+        "columns": [],
+        "summaryEmailTo": None,
+    }
+    for step in workflow_draft.steps:
+        config_by_path = {field.field_path: field for field in step.config}
+        if step.capability == "gmail.search_messages":
+            field = config_by_path.get("query")
+            if field is not None and isinstance(field.value, str):
+                values["emailSearch"] = field.value
+        elif step.capability == "n8n.map_fields":
+            field = config_by_path.get("columnMapping")
+            if field is not None and isinstance(field.value, Mapping):
+                values["columns"] = [
+                    _COLUMN_KEY_TO_OPTION[key]
+                    for key in field.value
+                    if key in _COLUMN_KEY_TO_OPTION
+                ]
+        elif step.capability == "gmail.send_message":
+            field = config_by_path.get("sendTo")
+            if field is not None and isinstance(field.value, str):
+                values["summaryEmailTo"] = field.value
+    return values
+
+
+def propose_change(
+    draft: DraftResult,
+    message: str,
+    *,
+    packet: dict,
+    draft_id: str,
+    dependencies: LocalPipelineDependencies,
+) -> DraftResult:
+    """Propose changes to a ready gmail-to-excel draft as a new draft at revision 1."""
+    if not isinstance(draft, DraftResult):
+        raise DraftingError("INVALID_DRAFT", "Draft must be a valid DraftResult")
+    if not isinstance(draft_id, str) or not draft_id.strip():
+        raise DraftingError("INVALID_DRAFT_ID", "Draft ID must be a non-empty string")
+    capabilities = tuple(step.capability for step in draft.workflow_draft.steps)
+    expected_capabilities = _INVOICE_TASK_CAPABILITIES.get(dependencies.task)
+    if (
+        expected_capabilities is None
+        or capabilities != expected_capabilities
+        or draft.status != "ready"
+        or draft.questions
+    ):
+        raise DraftingError(
+            "DRAFT_NOT_READY",
+            "Only a ready invoice draft with no open questions can be changed",
+        )
+    _assert_ready_to_finalize(draft.workflow_draft)
+    _validate_draft_context(draft, packet, dependencies)
+
+    workflow_draft = draft.workflow_draft
+    current_values = _extract_current_values(workflow_draft)
+    spreadsheet = "sheets" if dependencies.task == "gmail-invoices-to-sheets" else "excel"
+    try:
+        proposed = propose_gmail_to_excel_change(
+            current_values, message, model=dependencies.model, spreadsheet=spreadsheet
+        )
+    except ChangeInvalid as error:
+        raise DraftingError("INVALID_CHANGE", str(error)) from None
+    except ChangeNotSupported:
+        raise DraftingError(
+            "CHANGE_NOT_SUPPORTED", CHANGE_NOT_SUPPORTED_MESSAGE
+        ) from None
+    except ChangeFailed:
+        raise DraftingError(
+            "PLAN_FAILED", "Could not generate a valid workflow draft"
+        ) from None
+
+    current_key_for_change = {
+        "query": "emailSearch",
+        "columns": "columns",
+        "sendTo": "summaryEmailTo",
+    }
+    updates_by_target: dict[tuple[str, str], tuple[Any, Any]] = {}
+    for change_key, proposed_value in proposed.items():
+        capability, field_path = _CHANGE_KEY_TO_TARGET[change_key]
+        stored_value = _to_stored_value(capability, field_path, proposed_value)
+        old_display_value = current_values[current_key_for_change[change_key]]
+        updates_by_target[(capability, field_path)] = (stored_value, old_display_value)
+
+    new_steps: list[DraftStep] = []
+    new_issues: list[ReadinessIssue] = [
+        issue
+        for issue in workflow_draft.readiness.issues
+        if issue.issue_id in ACCEPTABLE_REVIEW_ISSUE_CODES
+    ]
+    current_answers: dict[tuple[str, str], Any] = {}
+
+    for step in workflow_draft.steps:
+        new_config: list[ConfiguredField] = []
+        updated_fields: set[str] = set()
+        for field in step.config:
+            update = updates_by_target.get((step.capability, field.field_path))
+            if update is not None:
+                stored_value, old_display_value = update
+                new_config.append(
+                    ConfiguredField(
+                        field_path=field.field_path,
+                        value=stored_value,
+                        required=field.required,
+                        provenance=[StepProvenance(kind=ProvenanceKind.INFERRED)],
+                    )
+                )
+                updated_fields.add(field.field_path)
+                current_answers[(step.step_id, field.field_path)] = old_display_value
+                new_issues.append(
+                    ReadinessIssue(
+                        issue_id="CHANGE_CONFIRMATION_REQUIRED",
+                        severity="blocking",
+                        message="This change needs confirmation.",
+                        step_id=step.step_id,
+                        field_path=field.field_path,
+                    )
+                )
+            else:
+                new_config.append(field)
+        new_steps.append(step.model_copy(update={"config": new_config}))
+
+    updated_payload = {
+        **workflow_draft.model_dump(mode="json", by_alias=True, exclude_none=False),
+        "draftId": draft_id,
+        "revision": 1,
+        "parentRevision": None,
+        "steps": [step.model_dump(mode="json", by_alias=True) for step in new_steps],
+        "readiness": {
+            "status": DraftReadinessStatus.DRAFT_VALID.value,
+            "issues": [issue.model_dump(mode="json", by_alias=True) for issue in new_issues],
+        },
+    }
+    try:
+        new_workflow_draft = WorkflowDraft.model_validate(updated_payload)
+    except ValidationError:
+        raise DraftingError(
+            "INVALID_DRAFT", "Updated workflow draft is not valid"
+        ) from None
+    return _to_draft_result(new_workflow_draft, current_answers=current_answers)
+
+
+def answer_questions(
+    draft: DraftResult,
+    answers: list[dict],
+    *,
+    packet: dict,
+    dependencies: LocalPipelineDependencies,
+) -> DraftResult:
+    """Validate answers, update config with user_edit provenance, and recompute readiness."""
+    _validate_draft_context(draft, packet, dependencies)
+    workflow_draft = draft.workflow_draft
     if not isinstance(answers, list):
         raise DraftingError("INVALID_ANSWER", "Answers must be a list")
 
@@ -477,7 +680,17 @@ def answer_questions(
         raise DraftingError(
             "INVALID_DRAFT", "Updated workflow draft is not valid"
         ) from None
-    return _to_draft_result(updated_draft)
+    prior_current_by_location: dict[tuple[str, str], Any] = {}
+    existing_current_by_id = {
+        question.id: question.current_answer
+        for question in draft.questions
+        if question.current_answer is not None
+    }
+    for question_id, current_value in existing_current_by_id.items():
+        target = question_targets.get(question_id)
+        if target is not None:
+            prior_current_by_location[(target[0], target[1])] = current_value
+    return _to_draft_result(updated_draft, current_answers=prior_current_by_location)
 
 
 def build_trial_workflow(
@@ -621,6 +834,13 @@ def trial_requirements(
                     "account",
                     "Choose the Excel account where rows will be added.",
                 )
+            elif spec.app == "sheets":
+                add(
+                    "sheetsCredentialId",
+                    "sheets",
+                    "account",
+                    "Choose the Google Sheets account where rows will be added.",
+                )
         capability = capabilities.get((step.capability, step.capability_version))
         if capability is None:
             continue
@@ -642,6 +862,20 @@ def trial_requirements(
                         "worksheet",
                         "Choose the Excel worksheet tab to add rows to.",
                     )
+                elif param.parameter_path == "documentId.value":
+                    add(
+                        "spreadsheetId",
+                        "sheets",
+                        "spreadsheet",
+                        "Choose the Google Sheets spreadsheet to update.",
+                    )
+                elif param.parameter_path == "sheetName.value":
+                    add(
+                        "sheetName",
+                        "sheets",
+                        "sheet",
+                        "Choose the Google Sheets tab to add rows to.",
+                    )
                 elif (
                     step.capability == "gmail.mark_processed"
                     and param.parameter_path == "labelIds"
@@ -662,13 +896,24 @@ def apply_trial_setup(workflow: Mapping[str, Any], setup: Mapping[str, Any]) -> 
         raise DraftingError("INVALID_WORKFLOW", "Workflow must be a valid object")
     if workflow.get("active") is not False:
         raise DraftingError("INVALID_WORKFLOW", "Workflow must remain inactive")
-    if not isinstance(setup, Mapping) or set(setup) != _SETUP_KEYS:
+    if not isinstance(setup, Mapping):
+        raise DraftingError(
+            "INVALID_SETUP", "Setup must include exactly the required keys"
+        )
+    setup_keys = set(setup)
+    if setup_keys == _SETUP_KEYS:
+        is_sheets = False
+        expected_keys = _SETUP_KEYS
+    elif setup_keys == _SHEETS_SETUP_KEYS:
+        is_sheets = True
+        expected_keys = _SHEETS_SETUP_KEYS
+    else:
         raise DraftingError(
             "INVALID_SETUP", "Setup must include exactly the required keys"
         )
 
     cleaned: dict[str, str] = {}
-    for key in _SETUP_KEYS:
+    for key in expected_keys:
         value = setup[key]
         if not isinstance(value, str) or not value.strip():
             raise DraftingError("INVALID_SETUP", "Setup values must be non-empty strings")
@@ -681,7 +926,7 @@ def apply_trial_setup(workflow: Mapping[str, Any], setup: Mapping[str, Any]) -> 
 
     result = copy.deepcopy(dict(workflow))
     matched_gmail = False
-    matched_excel = False
+    matched_target = False
     matched_label = False
 
     for node in result["nodes"]:
@@ -715,8 +960,8 @@ def apply_trial_setup(workflow: Mapping[str, Any], setup: Mapping[str, Any]) -> 
                     )
                 params["labelIds"] = [cleaned["labelId"]]
 
-        elif node_type == "n8n-nodes-base.microsoftExcel":
-            matched_excel = True
+        elif not is_sheets and node_type == "n8n-nodes-base.microsoftExcel":
+            matched_target = True
             _ensure_no_existing_credentials(node)
             node["credentials"] = {
                 _EXCEL_CREDENTIAL_TYPE: {
@@ -741,14 +986,70 @@ def apply_trial_setup(workflow: Mapping[str, Any], setup: Mapping[str, Any]) -> 
                     "value": cleaned["worksheetId"],
                 }
 
-    if not (matched_gmail and matched_excel and matched_label):
+        elif is_sheets and node_type == "n8n-nodes-base.googleSheets":
+            matched_target = True
+            _ensure_no_existing_credentials(node)
+            node["credentials"] = {
+                _SHEETS_CREDENTIAL_TYPE: {
+                    "id": cleaned["sheetsCredentialId"],
+                    "name": _SHEETS_CREDENTIAL_NAME,
+                }
+            }
+            if (
+                params.get("resource") == "sheet"
+                and params.get("operation") == "append"
+            ):
+                _ensure_empty_resource_locator(params.get("documentId"))
+                _ensure_empty_resource_locator(params.get("sheetName"))
+                params["documentId"] = {
+                    "__rl": True,
+                    "mode": "id",
+                    "value": cleaned["spreadsheetId"],
+                }
+                params["sheetName"] = {
+                    "__rl": True,
+                    "mode": "name",
+                    "value": cleaned["sheetName"],
+                }
+                # n8n's defaults would add columns to the header and evaluate email text as formulas.
+                params["options"] = {"handlingExtraData": "error", "cellFormat": "RAW"}
+
+    if not (matched_gmail and matched_target and matched_label):
+        target_name = "Google Sheets" if is_sheets else "Excel"
         raise DraftingError(
             "SETUP_TARGET_MISSING",
-            "Workflow is missing required Gmail or Excel nodes",
+            f"Workflow is missing required Gmail or {target_name} nodes",
         )
 
     result["active"] = False
     return result
+
+
+def build_run_workflow(
+    draft: DraftResult,
+    *,
+    confirmation: dict,
+    setup: Mapping[str, Any],
+    dependencies: LocalPipelineDependencies,
+    container: str | None = None,
+) -> dict[str, Any]:
+    """Compile and configure a ready invoice draft as an inactive runnable workflow."""
+    if not isinstance(draft, DraftResult):
+        raise DraftingError("INVALID_DRAFT", "Draft must be a valid DraftResult")
+    expected_capabilities = _INVOICE_TASK_CAPABILITIES.get(dependencies.task)
+    if expected_capabilities is None or tuple(
+        step.capability for step in draft.workflow_draft.steps
+    ) != expected_capabilities:
+        raise DraftingError(
+            "UNSUPPORTED_TASK", "Only invoice drafts matching the current mode can be built to run"
+        )
+    workflow = build_trial_workflow(
+        draft,
+        confirmation=confirmation,
+        dependencies=dependencies,
+        container=container,
+    )
+    return apply_trial_setup(workflow, setup)
 
 
 def _ensure_no_existing_credentials(node: dict[str, Any]) -> None:
@@ -773,13 +1074,20 @@ def _ensure_empty_resource_locator(value: Any) -> None:
     )
 
 
-def _apply_fixed_field_values(workflow_draft: WorkflowDraft) -> WorkflowDraft:
+def _apply_fixed_field_values(
+    workflow_draft: WorkflowDraft, *, task: str = "gmail-to-excel"
+) -> WorkflowDraft:
+    fixed_values = (
+        _FIXED_FIELD_VALUES_SHEETS
+        if task == "gmail-invoices-to-sheets"
+        else _FIXED_FIELD_VALUES
+    )
     changed = False
     new_steps: list[DraftStep] = []
     for step in workflow_draft.steps:
         new_config: list[ConfiguredField] = []
         for field in step.config:
-            fixed = _FIXED_FIELD_VALUES.get((step.capability, field.field_path))
+            fixed = fixed_values.get((step.capability, field.field_path))
             if fixed is not None:
                 changed = True
                 new_config.append(
@@ -918,6 +1226,15 @@ def _build_goal(workflow_draft: WorkflowDraft) -> str:
             return f"{parts[0]} and {parts[1]}."
         return f"{', '.join(parts[:-1])}, and {parts[-1]}."
     if "google_sheets.append_rows" in capabilities:
+        if "gmail.search_messages" in capabilities:
+            parts = ["Find invoice emails in Gmail", "add each one to Google Sheets"]
+            if "gmail.mark_processed" in capabilities:
+                parts.append("mark them as handled")
+            if "gmail.send_message" in capabilities:
+                parts.append("email you a summary")
+            if len(parts) == 2:
+                return f"{parts[0]} and {parts[1]}."
+            return f"{', '.join(parts[:-1])}, and {parts[-1]}."
         return "Find emails in Gmail and add their details to Google Sheets."
     return "Run the prepared steps when you press Run."
 
@@ -955,7 +1272,11 @@ def _question_targets(
     return targets
 
 
-def _collect_questions(workflow_draft: WorkflowDraft) -> list[DraftQuestion]:
+def _collect_questions(
+    workflow_draft: WorkflowDraft,
+    *,
+    current_answers: Mapping[tuple[str, str], Any] | None = None,
+) -> list[DraftQuestion]:
     questions: list[DraftQuestion] = []
     covered_locations: set[tuple[str, str]] = set()
 
@@ -993,6 +1314,11 @@ def _collect_questions(workflow_draft: WorkflowDraft) -> list[DraftQuestion]:
                     options=list(spec.options),
                     required=spec.required,
                     suggested_answer=suggested,
+                    current_answer=(
+                        current_answers.get((step.step_id, field_path))
+                        if current_answers is not None
+                        else None
+                    ),
                 )
             )
             covered_locations.add((step.step_id, field_path))
@@ -1063,10 +1389,14 @@ def _assert_ready_to_finalize(workflow_draft: WorkflowDraft) -> None:
         )
 
 
-def _to_draft_result(workflow_draft: WorkflowDraft) -> DraftResult:
+def _to_draft_result(
+    workflow_draft: WorkflowDraft,
+    *,
+    current_answers: Mapping[tuple[str, str], Any] | None = None,
+) -> DraftResult:
     steps = _step_summaries(workflow_draft)
     goal = _build_goal(workflow_draft)
-    questions = _collect_questions(workflow_draft)
+    questions = _collect_questions(workflow_draft, current_answers=current_answers)
     if questions:
         status: Literal["needs_answers", "ready"] = "needs_answers"
     else:

@@ -150,8 +150,36 @@ ready_for_trial = apply_trial_setup(
 
 `DraftResult` round-trips cleanly through `model_dump(mode="json", by_alias=True)`
 and `DraftResult.model_validate(...)`. `answer_questions`,
-`build_trial_workflow`, and `apply_trial_setup` never call the model. Errors are
-raised as `DraftingError` with a fixed safe `code` and `message`.
+`build_trial_workflow`, `apply_trial_setup`, and `build_run_workflow` never
+call the model. Errors are raised as `DraftingError` with a fixed safe `code`
+and `message`.
+
+### Building a live runnable workflow
+
+For `gmail-to-excel` drafts, `build_run_workflow` combines
+`build_trial_workflow` and `apply_trial_setup` in one call:
+
+```python
+from teachonce_ai.drafting import build_run_workflow
+
+runnable = build_run_workflow(
+    updated,
+    confirmation={"confirmed": True, "actorId": "user-1", "confirmedAt": "2026-12-21T20:00:00Z"},
+    setup={
+        "gmailCredentialId": "<gmail-credential-id>",
+        "excelCredentialId": "<excel-credential-id>",
+        "workbookId": "<workbook-id>",
+        "worksheetId": "<worksheet-id>",
+        "labelId": "<gmail-label-id>",
+    },
+    dependencies=deps,
+)
+```
+
+It returns the full `gmail-to-excel` workflow with `active: false`, a single
+manual trigger, all steps enabled, the five setup IDs applied, and the
+confirmed `sendTo` address preserved on the summary email node. Any other task
+or draft raises `DraftingError` (`UNSUPPORTED_TASK`).
 
 ## Changing a contract
 

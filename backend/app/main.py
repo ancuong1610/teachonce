@@ -2,7 +2,9 @@ import logging
 from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from gridfs.errors import NoFile
 from pymongo.errors import PyMongoError
 from python_multipart.exceptions import MultipartParseError
@@ -12,18 +14,33 @@ from starlette.datastructures import UploadFile
 from app.drafts import router as drafts_router
 from app.packet import build_packet
 from app.recordings import RecordedSession, recordings, save_recording
+from app.runs import router as runs_router
+from app.schedules import router as schedules_router, scheduler_lifespan
 
 # Parser warnings can include bytes from a malformed upload.
 logging.getLogger("python_multipart.multipart").setLevel(logging.ERROR)
 
 MAX_BYTES = 32 * 1024 * 1024
-app = FastAPI()
+app = FastAPI(lifespan=scheduler_lifespan)
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_exception_handler(request: Request, exc: RequestValidationError):
+    detail = [
+        {"loc": err.get("loc"), "msg": err.get("msg"), "type": err.get("type")}
+        for err in exc.errors()
+    ]
+    return JSONResponse(status_code=422, content={"detail": detail})
+
+
 app.include_router(drafts_router)
+app.include_router(runs_router)
+app.include_router(schedules_router)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173"],
     allow_origin_regex=r"chrome-extension://[a-p]{32}",
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "PUT"],
     allow_headers=["Content-Type"],
 )
 

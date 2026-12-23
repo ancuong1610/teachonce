@@ -1,5 +1,8 @@
 # TeachOnce backend
 
+For a safe local walkthrough before merging Sprint 2, see
+[the manual check guide](docs/manual-sprint2.md).
+
 Start from the repository root with Docker Compose 2.24 or newer:
 
     docker compose -p teachonce-github up -d --build
@@ -86,7 +89,8 @@ increments `revision`.
 - `POST /api/v1/drafts` with `{"recordingId": "..."}` returns `202` with
   `{draftId, status}`. Returns `404` for an unknown recording and `403` when the
   recording's review does not have both `approved: true` and `allowedForAI: true`.
-- `GET /api/v1/drafts/{draftId}` returns the draft status, goal, steps,
+- `GET /api/v1/drafts/{draftId}` returns the draft status, `replacesDraftId`,
+  `replacedByDraftId` (`null` unless status is `"replaced"`), goal, steps,
   questions (at most 5), `trialResult`, and `error`. Opaque provider state is
   never returned. Drafts left in `drafting` or `testing` past
   `TEACHONCE_DRAFT_TIMEOUT_SECONDS` (default `600`) become `failed` with code
@@ -99,7 +103,26 @@ increments `revision`.
 - `POST /api/v1/drafts/{draftId}/decision` with `{revision, decision: "approve" | "reject"}`
   returns `200` with the draft. Approval requires `status: "tested"` with a
   succeeded `trialResult` and never activates a workflow. Reject is allowed from
-  `needs_answers`, `ready`, `tested`, or `failed`.
+  `needs_answers`, `ready`, `tested`, or `failed`. When approving a draft with
+  `replacesDraftId`, if the old draft is `approved`, it atomically claims the
+  old draft, approves the replacement, transfers any daily schedule, and marks
+  the old draft as final status `"replaced"` with `replacedByDraftId` (bumped
+  revision). A second replacement of the same old draft returns `409` with
+  `"Another change was approved in the meantime."`. If the transfer or old-draft
+  update hits a storage error (`503`), repeating approve on the already
+  approved replacement with its current revision finishes the step and returns
+  `200`. Drafts in `"replaced"` only allow `GET`; runs, schedule, changes,
+  trial, and decision return `409`.
+- `POST /api/v1/drafts/{draftId}/changes` with `{revision, message}` (`message`
+  1–500 characters after trimming) proposes a change to a draft in `ready`,
+  `tested`, or `approved`. It re-checks recording approval and AI permission,
+  creates a new draft document with `replacesDraftId` pointing to the original
+  draft (leaving the original unchanged), does not store or log `message`, and
+  returns `202` with `{draftId, status}`. Questions for changed fields include
+  `currentAnswer` alongside `suggestedAnswer`. Returns `409` for other states
+  or stale revisions, and `422` for empty or oversized messages. On failure the
+  new draft is marked `failed` with a plain error code/message (such as
+  `"invalid_change"` or `"change_not_supported"`).
 
 By default, no AI draft provider is configured and new drafts fail with error
 code `"ai_not_configured"`. For local frontend integration, set
@@ -113,3 +136,9 @@ six `TEACHONCE_TRIAL_*` variables documented in
 [trial setup](docs/trial.md). If any of them is missing, starting a trial
 stores error code `"trial_not_configured"` and returns the draft to its earlier
 status so it can be tried again later.
+
+## Manual workflow runs
+
+See [manual runs](docs/runs.md) for the approved-revision API, live workflow
+validation and executor, failure email, `needsReview` / acknowledge recovery,
+skipped scheduled firings, connection evidence, and live settings.
