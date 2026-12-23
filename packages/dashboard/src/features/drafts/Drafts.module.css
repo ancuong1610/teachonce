@@ -9,6 +9,8 @@
 }
 
 .column {
+  /* Long names and URLs without spaces wrap instead of widening the page. */
+  overflow-wrap: anywhere;
   max-width: 720px;
   margin: 0 auto;
   display: flex;
