@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   Button,
@@ -24,6 +24,7 @@ import {
 import { openReviewLayer } from "../layer/controller";
 import { IDLE_SEND_STATE } from "../sendFlow";
 import { assignSteps, moveCaptures } from "./reviewSteps";
+import { TourContext } from "./Tour";
 import { useReview } from "./useReview";
 
 const IDLE: RecorderState = {
@@ -851,13 +852,21 @@ function Header({
   title: string;
   description: string;
 }) {
+  const openTour = useContext(TourContext);
   return (
     <header className="sp__head">
       <div className="sp__brandRow">
         <span className="sp__brand">TeachOnce</span>
-        {phaseCount > 0 && (
-          <span className="sp__count">{plural(phaseCount, "step")}</span>
-        )}
+        <span className="sp__brandRight">
+          {phaseCount > 0 && (
+            <span className="sp__count">{plural(phaseCount, "step")}</span>
+          )}
+          {openTour && (
+            <button type="button" className="sp__textBtn" onClick={openTour}>
+              Show tour
+            </button>
+          )}
+        </span>
       </div>
       <h1 className="sp__title">{title}</h1>
       <p className="sp__desc">{description}</p>

@@ -64,6 +64,8 @@ await panel.screenshot({ path: join(OUT, "1-sidepanel-start.png") });
 log("1. side panel — start view");
 
 // --- real click: type a name, press Start recording ---
+// A fresh profile shows the first-time tour; close it like a person would.
+await panel.getByRole("button", { name: "Skip tour" }).click();
 await panel.getByPlaceholder("e.g. Add a new team member").fill("Add a new team member");
 await panel.getByRole("button", { name: /Start recording/i }).click();
 await sleep(2000);
