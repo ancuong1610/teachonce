@@ -359,7 +359,7 @@ def test_unsupported_recording_says_what_is_missing():
         action["application"] = "mail.google.com"
     with pytest.raises(drafting.DraftingError) as error:
         drafting.create_draft(payload, draft_id="d", dependencies=deps)
-    assert "did not open Google Sheets" in error.value.message
+    assert "did not see your sheet in Google Sheets" in error.value.message
 
 
 def test_outdated_reason_names_the_spreadsheet_switch():
