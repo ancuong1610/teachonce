@@ -205,7 +205,8 @@ function TourCard({ replay, onReplayed }: { replay: boolean; onReplayed: () => v
     onReplayed();
   }, [replay, onReplayed]);
 
-  /* One frame around the step's buttons, so two never run into each other. */
+  /* One button is marked on itself; two share one frame, so they never run
+     into each other. */
   useLayoutEffect(() => {
     setRing(null);
     if (page === null || !card.current) return;
@@ -215,27 +216,31 @@ function TourCard({ replay, onReplayed }: { replay: boolean; onReplayed: () => v
       .filter((el): el is HTMLElement => el !== null);
     if (!targets.length) return;
     targets.forEach((el) => el.setAttribute("data-tour-target", ""));
-    const measure = () => {
+    const unmark = () => targets.forEach((el) => el.removeAttribute("data-tour-target"));
+    if (targets.length === 1) return unmark;
+    /* Follow the toolbar every frame: it slides, resizes and can be dragged. */
+    let frame = 0;
+    let drawn = "";
+    const follow = () => {
       const rects = targets.map((el) => el.getBoundingClientRect());
       const left = Math.min(...rects.map((r) => r.left)) - 2;
       const top = Math.min(...rects.map((r) => r.top)) - 2;
-      setRing({
+      const next = {
         left,
         top,
         width: Math.max(...rects.map((r) => r.right)) + 2 - left,
         height: Math.max(...rects.map((r) => r.bottom)) + 2 - top,
-      });
+      };
+      if (JSON.stringify(next) !== drawn) {
+        drawn = JSON.stringify(next);
+        setRing(next);
+      }
+      frame = window.requestAnimationFrame(follow);
     };
-    measure();
-    /* Again once the toolbar has slid in, and after it was moved. */
-    const later = window.setTimeout(measure, 600);
-    window.addEventListener("resize", measure);
-    window.addEventListener("pointerup", measure);
+    follow();
     return () => {
-      window.clearTimeout(later);
-      window.removeEventListener("resize", measure);
-      window.removeEventListener("pointerup", measure);
-      targets.forEach((el) => el.removeAttribute("data-tour-target"));
+      window.cancelAnimationFrame(frame);
+      unmark();
     };
   }, [page]);
 
