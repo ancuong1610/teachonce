@@ -152,7 +152,10 @@ def run_change_case(
         return False, f"unexpected error {error.code}"
 
     capabilities = [step.capability for step in changed.workflow_draft.steps]
-    if capabilities != EXPECTED_CAPABILITIES:
+    expected = EXPECTED_CAPABILITIES
+    if deps.task == "gmail-invoices-to-sheets":
+        expected = [c.replace("microsoft_excel", "google_sheets") for c in expected]
+    if capabilities != expected:
         return False, "steps differ from the fixed six"
     if changed.revision != 1:
         return False, f"expected revision 1, got {changed.revision}"
