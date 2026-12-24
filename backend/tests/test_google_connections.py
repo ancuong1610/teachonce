@@ -1,5 +1,6 @@
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
+import json
 import logging
 from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
@@ -7,6 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
+import requests
 
 from app import google_connections as g
 from app.core.config import Settings, settings
@@ -183,3 +185,34 @@ def test_access_log_filter_and_default_off():
     assert "PRIVATE" not in record.getMessage() and "SECRET" not in record.getMessage()
     config = Settings(_env_file=None)
     assert config.google_connections_enabled is False and config.live_run_enabled is False
+
+
+def test_real_authlib_exchange_uses_pkce_and_verified_userinfo_without_network(monkeypatch):
+    monkeypatch.setattr(settings, "google_client_id", "demo-client")
+    monkeypatch.setattr(settings, "google_client_secret", SecretStr("demo-secret"))
+    seen = []
+
+    def send(self, request, **kwargs):
+        seen.append(request)
+        response = requests.Response()
+        response.status_code, response.url, response.request = 200, request.url, request
+        if request.url == g.TOKEN_URL:
+            form = parse_qs(request.body)
+            assert form["code_verifier"] == ["v" * 64]
+            assert form["client_secret"] == ["demo-secret"]
+            assert form["redirect_uri"] == [settings.google_callback_url]
+            payload = {"access_token": "invented-access", "refresh_token": "invented-refresh",
+                       "token_type": "Bearer", "expires_in": 3600,
+                       "scope": "openid https://www.googleapis.com/auth/userinfo.email " + g.SCOPES["gmail"]}
+        else:
+            assert request.url == g.USERINFO_URL
+            assert request.headers["Authorization"] == "Bearer invented-access"
+            payload = {"email": "real-response@example.test", "email_verified": True, "sub": "google-subject"}
+        response._content = json.dumps(payload).encode()
+        return response
+
+    monkeypatch.setattr(requests.Session, "send", send)
+    token, account, subject = g._exchange("gmail", "invented-code", "v" * 64)
+    assert token["refresh_token"] == "invented-refresh"
+    assert account == "real-response@example.test" and subject == "google-subject"
+    assert len(seen) == 2
