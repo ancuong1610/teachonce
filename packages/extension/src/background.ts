@@ -260,20 +260,7 @@ async function recoverOnStartup(): Promise<void> {
 }
 const startupReady: Promise<void> = recoverOnStartup();
 
-/* The icon shows the toolbar on the page. It opens the side panel only when a
-   recording waits to be checked, or on a page that cannot be recorded. */
-async function syncActionBehavior(): Promise<void> {
-  const store = await chrome.storage.local.get(SAVED_SESSION_ID_KEY);
-  await chrome.sidePanel?.setPanelBehavior?.({
-    openPanelOnActionClick: Boolean(store[SAVED_SESSION_ID_KEY]),
-  });
-}
-void startupReady.then(syncActionBehavior).catch(() => undefined);
-chrome.storage.onChanged?.addListener((changes, area) => {
-  if (area === "local" && SAVED_SESSION_ID_KEY in changes) {
-    void syncActionBehavior().catch(() => undefined);
-  }
-});
+void chrome.sidePanel?.setPanelBehavior?.({ openPanelOnActionClick: false })?.catch(() => undefined);
 
 /* A tab opened before the extension was loaded has no toolbar yet, and some
    pages never allow one: say so on the icon instead of doing nothing. */
@@ -313,6 +300,21 @@ async function pendingWorkflow(): Promise<PendingWorkflow | null> {
   return pending && Date.now() - pending.at < 60 * 60_000 ? pending : null;
 }
 
+/* A page that loaded after the message was sent asks instead: a toolbar that
+   mounted late would otherwise miss it. */
+async function toolbarWanted(tab: chrome.tabs.Tab): Promise<boolean> {
+  const url = tab.url ?? "";
+  if (tab.id === undefined || !/^https?:/.test(url) || url.startsWith(`${DASHBOARD_ORIGIN}/`)) return false;
+  const pending = await pendingWorkflow();
+  if (!pending) return false;
+  if (pending.tabId === undefined) {
+    if (!tab.active) return false;
+    await chrome.storage.local.set({ [PENDING_WORKFLOW_KEY]: { ...pending, tabId: tab.id } });
+    return true;
+  }
+  return pending.tabId === tab.id;
+}
+
 /* The next web page the person goes to gets the toolbar, and keeps it while
    that tab moves on (a sign-in page first, say). Other tabs are left alone. */
 async function offerToolbar(tab: chrome.tabs.Tab): Promise<void> {
@@ -340,14 +342,14 @@ chrome.windows?.onFocusChanged?.addListener((windowId) => {
     .catch(() => undefined);
 });
 
+/* The icon opens the side panel, and puts the toolbar on a web page. */
 chrome.action?.onClicked.addListener((tab) => {
+  /* First, with no await before it: the click must still count. */
+  void chrome.sidePanel?.open({ windowId: tab.windowId })?.catch(() => undefined);
   const url = tab.url ?? "";
-  const recordable = /^https?:/.test(url) && !url.startsWith(`${DASHBOARD_ORIGIN}/`);
-  if (recordable && tab.id !== undefined) {
+  if (tab.id !== undefined && /^https?:/.test(url) && !url.startsWith(`${DASHBOARD_ORIGIN}/`)) {
     void showToolbar(tab.id);
-    return;
   }
-  void chrome.sidePanel?.open({ windowId: tab.windowId }).catch(() => undefined);
 });
 
 chrome.runtime.onInstalled.addListener(() => {
@@ -798,16 +800,15 @@ async function tabHasVisiblePasswordField(tabId: number): Promise<boolean> {
   }
 }
 
-async function setOverlayVisibility(tabId: number, visible: boolean): Promise<void> {
+async function setOverlayVisibility(tabId: number, visible: boolean): Promise<boolean> {
   try {
     await chrome.scripting.executeScript({
       target: { tabId, allFrames: false },
       func: async (vis: boolean, layerId: string) => {
-        const host = document.getElementById("teachonce-overlay-host");
-        if (host) {
+        document.querySelectorAll<HTMLElement>("#teachonce-overlay-host").forEach((host) => {
           host.style.setProperty("visibility", vis ? "visible" : "hidden", "important");
           host.style.setProperty("opacity", vis ? "1" : "0", "important");
-        }
+        });
         const layer = document.getElementById(layerId);
         if (layer) {
           layer.style.setProperty("visibility", vis ? "visible" : "hidden", "important");
@@ -820,11 +821,12 @@ async function setOverlayVisibility(tabId: number, visible: boolean): Promise<vo
               settled = true;
               resolve();
             };
-            const timer = setTimeout(done, 100);
+            const timer = setTimeout(done, 300);
             requestAnimationFrame(() =>
               requestAnimationFrame(() => {
                 clearTimeout(timer);
-                done();
+                /* The picture is taken from the screen, which lags the page. */
+                setTimeout(done, 150);
               }),
             );
           });
@@ -832,8 +834,16 @@ async function setOverlayVisibility(tabId: number, visible: boolean): Promise<vo
       },
       args: [visible, REVIEW_LAYER_IFRAME_ID],
     });
+    return true;
   } catch {
-    /* ignore */
+    return false;
+  }
+}
+
+/* Nothing of ours may be in a picture: if it cannot be hidden, take none. */
+async function hideOverlayForCapture(tabId: number): Promise<void> {
+  if (!(await setOverlayVisibility(tabId, false))) {
+    throw new Error("The screenshot was skipped: the toolbar could not be hidden.");
   }
 }
 
@@ -903,8 +913,8 @@ async function takeAutoCapture(
       if (!stillActive || stillActive.id !== recordingId) return false;
 
       lastAutoCaptureAt.set(recordingId, Date.now());
-      await setOverlayVisibility(tabId, false);
       try {
+        await hideOverlayForCapture(tabId);
         const { dataUrl, viewport } = await captureVisibleForTab(tabId, windowId);
         if (isExpired() || (!ignoreStop && stopPendingCount > 0)) return false;
         const beforeSave = await getActiveRecording();
@@ -998,8 +1008,8 @@ async function handleCapture(
       return { ok: false, error: "Screenshot skipped because a password field is visible." };
     }
 
-    await setOverlayVisibility(tab.id, false);
     try {
+      await hideOverlayForCapture(tab.id);
       const { dataUrl, viewport } = await captureVisibleForTab(tab.id, tab.windowId);
       if (stopPendingCount > 0) {
         return { ok: false, error: "Recording stopped while capturing." };
@@ -1116,6 +1126,14 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
       startupReady
         .then(() => startRecording((msg as { workflowName?: string }).workflowName))
         .then(sendResponse, (e: unknown) => sendResponse({ ok: false, error: errorMessage(e) }));
+      return true;
+    }
+
+    case "TEACHONCE_TOOLBAR_READY": {
+      void (sender.tab ? toolbarWanted(sender.tab) : Promise.resolve(false)).then(
+        (show) => sendResponse({ show }),
+        () => sendResponse({ show: false }),
+      );
       return true;
     }
 
@@ -1299,8 +1317,8 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
               error: "Screenshot skipped because a password field is visible.",
             };
           }
-          await setOverlayVisibility(tabId, false);
           try {
+            await hideOverlayForCapture(tabId);
             const { dataUrl, viewport } = await captureVisibleForTab(tabId, windowId);
             if (stopPendingCount > 0) {
               return { dataUrl: null, error: "Recording stopped while capturing." };

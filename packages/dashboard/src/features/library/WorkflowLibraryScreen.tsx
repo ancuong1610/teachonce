@@ -389,6 +389,13 @@ export function WorkflowLibraryScreen() {
     setCreating(true);
   }
 
+  const openNew = Boolean((state as { openNew?: boolean } | null)?.openNew);
+  useEffect(() => {
+    if (!openNew) return;
+    openCreateModal();
+    navigate(pathname, { replace: true, state: { list: true } });
+  }, [openNew]);
+
   function closeCreateModal() {
     clearPrepare();
     setCreating(false);

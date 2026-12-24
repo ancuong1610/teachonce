@@ -187,14 +187,10 @@ const tellPanel = (type: "TEACHONCE_OPEN_PANEL" | "TEACHONCE_CLOSE_PANEL") =>
   void chrome.runtime.sendMessage({ type } satisfies ExtensionMessage)?.catch(() => undefined);
 
 /** Three short lines, each beside what it talks about, until finished or skipped once. */
-function TourCard() {
+function TourCard({ wanted }: { wanted: boolean }) {
   const [page, setPage] = useState<number | null>(null);
-  const [place, setPlace] = useState<{
-    left: number;
-    top: number;
-    arrow: number;
-    ring: { left: number; top: number; width: number; height: number };
-  } | null>(null);
+  const [ring, setRing] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+  const [dismissed, setDismissed] = useState(false);
   const card = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -203,9 +199,9 @@ function TourCard() {
     });
   }, []);
 
-  /* Ring the buttons of this step and put the card under them. */
+  /* One frame around the step's buttons, so two never run into each other. */
   useLayoutEffect(() => {
-    setPlace(null);
+    setRing(null);
     if (page === null || !card.current) return;
     const root = card.current.getRootNode() as ParentNode;
     const targets = TOUR[page][2]
@@ -215,21 +211,14 @@ function TourCard() {
     targets.forEach((el) => el.setAttribute("data-tour-target", ""));
     const measure = () => {
       const rects = targets.map((el) => el.getBoundingClientRect());
-      const first = Math.min(...rects.map((r) => r.left));
-      const end = Math.max(...rects.map((r) => r.right));
-      const middle = (first + end) / 2;
-      const left = Math.max(12, Math.min(middle - 150, window.innerWidth - 312));
-      /* Under the whole toolbar, so the card never hides behind it. */
-      const bar = targets[0].closest(".to-bar")?.getBoundingClientRect().bottom ?? 0;
-      const below = Math.max(bar, ...rects.map((r) => r.bottom)) + 16;
-      const height = card.current?.offsetHeight ?? 0;
-      const fits = below + height < window.innerHeight;
-      const top = fits ? below : Math.min(...rects.map((r) => r.top)) - height - 16;
-      /* One frame around the step's buttons, so two never run into each other. */
-      const high = Math.min(...rects.map((r) => r.top));
-      const low = Math.max(...rects.map((r) => r.bottom));
-      const ring = { left: first - 2, top: high - 2, width: end - first + 4, height: low - high + 4 };
-      setPlace({ left, top, arrow: fits ? middle - left : -100, ring });
+      const left = Math.min(...rects.map((r) => r.left)) - 2;
+      const top = Math.min(...rects.map((r) => r.top)) - 2;
+      setRing({
+        left,
+        top,
+        width: Math.max(...rects.map((r) => r.right)) + 2 - left,
+        height: Math.max(...rects.map((r) => r.bottom)) + 2 - top,
+      });
     };
     measure();
     /* Again once the toolbar has slid in, and after it was moved. */
@@ -250,7 +239,21 @@ function TourCard() {
     return () => tellPanel("TEACHONCE_CLOSE_PANEL");
   }, [page]);
 
-  if (page === null) return null;
+  if (page === null) {
+    /* The tour was seen already: a new workflow still gets one line. */
+    if (!wanted || dismissed) return null;
+    return (
+      <section className="to-tour" aria-label="Ready to record">
+        <h2>Ready to record</h2>
+        <p>Press Record, then do your task once.</p>
+        <div className="to-tour-actions">
+          <button type="button" data-primary onClick={() => setDismissed(true)}>
+            Got it
+          </button>
+        </div>
+      </section>
+    );
+  }
   const [title, body] = TOUR[page];
   const last = page === TOUR.length - 1;
   const done = () => {
@@ -265,13 +268,11 @@ function TourCard() {
   };
   return (
     <>
-    {place && <div className="to-tour-ring" style={place.ring} aria-hidden="true" />}
+    {ring && <div className="to-tour-ring" style={ring} aria-hidden="true" />}
     <section
       ref={card}
       className="to-tour"
       aria-label="How TeachOnce works"
-      data-corner={page === PANEL_PAGE ? "" : undefined}
-      style={place ? { left: place.left, top: place.top, ["--arrow" as string]: `${place.arrow}px` } : undefined}
     >
       <p className="to-tour-count">
         {page + 1} of {TOUR.length}
@@ -447,6 +448,18 @@ export function Overlay() {
         id,
         title,
       } satisfies ExtensionMessage)
+      .catch(() => undefined);
+  }, []);
+
+  /* A new workflow may be waiting for this very page. */
+  useEffect(() => {
+    void chrome.runtime
+      ?.sendMessage({ type: "TEACHONCE_TOOLBAR_READY" } satisfies ExtensionMessage)
+      ?.then((res: unknown) => {
+        if (!(res as { show?: boolean } | undefined)?.show) return;
+        setOpen(true);
+        setWanted(true);
+      })
       .catch(() => undefined);
   }, []);
 
@@ -985,7 +998,7 @@ export function Overlay() {
       ))}
 
       {/* After the toolbar, so its frame is drawn on top of it. */}
-      {open && !live && !counting && <TourCard />}
+      {open && !live && !counting && <TourCard wanted={wanted} />}
     </>
   );
 }
