@@ -95,7 +95,8 @@ def _misunderstood(expected: dict[str, Any] | None, suggested: dict[str, Any]) -
     if sorted(columns) != sorted(expected["columns"]):
         return f"columns {columns}, expected {expected['columns']}"
     if suggested.get("summary_email") != expected["sendTo"]:
-        return f"summary address {suggested.get('summary_email')!r}, expected {expected['sendTo']!r}"
+        got = suggested.get("summary_email")
+        return f"summary address {got!r}, expected {expected['sendTo']!r}"
     return None
 
 
