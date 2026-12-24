@@ -10,6 +10,8 @@ import threading
 from datetime import UTC, datetime
 from typing import Any
 
+from pymongo.errors import PyMongoError
+
 from app.connection_bindings import credential_id
 from app.connection_evidence import connection_evidence
 from app.core.config import settings
@@ -221,11 +223,16 @@ _TRIAL_FAILED_MESSAGE = "The trial could not finish. Check the test file before 
 
 
 def _read_trial_settings() -> dict[str, str]:
+    try:
+        gmail_credential = credential_id("gmail", "trial")
+        sheet_credential = credential_id(settings.spreadsheet, "trial")
+    except PyMongoError:
+        raise TrialNotConfiguredError("Trial settings are unavailable.") from None
     if settings.spreadsheet == "sheets":
         values = {
             "container": settings.trial_container_name.strip(),
-            "gmailCredentialId": credential_id("gmail", "trial"),
-            "sheetsCredentialId": credential_id("sheets", "trial"),
+            "gmailCredentialId": gmail_credential,
+            "sheetsCredentialId": sheet_credential,
             "spreadsheetId": settings.trial_spreadsheet_id.strip(),
             "sheetName": settings.trial_sheet_name.strip(),
             "labelId": settings.trial_label_id.strip(),
@@ -233,8 +240,8 @@ def _read_trial_settings() -> dict[str, str]:
     else:
         values = {
             "container": settings.trial_container_name.strip(),
-            "gmailCredentialId": credential_id("gmail", "trial"),
-            "excelCredentialId": credential_id("excel", "trial"),
+            "gmailCredentialId": gmail_credential,
+            "excelCredentialId": sheet_credential,
             "workbookId": settings.trial_workbook_id.strip(),
             "worksheetId": settings.trial_worksheet_id.strip(),
             "labelId": settings.trial_label_id.strip(),

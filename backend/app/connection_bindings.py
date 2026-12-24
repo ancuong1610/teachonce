@@ -23,7 +23,9 @@ def _managed(app: ConnectionApp) -> bool:
 
 def credential_id(app: ConnectionApp, mode: Literal["trial", "live"]) -> str:
     prefix = "trial" if mode == "trial" else "live_run"
-    if _managed(app):
+    # The OAuth UI flag changes enrollment availability, never existing bindings.
+    # A store error must propagate instead of reviving a legacy reference.
+    if app in ("gmail", "sheets"):
         binding = bindings_collection().find_one({"_id": app})
         if binding is not None:
             container = getattr(settings, f"{prefix}_container_name").strip()

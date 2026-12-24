@@ -3,9 +3,11 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from pymongo.errors import DuplicateKeyError
+from fastapi import HTTPException
+from pymongo.errors import DuplicateKeyError, PyMongoError
 
-from app import connection_bindings as bindings, runs
+from app import ai_provider, connection_bindings as bindings, runs
+from app.draft_provider import TrialNotConfiguredError
 
 
 class Collection:
@@ -54,15 +56,48 @@ def _save(version, identifier="managed-gmail"):
     )
 
 
-def test_feature_disabled_never_reads_bindings(configured, monkeypatch):
+def test_feature_disabled_preserves_legacy_fallback_only_for_absent_binding(configured):
     config, _ = configured
     config.google_connections_enabled = False
-    database = Mock(side_effect=AssertionError("database accessed"))
-    monkeypatch.setattr(bindings, "bindings_collection", database)
     assert bindings.credential_id("gmail", "trial") == "legacy-gmail"
     assert bindings.credential_id("gmail", "live") == "legacy-live-gmail"
     assert bindings.connection_metadata("gmail") == {"grantStatus": "unavailable"}
-    database.assert_not_called()
+    assert _save(0)
+    assert bindings.credential_id("gmail", "trial") == "managed-gmail"
+    assert bindings.credential_id("gmail", "live") == ""
+    bindings.disconnect_binding("gmail")
+    assert bindings.credential_id("gmail", "trial") == ""
+    assert bindings.credential_id("gmail", "live") == ""
+
+
+def test_disconnect_binding_remains_authoritative_after_feature_disabled(configured):
+    config, _ = configured
+    assert _save(0)
+    bindings.disconnect_binding("gmail")
+    config.google_connections_enabled = False
+    assert bindings.credential_id("gmail", "trial") == ""
+    assert bindings.credential_id("gmail", "live") == ""
+    assert bindings.connection_metadata("gmail") == {"grantStatus": "unavailable"}
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_binding_store_error_fails_closed(configured, monkeypatch, enabled):
+    config, _ = configured
+    config.google_connections_enabled = enabled
+    database = Mock(side_effect=PyMongoError("private database details"))
+    monkeypatch.setattr(bindings, "bindings_collection", database)
+    with pytest.raises(PyMongoError):
+        bindings.credential_id("gmail", "trial")
+    with pytest.raises(PyMongoError):
+        bindings.credential_id("sheets", "trial")
+    assert bindings.credential_id("excel", "trial") == "legacy-excel"
+    with pytest.raises(TrialNotConfiguredError, match="Trial settings are unavailable"):
+        ai_provider._read_trial_settings()
+    monkeypatch.setattr(runs.settings, "live_run_enabled", True)
+    with pytest.raises(HTTPException) as error:
+        runs.prepare_run()
+    assert error.value.status_code == 503
+    assert error.value.detail == runs.STORAGE_ERROR
 
 
 def test_grant_resolves_only_in_matching_container_and_cas_replaces(configured):

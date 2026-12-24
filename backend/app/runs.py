@@ -329,6 +329,8 @@ def prepare_run() -> tuple[LiveRunSettings, RunRunner]:
         return setup, get_run_runner(setup)
     except LiveRunNotConfiguredError:
         raise HTTPException(503, SETUP_ERROR_DETAIL) from None
+    except PyMongoError:
+        raise HTTPException(503, STORAGE_ERROR) from None
 
 
 @lru_cache
