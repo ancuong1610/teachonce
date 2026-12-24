@@ -139,6 +139,10 @@ status so it can be tried again later.
 
 ## Manual workflow runs
 
+Google service authorization (#17) for a trusted local owner is documented in
+[Google connections](docs/google-connections.md). It defaults off and does not
+enable live workflow runs. The dashboard connection UI is a separate change.
+
 See [manual runs](docs/runs.md) for the approved-revision API, live workflow
 validation and executor, failure email, `needsReview` / acknowledge recovery,
 skipped scheduled firings, connection evidence, and live settings.

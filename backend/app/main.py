@@ -16,6 +16,8 @@ from app.packet import build_packet
 from app.recordings import RecordedSession, recordings, save_recording
 from app.runs import router as runs_router
 from app.schedules import router as schedules_router, scheduler_lifespan
+from app.google_connections import router as google_router, OAuthAccessFilter
+from app.core.config import settings
 
 # Parser warnings can include bytes from a malformed upload.
 logging.getLogger("python_multipart.multipart").setLevel(logging.ERROR)
@@ -36,13 +38,25 @@ async def request_validation_exception_handler(request: Request, exc: RequestVal
 app.include_router(drafts_router)
 app.include_router(runs_router)
 app.include_router(schedules_router)
+app.include_router(google_router)
+logging.getLogger("uvicorn.access").addFilter(OAuthAccessFilter())
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=[settings.google_dashboard_origin],
     allow_origin_regex=r"chrome-extension://[a-p]{32}",
-    allow_methods=["GET", "POST", "PUT"],
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
+    allow_credentials=True,
     allow_headers=["Content-Type"],
 )
+
+
+@app.middleware("http")
+async def connection_privacy_headers(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/api/v1/connections"):
+        response.headers["cache-control"] = "no-store"
+        response.headers["referrer-policy"] = "no-referrer"
+    return response
 
 
 @app.get("/")

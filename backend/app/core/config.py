@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import AliasChoices, Field, field_validator, model_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.trial_runner import (
@@ -13,6 +13,27 @@ from app.trial_runner import (
 
 class Settings(BaseSettings):
     mongodb_uri: str = "mongodb://localhost:27017"
+    google_connections_enabled: bool = Field(default=False, validation_alias="TEACHONCE_GOOGLE_CONNECTIONS_ENABLED")
+    google_client_id: str = Field(default="", validation_alias="TEACHONCE_GOOGLE_CLIENT_ID")
+    google_client_secret: SecretStr = Field(default=SecretStr(""), validation_alias="TEACHONCE_GOOGLE_CLIENT_SECRET")
+    google_n8n_container_name: str = Field(default="", validation_alias="TEACHONCE_GOOGLE_N8N_CONTAINER_NAME")
+    google_dashboard_origin: str = Field(default="http://localhost:5173", validation_alias="TEACHONCE_GOOGLE_DASHBOARD_ORIGIN")
+    google_callback_url: str = Field(default="http://localhost:8000/api/v1/connections/google/callback", validation_alias="TEACHONCE_GOOGLE_CALLBACK_URL")
+
+    @model_validator(mode="after")
+    def _local_google_setup(self) -> "Settings":
+        if self.google_connections_enabled:
+            from urllib.parse import urlsplit
+            dashboard = urlsplit(self.google_dashboard_origin)
+            callback = urlsplit(self.google_callback_url)
+            for url in (dashboard, callback):
+                if url.scheme != "http" or url.hostname != "localhost" or url.username or url.password or url.query or url.fragment:
+                    raise ValueError("Google connections currently support only local http://localhost URLs")
+            if dashboard.path not in ("", "/") or callback.path != "/api/v1/connections/google/callback":
+                raise ValueError("Invalid Google dashboard or callback path")
+            self.google_dashboard_origin = self.google_dashboard_origin.rstrip("/")
+        return self
+
     spreadsheet: Literal["excel", "sheets"] = Field(
         default="excel",
         validation_alias=AliasChoices("TEACHONCE_SPREADSHEET", "spreadsheet"),
