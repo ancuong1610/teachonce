@@ -291,6 +291,13 @@ def _unsupported_message(reason: str, task: str) -> str:
             "TeachOnce can only do one task so far: copy invoice emails from Gmail "
             f"into {sheet}. This recording looks like a different task."
         )
+    if reason == "nothing_recorded":
+        return (
+            "TeachOnce recorded no clicks or typing on any website, only screenshots at most, "
+            "so there is nothing to build a workflow from. Record again: click inside an "
+            f"invoice email in Gmail, then click a cell in your sheet in {sheet}. Buttons "
+            "on the TeachOnce recording bar do not count."
+        )
     missing = {
         "missing_sheet": f"{sheet}",
         "missing_gmail": "Gmail",
