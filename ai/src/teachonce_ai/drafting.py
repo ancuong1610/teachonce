@@ -201,7 +201,10 @@ _QUESTION_SPECS: dict[tuple[str, str], _QuestionSpec] = {
     ("n8n.map_fields", "columnMapping"): _QuestionSpec(
         slug="columns",
         text="Which details should be added as columns?",
-        reason="These columns are written for each matching email.",
+        reason=(
+            "These columns are written for each matching email. Only these three can be "
+            "written for now, so amounts and attached files are not copied."
+        ),
         answer_type=AnswerType.MULTI_SELECT,
         options=tuple(_COLUMN_OPTIONS),
     ),

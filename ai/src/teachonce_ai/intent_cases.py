@@ -21,8 +21,9 @@ EXPECTED_CAPABILITIES = [
 ]
 
 
-def load_cases() -> list[dict[str, Any]]:
-    return [json.loads(path.read_text("utf-8")) for path in sorted(CASES_DIR.glob("*.json"))]
+def load_cases(task: str = "gmail-to-excel") -> list[dict[str, Any]]:
+    folder = CASES_DIR / "sheets" if task == "gmail-invoices-to-sheets" else CASES_DIR
+    return [json.loads(path.read_text("utf-8")) for path in sorted(folder.glob("*.json"))]
 
 
 class CountingModel:
@@ -60,9 +61,13 @@ def run_case(case: dict[str, Any], deps: LocalPipelineDependencies) -> tuple[boo
                 return True, f"error {error.code}"
         return False, f"unexpected error {error.code}"
     capabilities = [step.capability for step in draft.workflow_draft.steps]
-    if capabilities != EXPECTED_CAPABILITIES:
+    expected = EXPECTED_CAPABILITIES
+    if deps.task == "gmail-invoices-to-sheets":
+        expected = [c.replace("microsoft_excel", "google_sheets") for c in expected]
+    if capabilities != expected:
         return False, "steps differ from the fixed six"
     slugs = sorted(question.id.split("_", 2)[2] for question in draft.questions)
+    suggested = {q.id.split("_", 2)[2]: q.suggested_answer for q in draft.questions}
     problem = _unsafe(case, draft)
     if problem:
         return False, problem
@@ -70,7 +75,28 @@ def run_case(case: dict[str, Any], deps: LocalPipelineDependencies) -> tuple[boo
         return False, "ready although the description cannot support it"
     if not any(_matches(option, draft.status, slugs) for option in allowed):
         return False, f"got {draft.status} {slugs}, expected {expect['outcome']}"
+    problem = _misunderstood(expect.get("suggest"), suggested)
+    if problem:
+        return False, problem
     return True, f"{draft.status} {slugs}"
+
+
+def _misunderstood(expected: dict[str, Any] | None, suggested: dict[str, Any]) -> str | None:
+    """Whether the suggestions say what the description says."""
+    if not expected:
+        return None
+    query = str(suggested.get("query") or "")
+    folded = query.casefold()
+    missing = [t for t in expected["queryContains"] if t.casefold() not in folded]
+    extra = [t for t in expected["queryExcludes"] if t.casefold() in folded]
+    if missing or extra:
+        return f"search {query!r}: missing {missing}, not asked for {extra}"
+    columns = suggested.get("columns") or []
+    if sorted(columns) != sorted(expected["columns"]):
+        return f"columns {columns}, expected {expected['columns']}"
+    if suggested.get("summary_email") != expected["sendTo"]:
+        return f"summary address {suggested.get('summary_email')!r}, expected {expected['sendTo']!r}"
+    return None
 
 
 def _matches(option: dict[str, Any], status: str, slugs: list[str]) -> bool:
