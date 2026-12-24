@@ -94,6 +94,20 @@ export function SidePanel() {
     if (persistedSendState.phase === "sent") setName("");
   }, [persistedSendState.phase]);
 
+  /* The library tab takes over once a recording is sent, so the panel closes.
+     Not when this page is an ordinary tab, or the library did not open. */
+  const wasSending = useRef(false);
+  useEffect(() => {
+    const { phase } = persistedSendState;
+    if (phase === "sending") wasSending.current = true;
+    if (phase !== "sent" || !wasSending.current) return;
+    wasSending.current = false;
+    if (persistedSendState.libraryNotOpened) return;
+    void chrome.tabs?.getCurrent?.().then((tab) => {
+      if (!tab) window.close();
+    });
+  }, [persistedSendState]);
+
   /* A picture moved by keyboard keeps the focus in its new step. */
   const [focusShot, setFocusShot] = useState<string | null>(null);
   useEffect(() => {

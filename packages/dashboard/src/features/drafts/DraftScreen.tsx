@@ -324,6 +324,12 @@ export function DraftScreen() {
     });
   }, [currentDraft]);
 
+  /* The list beside this page reads the same drafts. */
+  const changed = currentDraft ? `${currentDraft.status}:${currentDraft.revision}` : null;
+  useEffect(() => {
+    if (changed) window.dispatchEvent(new Event("teachonce:drafts-changed"));
+  }, [changed]);
+
   const recording = recordingOfDraft(draftId);
   const toLibrary = useCallback(() => navigate("/library"), [navigate]);
   const startAgain = useCallback(() => {
@@ -576,6 +582,8 @@ export function DraftScreen() {
         </p>
       )}
 
+      {/* While questions wait, a wide screen shows them beside the steps. */}
+      <div className={draft.status === "needs_answers" ? styles.split : styles.stack}>
       {draft.steps.length > 0 && (
         <section aria-labelledby="steps-h" className={styles.section}>
           <h2 id="steps-h" className={styles.h2}>
@@ -624,6 +632,8 @@ export function DraftScreen() {
           </Surface>
         </section>
       )}
+
+      </div>
 
       {(draft.status === "ready" || draft.status === "tested") && (
         <section aria-labelledby="try-h" className={styles.section}>

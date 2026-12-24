@@ -539,17 +539,20 @@ async function libraryLanding(browser, be) {
   const { ctx, page, problems } = await newPage(browser);
   await page.goto(`${WEB}/library?recording=rec-land`);
   await page.getByText("Your new workflow", { exact: true }).waitFor();
-  const url = new URL(page.url());
-  const id = url.searchParams.get("draft");
-  assert.equal(url.pathname, "/library");
-  assert.ok(id, "the address now names the draft");
+  const id = draftIdFromUrl(page);
+  assert.ok(id && id !== "library", "the address now names the draft");
   await page.reload();
-  await page.getByText("Your new workflow", { exact: true }).waitFor();
+  await page.locator('[aria-labelledby^="wf-"]').first().waitFor();
   assert.equal(be.state.creates["rec-land"], 1, "a second draft was created");
-  step("?recording= creates one draft, stays in the library and highlights its card");
-  await page.locator('[aria-labelledby^="wf-"]').filter({ hasText: "Your new workflow" }).getByRole("link").click();
-  await until(() => new URL(page.url()).pathname === `/drafts/${id}`, "review page");
-  step("the card's button opens the draft review page");
+  await expectTitle(page, "Working out your workflow");
+  step("?recording= creates one draft and opens it beside the list");
+  await page.setViewportSize({ width: 375, height: 900 });
+  assert.equal(await page.locator('[aria-labelledby^="wf-"]').first().isVisible(), false, "narrow: only the workflow");
+  await page.getByRole("link", { name: "All workflows" }).click();
+  await page.locator('[aria-labelledby^="wf-"]').first().getByRole("link").click();
+  await until(() => new URL(page.url()).pathname === `/drafts/${id}`, "the workflow from the list");
+  await page.setViewportSize({ width: 1280, height: 1400 });
+  step("a narrow window shows the list or the workflow, one at a time");
 
   await page.goto(`${WEB}/library?draft=nope`);
   await page.getByText("Looking for your new workflow…").waitFor();
@@ -570,7 +573,7 @@ async function twoTabs(browser, be) {
   await Promise.all([page, other].map((p) => p.goto(`${WEB}/library?recording=rec-two-tabs`)));
   await Promise.all([page, other].map((p) => p.getByText("Your new workflow", { exact: true }).waitFor()));
   assert.equal(be.state.creates["rec-two-tabs"], 1, "two tabs made two drafts");
-  assert.equal(new URL(page.url()).search, new URL(other.url()).search);
+  assert.equal(new URL(page.url()).pathname, new URL(other.url()).pathname);
   step("two tabs on one recording create one draft");
   await ctx.close();
 }
@@ -603,16 +606,16 @@ async function happy(browser, be) {
   assert.equal(await page.getByLabel(/How many emails/).inputValue(), "5");
   assert.ok(await page.getByRole("radio", { name: "Yes" }).isChecked());
   assert.equal(await page.getByLabel(/Which inbox folder/).inputValue(), "Inbox");
-  assert.equal(await page.getByText("Suggested by TeachOnce. Change it if it is not right.").count(), 4);
+  assert.equal(await page.locator('[data-pane=detail]').getByText("Suggested by TeachOnce. Change it if it is not right.").count(), 4);
   assert.equal(await page.getByRole("button", { name: "Use the suggestion" }).count(), 0);
   // Clear required fields to verify validation and focus.
   await page.getByLabel(/Which Excel file/).fill("");
   await page.getByLabel(/How many emails/).fill("");
   await page.getByLabel(/Which inbox folder/).selectOption("");
   await page.getByRole("button", { name: "Confirm and continue" }).click();
-  await until(async () => (await page.getByText("Please answer this question.").count()) >= 2, "field errors");
+  await until(async () => (await page.locator('[data-pane=detail]').getByText("Please answer this question.").count()) >= 2, "field errors");
   assert.equal(be.state.answerPosts, 0);
-  assert.ok(await page.getByText("Choose one of the options.").isVisible());
+  assert.ok(await page.locator('[data-pane=detail]').getByText("Choose one of the options.").isVisible());
   await until(
     () =>
       page.evaluate(() => {
@@ -627,7 +630,7 @@ async function happy(browser, be) {
 
   await page.getByLabel(/How many emails/).fill("abc");
   await page.getByRole("button", { name: "Confirm and continue" }).click();
-  assert.ok(await page.getByText("Enter a number, for example 5.").isVisible());
+  assert.ok(await page.locator('[data-pane=detail]').getByText("Enter a number, for example 5.").isVisible());
   // Suggestion button appears only while value differs, and restores focus to the field.
   const sug = page.locator("p", { hasText: "Suggestion:" }).first();
   assert.match(await sug.textContent(), /Test invoices\.xlsx/);
@@ -665,7 +668,7 @@ async function happy(browser, be) {
   });
   assert.ok(order, "the sentence must come before Try it");
   assert.ok(
-    await page.getByText("This reads up to 5 emails and adds rows to your test Excel file. It does not send email or change your inbox.").isVisible(),
+    await page.locator('[data-pane=detail]').getByText("This reads up to 5 emails and adds rows to your test Excel file. It does not send email or change your inbox.").isVisible(),
   );
   await shot(page, "happy-5-ready");
   // Polling stops when nothing is running.
@@ -697,18 +700,18 @@ async function happy(browser, be) {
   const results = await page.locator("ol li[data-status]").allTextContents();
   assert.equal(results.length, 3);
   for (const text of results) assert.match(text, /Worked|Failed|Skipped/);
-  assert.equal(await page.getByText(/Sends email|Writes to Excel/).count(), 0, "no effect pill may sit beside a test result");
-  assert.ok(await page.getByText("Rows added to your test file:").isVisible());
-  assert.ok(await page.getByText("All steps worked on your test file.").isVisible());
+  assert.equal(await page.locator('[data-pane=detail]').getByText(/Sends email|Writes to Excel/).count(), 0, "no effect pill may sit beside a test result");
+  assert.ok(await page.locator('[data-pane=detail]').getByText("Rows added to your test file:").isVisible());
+  assert.ok(await page.locator('[data-pane=detail]').getByText("All steps worked on your test file.").isVisible());
   await noJargon(page);
   await shot(page, "happy-7-tested");
   step("tested: result per step, number of rows, message");
 
-  await page.getByRole("button", { name: "Approve" }).dblclick();
+  await page.getByRole("button", { name: "Approve", exact: true }).dblclick();
   await expectTitle(page, "Approved");
-  assert.ok(await page.getByText("It runs only when you press Run now, or every day if you switch that on below.").isVisible());
-  assert.equal(await page.getByText(/It is not switched on yet/i).count(), 0);
-  assert.equal(await page.getByText(/until you switch it on/i).count(), 0);
+  assert.ok(await page.locator('[data-pane=detail]').getByText("It runs only when you press Run now, or every day if you switch that on below.").isVisible());
+  assert.equal(await page.locator('[data-pane=detail]').getByText(/It is not switched on yet/i).count(), 0);
+  assert.equal(await page.locator('[data-pane=detail]').getByText(/until you switch it on/i).count(), 0);
   assert.equal(be.state.posts.filter((p) => p.path.endsWith("/decision")).length, 1);
   await shot(page, "happy-8-approved");
   step("approve shows Approved title and updated schedule/manual text");
@@ -752,7 +755,7 @@ async function conflict(browser, be) {
   await page.getByRole("button", { name: "Try it", exact: true }).click();
   await until(async () => (await page.getByRole("alert").count()) > 0, "conflict notice");
   assert.match(await page.getByRole("alert").first().textContent(), /changed in the meantime/);
-  assert.ok(await page.getByText("updated in another window").isVisible(), "latest draft not loaded");
+  assert.ok(await page.locator('[data-pane=detail]').getByText("updated in another window").isVisible(), "latest draft not loaded");
   assert.ok(await page.getByRole("button", { name: "Try it", exact: true }).isEnabled());
   await shot(page, "conflict-1-changed");
   step("409: latest draft loaded, plain notice, button usable again");
@@ -776,9 +779,9 @@ async function failedTrial(browser, be) {
   await page.getByRole("button", { name: "Try it", exact: true }).click();
   await expectTitle(page, "The test did not work");
   await expectFocusOnTitle(page);
-  assert.equal(await page.getByRole("button", { name: "Approve" }).count(), 0, "Approve must not exist after a failed trial");
-  assert.ok(await page.getByText("Approving is only possible after a test that worked.").isVisible());
-  assert.ok(await page.getByText("The trial stopped at step 2. Nothing was added.").isVisible());
+  assert.equal(await page.getByRole("button", { name: "Approve", exact: true }).count(), 0, "Approve must not exist after a failed trial");
+  assert.ok(await page.locator('[data-pane=detail]').getByText("Approving is only possible after a test that worked.").isVisible());
+  assert.ok(await page.locator('[data-pane=detail]').getByText("The trial stopped at step 2. Nothing was added.").isVisible());
   assert.ok(await page.getByRole("button", { name: "Try again" }).first().isEnabled());
   await shot(page, "failtrial-2-tested-failed");
   step("failed trial: honest result, no Approve, Try again and Reject offered");
@@ -860,12 +863,12 @@ async function backEndDown(browser, be) {
   await page.goto(`${WEB}/drafts/new?recording=rec-down`);
   await expectTitle(page, "Working out your workflow");
   await be.stop();
-  await until(async () => (await page.getByText("We lost contact with TeachOnce").count()) > 0, "lost contact note", 8000);
+  await until(async () => (await page.locator('[data-pane=detail]').getByText("We lost contact with TeachOnce").count()) > 0, "lost contact note", 8000);
   await shot(page, "down-1-lost-contact");
   step("back end disappears while drafting: calm note, polling carries on");
   await be.start();
   await expectTitle(page, "Check these before you try it", 12000);
-  assert.equal(await page.getByText("We lost contact with TeachOnce").count(), 0);
+  assert.equal(await page.locator('[data-pane=detail]').getByText("We lost contact with TeachOnce").count(), 0);
   step("back end comes back: note disappears and the draft moves on");
 
   await fillAll(page);
@@ -921,7 +924,7 @@ async function typedAndNumbersAndFocus(browser, be) {
   // Point 5: invalid multi_select focuses checkbox input, not fieldset.
   await checkboxes.nth(0).uncheck();
   await page.getByRole("button", { name: "Confirm and continue" }).click();
-  await until(async () => (await page.getByText("Choose at least one.").count()) > 0, "multi_select error");
+  await until(async () => (await page.locator('[data-pane=detail]').getByText("Choose at least one.").count()) > 0, "multi_select error");
   await until(
     () =>
       page.evaluate(() => {
@@ -949,7 +952,7 @@ async function typedAndNumbersAndFocus(browser, be) {
   const num = page.getByLabel(/How many emails/);
   await num.fill("1,000");
   await page.getByRole("button", { name: "Confirm and continue" }).click();
-  await until(async () => (await page.getByText(/thousands separators/i).count()) > 0, "ambiguous number error");
+  await until(async () => (await page.locator('[data-pane=detail]').getByText(/thousands separators/i).count()) > 0, "ambiguous number error");
   await num.fill("2,5");
   await page.getByLabel(/Pick a priority level/).selectOption("3");
   await checkboxes.nth(2).check();
@@ -983,7 +986,7 @@ async function postReturnAndStaleGet(browser, be) {
   // Status updates immediately to testing from POST response; old "Try it" button must NOT return.
   await expectTitle(page, "Trying your workflow");
   assert.equal(await page.getByRole("button", { name: "Try it", exact: true }).count(), 0);
-  await until(async () => (await page.getByText("We lost contact with TeachOnce").count()) > 0, "lost contact banner");
+  await until(async () => (await page.locator('[data-pane=detail]').getByText("We lost contact with TeachOnce").count()) > 0, "lost contact banner");
   // Queue a stale GET with older revision (ready) — must NOT overwrite testing/newer revision.
   be.state.staleNextGet.set(id, {
     draftId: id, revision: d.revision - 1, status: "ready", goal: d.goal,
@@ -996,11 +999,11 @@ async function postReturnAndStaleGet(browser, be) {
   await expectTitle(page, "The test finished", 10_000);
   // Decision returns the whole draft and updates immediately even when follow-up GET fails.
   be.state.failNextGet.add(id);
-  await page.getByRole("button", { name: "Approve" }).click();
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
   await expectTitle(page, "Approved");
-  await until(async () => (await page.getByText("We lost contact with TeachOnce").count()) > 0, "lost contact after decision");
+  await until(async () => (await page.locator('[data-pane=detail]').getByText("We lost contact with TeachOnce").count()) > 0, "lost contact after decision");
   // Wait for polling to continue even though status is "approved" (not drafting/testing) and clear the banner.
-  await until(async () => (await page.getByText("We lost contact with TeachOnce").count()) === 0, "polling cleared lost contact banner", 6000);
+  await until(async () => (await page.locator('[data-pane=detail]').getByText("We lost contact with TeachOnce").count()) === 0, "polling cleared lost contact banner", 6000);
   step("POST status/revision applied immediately on failed follow-up GET; stale GET ignored; polling continues while contact is lost");
 
   await ctx.close();
@@ -1014,14 +1017,14 @@ async function testedErrorAndRetryFailed(browser, be) {
   // Point 4: draft.error shown in status "tested".
   await page.goto(`${WEB}/drafts/new?recording=rec-tested-err`);
   await expectTitle(page, "The test did not work");
-  assert.ok(await page.getByText("The test Excel file is not connected yet.").isVisible());
+  assert.ok(await page.locator('[data-pane=detail]').getByText("The test Excel file is not connected yet.").isVisible());
   await shot(page, "tested-error-1");
   step("tested status shows draft.error message");
 
   // Point 3: failed status with canRetryTrial: true shows error, Try again (starts trial) and Reject.
   await page.goto(`${WEB}/drafts/new?recording=rec-fail-retry`);
   await expectTitle(page, "This didn't work");
-  assert.ok(await page.getByText("The trial timed out. You can try again.").isVisible());
+  assert.ok(await page.locator('[data-pane=detail]').getByText("The trial timed out. You can try again.").isVisible());
   assert.ok(await page.getByRole("button", { name: "Try again" }).isVisible());
   assert.ok(await page.getByRole("button", { name: "Reject" }).isVisible());
   assert.equal(await page.getByRole("button", { name: "Start again" }).count(), 0);
@@ -1045,15 +1048,15 @@ async function changeFlow(browser, be) {
   const oldId = draftIdFromUrl(page);
 
   assert.ok(await page.getByRole("heading", { name: "Change something" }).isVisible());
-  assert.ok(await page.getByText("For example: only invoices from Acme, or leave out the subject column").isVisible());
+  assert.ok(await page.locator('[data-pane=detail]').getByText("For example: only invoices from Acme, or leave out the subject column").isVisible());
   const box = page.getByLabel("What would you like to change?");
-  assert.equal(await page.getByText(/\/ 500$/).count(), 0, "counter should stay hidden well below limit");
+  assert.equal(await page.locator('[data-pane=detail]').getByText(/\/ 500$/).count(), 0, "counter should stay hidden well below limit");
 
   // Empty / whitespace text refused with clear message and focus on box.
   const c0 = be.state.changePosts;
   await box.fill("   ");
   await page.getByRole("button", { name: "Show me the change" }).click();
-  await until(async () => (await page.getByText("Write what you would like to change first.").count()) > 0, "empty change error");
+  await until(async () => (await page.locator('[data-pane=detail]').getByText("Write what you would like to change first.").count()) > 0, "empty change error");
   assert.equal(be.state.changePosts, c0);
   await until(
     () => page.evaluate(() => document.activeElement?.tagName === "TEXTAREA"),
@@ -1063,10 +1066,10 @@ async function changeFlow(browser, be) {
 
   // Counter appears near the limit and enforces 500 max.
   await box.fill("a".repeat(450));
-  assert.ok(await page.getByText("450 / 500").isVisible());
+  assert.ok(await page.locator('[data-pane=detail]').getByText("450 / 500").isVisible());
   await box.fill("a".repeat(520));
   assert.equal((await box.inputValue()).length, 500);
-  assert.ok(await page.getByText("500 / 500").isVisible());
+  assert.ok(await page.locator('[data-pane=detail]').getByText("500 / 500").isVisible());
 
   // Valid message: double click sends one request and navigates to new draft.
   await box.fill("Only invoices from Acme");
@@ -1086,17 +1089,17 @@ async function changeFlow(browser, be) {
   // While drafting a replacement: small link and banner are visible.
   if ((await h1(page).first().textContent()) === "Working out your workflow") {
     assert.ok(await page.getByRole("link", { name: "Back to your current workflow" }).isVisible());
-    assert.ok(await page.getByText("Your current workflow stays as it is until you approve this one.").isVisible());
+    assert.ok(await page.locator('[data-pane=detail]').getByText("Your current workflow stays as it is until you approve this one.").isVisible());
     await shot(page, "change-1-drafting");
   }
 
   // needs_answers on replacement draft.
   await expectTitle(page, "Check this change");
-  assert.ok(await page.getByText("Your current workflow stays as it is until you approve this one.").isVisible());
-  assert.ok(await page.getByText("Now: Test invoices.xlsx").isVisible());
-  assert.ok(await page.getByText("Now: 5").isVisible());
-  assert.ok(await page.getByText("Now: Yes").isVisible());
-  assert.ok(await page.getByText("Now: Inbox").isVisible());
+  assert.ok(await page.locator('[data-pane=detail]').getByText("Your current workflow stays as it is until you approve this one.").isVisible());
+  assert.ok(await page.locator('[data-pane=detail]').getByText("Now: Test invoices.xlsx").isVisible());
+  assert.ok(await page.locator('[data-pane=detail]').getByText("Now: 5").isVisible());
+  assert.ok(await page.locator('[data-pane=detail]').getByText("Now: Yes").isVisible());
+  assert.ok(await page.locator('[data-pane=detail]').getByText("Now: Inbox").isVisible());
   // Part A.2: "Now: ..." sits directly under the question label/legend, before the input/radio/select.
   const nowOrderOk = await page.evaluate(() => {
     const nows = [...document.querySelectorAll("p")].filter((p) => p.textContent.trim().startsWith("Now:"));
@@ -1126,15 +1129,15 @@ async function changeFlow(browser, be) {
   await page.getByRole("button", { name: "Confirm and continue" }).click();
   await expectTitle(page, "Your workflow is ready to try");
   await page.getByRole("link", { name: "Back to your current workflow" }).waitFor();
-  assert.ok(await page.getByText("Your current workflow stays as it is until you approve this one.").isVisible());
+  assert.ok(await page.locator('[data-pane=detail]').getByText("Your current workflow stays as it is until you approve this one.").isVisible());
   await shot(page, "change-3-ready");
 
   await page.getByRole("button", { name: "Try it", exact: true }).click();
   await expectTitle(page, "The test finished");
-  assert.ok(await page.getByText("Your current workflow stays as it is until you approve this one.").isVisible());
-  await page.getByRole("button", { name: "Approve" }).click();
+  assert.ok(await page.locator('[data-pane=detail]').getByText("Your current workflow stays as it is until you approve this one.").isVisible());
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
   await expectTitle(page, "Approved");
-  assert.equal(await page.getByText("Your current workflow stays as it is until you approve this one.").count(), 0);
+  assert.equal(await page.locator('[data-pane=detail]').getByText("Your current workflow stays as it is until you approve this one.").count(), 0);
   await page.getByRole("link", { name: "View the previous version" }).waitFor();
   await until(async () => (await page.getByRole("heading", { name: "Run it" }).isVisible()) && (await page.getByRole("heading", { name: "Your accounts" }).isVisible()), "run sections on approved replacement");
   assert.ok(await page.getByRole("heading", { name: "Every day at" }).isVisible());
@@ -1157,7 +1160,7 @@ async function changeErrorsAndFailed(browser, be) {
   await page.getByRole("button", { name: "Show me the change" }).click();
   await until(async () => (await page.getByRole("alert").count()) > 0, "change 409 alert");
   assert.match(await page.getByRole("alert").first().textContent(), /changed in the meantime/);
-  assert.ok(await page.getByText("updated elsewhere").isVisible());
+  assert.ok(await page.locator('[data-pane=detail]').getByText("updated elsewhere").isVisible());
   assert.equal(await page.getByLabel("What would you like to change?").inputValue(), "Leave out the subject column");
   await shot(page, "change-5-409");
   step("change 409 reloads draft and keeps message text");
@@ -1181,7 +1184,7 @@ async function changeErrorsAndFailed(browser, be) {
   await page.getByLabel("What would you like to change?").fill("Please fail-change this");
   await page.getByRole("button", { name: "Show me the change" }).click();
   await expectTitle(page, "This didn't work");
-  assert.ok(await page.getByText("We could not apply that change.").isVisible());
+  assert.ok(await page.locator('[data-pane=detail]').getByText("We could not apply that change.").isVisible());
   assert.ok(await page.getByRole("button", { name: "Back to your workflow" }).isVisible());
   assert.equal(await page.getByRole("button", { name: "Start again" }).count(), 0);
   await noJargon(page);
@@ -1232,15 +1235,15 @@ async function runAndScheduleFlow(browser, be) {
   await expectTitle(page, "Approved");
 
   // All four sections appear below the approved message.
-  await until(async () => (await page.getByText("No runs yet.").count()) > 0, "last runs empty state");
+  await until(async () => (await page.locator('[data-pane=detail]').getByText("No runs yet.").count()) > 0, "last runs empty state");
   assert.ok(await page.getByRole("heading", { name: "Run it" }).isVisible());
   assert.ok(await page.getByRole("heading", { name: "Every day at" }).isVisible());
   assert.ok(await page.getByRole("heading", { name: "Last runs" }).isVisible());
   assert.ok(await page.getByRole("heading", { name: "Your accounts" }).isVisible());
-  assert.ok(await page.getByText("This adds rows to your Excel file, marks the emails as handled and sends you a summary email.").isVisible());
-  assert.ok(await page.getByText("Runs only while TeachOnce is switched on on this computer.").isVisible());
-  assert.ok(await page.getByText("Connected").isVisible());
-  assert.ok(await page.getByText("Not checked yet").isVisible());
+  assert.ok(await page.locator('[data-pane=detail]').getByText("This adds rows to your Excel file, marks the emails as handled and sends you a summary email.").isVisible());
+  assert.ok(await page.locator('[data-pane=detail]').getByText("Runs only while TeachOnce is switched on on this computer.").isVisible());
+  await page.locator('[data-pane=detail]').getByText("Worked in an earlier run").waitFor();
+  assert.ok(await page.locator('[data-pane=detail]').getByText("Set up, not tried yet").isVisible());
   await noJargon(page);
   await shot(page, "run-1-approved-idle");
 
@@ -1248,28 +1251,28 @@ async function runAndScheduleFlow(browser, be) {
   const toggle = page.getByRole("switch");
   assert.equal(await toggle.isChecked(), false, "schedule switch should be off by default");
   const expectedTz = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
-  assert.ok(await page.getByText(expectedTz).isVisible(), "browser timezone should be shown");
+  assert.ok(await page.locator('[data-pane=detail]').getByText(expectedTz).isVisible(), "browser timezone should be shown");
   await toggle.check();
-  await until(async () => (await page.getByText("Not saved yet").count()) > 0, "Not saved yet shown on edit");
+  await until(async () => (await page.locator('[data-pane=detail]').getByText("Not saved yet").count()) > 0, "Not saved yet shown on edit");
   await page.locator('input[type="time"]').fill("08:30");
   await page.getByRole("button", { name: "Save" }).click();
-  await until(async () => (await page.getByText("Schedule saved.").count()) > 0, "schedule saved note");
-  assert.equal(await page.getByText("Not saved yet").count(), 0, "Not saved yet should hide after save");
-  assert.ok(await page.getByText("Next run:").isVisible());
+  await until(async () => (await page.locator('[data-pane=detail]').getByText("Schedule saved.").count()) > 0, "schedule saved note");
+  assert.equal(await page.locator('[data-pane=detail]').getByText("Not saved yet").count(), 0, "Not saved yet should hide after save");
+  assert.ok(await page.locator('[data-pane=detail]').getByText("Next run:").isVisible());
   assert.equal(be.state.schedulePuts, 1);
 
   // Changing time or switch hides old Next run and shows Not saved yet.
   await page.locator('input[type="time"]').fill("09:15");
-  await until(async () => (await page.getByText("Not saved yet").count()) > 0, "Not saved yet after time change");
-  assert.equal(await page.getByText("Next run:").count(), 0, "old Next run must hide while unsaved");
+  await until(async () => (await page.locator('[data-pane=detail]').getByText("Not saved yet").count()) > 0, "Not saved yet after time change");
+  assert.equal(await page.locator('[data-pane=detail]').getByText("Next run:").count(), 0, "old Next run must hide while unsaved");
   await page.locator('input[type="time"]').fill("08:30");
-  await until(async () => (await page.getByText("Not saved yet").count()) === 0, "Not saved yet clears when reverted");
-  assert.ok(await page.getByText("Next run:").isVisible(), "Next run returns when reverted to saved values");
+  await until(async () => (await page.locator('[data-pane=detail]').getByText("Not saved yet").count()) === 0, "Not saved yet clears when reverted");
+  assert.ok(await page.locator('[data-pane=detail]').getByText("Next run:").isVisible(), "Next run returns when reverted to saved values");
   step("schedule starts off, shows browser timezone, saves and shows Next run, marks unsaved changes");
 
   // Run it: inline confirmation, focus management, Escape cancels.
   await page.getByRole("button", { name: "Run now" }).click();
-  await until(async () => (await page.getByText("Run now for real?").count()) > 0, "inline confirmation");
+  await until(async () => (await page.locator('[data-pane=detail]').getByText("Run now for real?").count()) > 0, "inline confirmation");
   await until(
     () => page.evaluate(() => document.activeElement?.textContent?.trim() === "Cancel"),
     "focus moved to Cancel in inline confirmation",
@@ -1277,7 +1280,7 @@ async function runAndScheduleFlow(browser, be) {
   );
   await shot(page, "run-2-confirm");
   await page.keyboard.press("Escape");
-  await until(async () => (await page.getByText("Run now for real?").count()) === 0, "confirmation closed by Escape");
+  await until(async () => (await page.locator('[data-pane=detail]').getByText("Run now for real?").count()) === 0, "confirmation closed by Escape");
   await until(
     () => page.evaluate(() => document.activeElement?.textContent?.trim() === "Run now"),
     "focus returned to Run now after cancel",
@@ -1289,14 +1292,14 @@ async function runAndScheduleFlow(browser, be) {
   const r0 = be.state.runPosts;
   await page.getByRole("button", { name: "Run now" }).click();
   await page.getByRole("button", { name: "Yes, run it" }).dblclick();
-  await until(async () => (await page.getByText("Running your workflow now.").count()) > 0, "running state");
+  await until(async () => (await page.locator('[data-pane=detail]').getByText("Running your workflow now.").count()) > 0, "running state");
   assert.equal(be.state.runPosts, r0 + 1, "double click sent two run requests");
   await shot(page, "run-3-running");
-  await until(async () => (await page.getByText("Run finished: 4 emails added, 1 skipped.").count()) > 0, "run finished note", 10_000);
-  await until(async () => (await page.getByText(/4 emails added, 1 skipped/).count()) >= 2, "last runs updated with finished run", 6000);
+  await until(async () => (await page.locator('[data-pane=detail]').getByText("Run finished: 4 emails added, 1 skipped.").count()) > 0, "run finished note", 10_000);
+  await until(async () => (await page.locator('[data-pane=detail]').getByText(/4 emails added, 1 skipped/).count()) >= 2, "last runs updated with finished run", 6000);
   // Wait a moment and confirm the finished run never flips back to running.
   await sleep(300);
-  assert.equal(await page.getByText("Running your workflow now.").count(), 0, "finished run must not restart running state");
+  assert.equal(await page.locator('[data-pane=detail]').getByText("Running your workflow now.").count(), 0, "finished run must not restart running state");
   assert.equal(await page.locator('section[aria-labelledby="run-it-h"] [class*="spinner"]').count(), 0, "spinner must be gone after run finishes");
   assert.ok(await page.getByRole("button", { name: "Run now" }).isEnabled(), "Run now must be enabled after run finishes");
   await noJargon(page);
@@ -1319,15 +1322,15 @@ async function runErrorsAndIsolation(browser, be) {
   ];
   await page.goto(`${WEB}/drafts/new?recording=rec-run-ok`);
   await expectTitle(page, "Approved");
-  await until(async () => (await page.getByText("Not connected").count()) > 0, "not connected status");
-  assert.ok(await page.getByText("Sign in again").isVisible());
-  assert.ok((await page.getByText("Ask the person who set up TeachOnce to connect this account.").count()) >= 1);
+  await until(async () => (await page.locator('[data-pane=detail]').getByText("Not set up").count()) > 0, "not connected status");
+  assert.ok(await page.locator('[data-pane=detail]').getByText("Sign in again").isVisible());
+  assert.ok((await page.locator('[data-pane=detail]').getByText("Ask the person who set up TeachOnce to connect this account.").count()) >= 1);
   await shot(page, "run-8-accounts-states");
 
   await page.getByRole("button", { name: "Run now" }).click();
   await page.getByRole("button", { name: "Yes, run it" }).click();
-  await until(async () => (await page.getByText("Running is not set up on TeachOnce yet. Nothing was run.").count()) > 0, "503 plain message");
-  assert.equal(await page.getByText(/run_not_configured/i).count(), 0, "error code must not be shown");
+  await until(async () => (await page.locator('[data-pane=detail]').getByText("Running is not set up on TeachOnce yet. Nothing was run.").count()) > 0, "503 plain message");
+  assert.equal(await page.locator('[data-pane=detail]').getByText(/run_not_configured/i).count(), 0, "error code must not be shown");
   await shot(page, "run-5-503");
   step("503 run_not_configured shows plain not-set-up message without code; accounts show Not connected and Sign in again");
 
@@ -1335,9 +1338,9 @@ async function runErrorsAndIsolation(browser, be) {
   be.state.failMode = { runPostStatus: 503, runPostCode: "storage_unavailable", schedulePutStatus: 503, schedulePutCode: "storage_unavailable" };
   await page.getByRole("button", { name: "Run now" }).click();
   await page.getByRole("button", { name: "Yes, run it" }).click();
-  await until(async () => (await page.getByText("TeachOnce cannot reach its storage right now. Please try again in a moment.").count()) >= 1, "503 storage message on run");
+  await until(async () => (await page.locator('[data-pane=detail]').getByText("TeachOnce cannot reach its storage right now. Please try again in a moment.").count()) >= 1, "503 storage message on run");
   await page.getByRole("button", { name: "Save" }).click();
-  await until(async () => (await page.getByText("TeachOnce cannot reach its storage right now. Please try again in a moment.").count()) >= 2, "503 storage message on schedule");
+  await until(async () => (await page.locator('[data-pane=detail]').getByText("TeachOnce cannot reach its storage right now. Please try again in a moment.").count()) >= 2, "503 storage message on schedule");
   step("other 503 on run start and schedule save shows storage message");
 
   // 404 on schedule & connections hides those sections quietly while Run it and Last runs stay.
@@ -1360,7 +1363,7 @@ async function runErrorsAndIsolation(browser, be) {
   ];
   await page.reload();
   await expectTitle(page, "Approved");
-  await until(async () => (await page.getByText("Could not load past runs right now.").count()) > 0, "last runs error state");
+  await until(async () => (await page.locator('[data-pane=detail]').getByText("Could not load past runs right now.").count()) > 0, "last runs error state");
   assert.ok(await page.getByRole("heading", { name: "Every day at" }).isVisible());
   assert.ok(await page.getByRole("heading", { name: "Your accounts" }).isVisible());
   await shot(page, "run-7-section-error");
@@ -1370,11 +1373,11 @@ async function runErrorsAndIsolation(browser, be) {
   be.state.failMode = {};
   await page.goto(`${WEB}/drafts/new?recording=rec-run-fail`);
   await expectTitle(page, "Approved");
-  await until(async () => (await page.getByText("No runs yet.").count()) > 0, "empty runs on rec-run-fail");
+  await until(async () => (await page.locator('[data-pane=detail]').getByText("No runs yet.").count()) > 0, "empty runs on rec-run-fail");
   await page.getByRole("button", { name: "Run now" }).click();
   await page.getByRole("button", { name: "Yes, run it" }).click();
-  await until(async () => (await page.getByText("Could not write to your Excel file.").count()) >= 1, "failed run message", 10_000);
-  await until(async () => (await page.getByText("Could not write to your Excel file.").count()) >= 2, "failed run in Last runs", 6000);
+  await until(async () => (await page.locator('[data-pane=detail]').getByText("Could not write to your Excel file.").count()) >= 1, "failed run message", 10_000);
+  await until(async () => (await page.locator('[data-pane=detail]').getByText("Could not write to your Excel file.").count()) >= 2, "failed run in Last runs", 6000);
   await noJargon(page);
   step("failed run shows plain error message in Run it and Last runs");
 
@@ -1382,33 +1385,33 @@ async function runErrorsAndIsolation(browser, be) {
   be.state.failMode = {};
   await page.goto(`${WEB}/drafts/new?recording=rec-run-unknown`);
   await expectTitle(page, "Approved");
-  await until(async () => (await page.getByText("No runs yet.").count()) > 0, "empty runs on rec-run-unknown");
+  await until(async () => (await page.locator('[data-pane=detail]').getByText("No runs yet.").count()) > 0, "empty runs on rec-run-unknown");
   await page.getByRole("button", { name: "Run now" }).click();
   await page.getByRole("button", { name: "Yes, run it" }).click();
-  await until(async () => (await page.getByText("Rows may already be in your file. Please check it first.").count()) > 0, "outcome unknown warning", 10_000);
-  assert.ok((await page.getByText("We could not tell if the last run finished.").count()) >= 1);
-  assert.equal(await page.getByText(/0 emails added/i).count(), 0, "never show 0 emails added when counts is null");
+  await until(async () => (await page.locator('[data-pane=detail]').getByText("Rows may already be in your file. Please check it first.").count()) > 0, "outcome unknown warning", 10_000);
+  assert.ok((await page.locator('[data-pane=detail]').getByText("We could not tell if the last run finished.").count()) >= 1);
+  assert.equal(await page.locator('[data-pane=detail]').getByText(/0 emails added/i).count(), 0, "never show 0 emails added when counts is null");
   assert.equal(await page.getByRole("button", { name: "Run now" }).count(), 0, "Run now must be blocked during review");
   assert.ok(await page.getByRole("button", { name: "I checked my file, allow the next run" }).isVisible());
 
   // Reload: still blocked from runs list needsReview: true.
   await page.reload();
   await expectTitle(page, "Approved");
-  await until(async () => (await page.getByText("Rows may already be in your file. Please check it first.").count()) > 0, "outcome unknown persists after reload");
-  assert.equal(await page.getByText(/0 emails added/i).count(), 0, "never show 0 emails added after reload");
+  await until(async () => (await page.locator('[data-pane=detail]').getByText("Rows may already be in your file. Please check it first.").count()) > 0, "outcome unknown persists after reload");
+  assert.equal(await page.locator('[data-pane=detail]').getByText(/0 emails added/i).count(), 0, "never show 0 emails added after reload");
   assert.equal(await page.getByRole("button", { name: "Run now" }).count(), 0, "Run now stays blocked after reload");
 
   // Acknowledge 409 shows calm waiting message.
   be.state.failMode = { ackStatus: 409 };
   await page.getByRole("button", { name: "I checked my file, allow the next run" }).click();
-  await until(async () => (await page.getByText("TeachOnce is still making sure the last run has stopped. Try again in a few minutes.").count()) > 0, "acknowledge 409 message");
+  await until(async () => (await page.locator('[data-pane=detail]').getByText("TeachOnce is still making sure the last run has stopped. Try again in a few minutes.").count()) > 0, "acknowledge 409 message");
 
   // Acknowledge 200 clears block and Run now works again.
   be.state.failMode = {};
   await page.getByRole("button", { name: "I checked my file, allow the next run" }).click();
   await until(async () => (await page.getByRole("button", { name: "Run now" }).count()) > 0, "Run now returns after acknowledge");
   assert.ok(await page.getByRole("button", { name: "Run now" }).isEnabled());
-  assert.equal(await page.getByText("Rows may already be in your file. Please check it first.").count(), 0);
+  assert.equal(await page.locator('[data-pane=detail]').getByText("Rows may already be in your file. Please check it first.").count(), 0);
   await noJargon(page);
   step("run_outcome_unknown blocks next run, persists on reload, handles 409, never shows 0 emails added, and unblocks after acknowledge");
 
@@ -1460,7 +1463,7 @@ async function replacedAndSwitchRecovery(browser, be) {
 
   await page.goto(`${WEB}/drafts/${replacedId}`);
   await expectTitle(page, "Replaced by a newer version");
-  assert.ok(await page.getByText("This version no longer runs. Your newer version took over.").isVisible());
+  assert.ok(await page.locator('[data-pane=detail]').getByText("This version no longer runs. Your newer version took over.").isVisible());
   const openBtn = page.getByRole("button", { name: "Open the newer version" });
   assert.ok(await openBtn.isVisible());
   assert.equal((await page.locator("ol li").allTextContents()).length, 3, "steps must stay readable");
@@ -1468,7 +1471,7 @@ async function replacedAndSwitchRecovery(browser, be) {
   assert.equal(await page.getByRole("heading", { name: "Every day at" }).count(), 0);
   assert.equal(await page.getByRole("heading", { name: "Change something" }).count(), 0);
   assert.equal(await page.getByRole("button", { name: "Try it" }).count(), 0);
-  assert.equal(await page.getByRole("button", { name: "Approve" }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Approve", exact: true }).count(), 0);
   assert.equal(await page.getByRole("button", { name: "Reject" }).count(), 0);
   const g0 = be.state.gets;
   await sleep(4500);
@@ -1503,7 +1506,7 @@ async function replacedAndSwitchRecovery(browser, be) {
 
   await page.goto(`${WEB}/drafts/${newUnfinished}`);
   await expectTitle(page, "Approved");
-  await until(async () => (await page.getByText("Almost done. Your old version is still switched on.").count()) > 0, "unfinished switch banner");
+  await until(async () => (await page.locator('[data-pane=detail]').getByText("Almost done. Your old version is still switched on.").count()) > 0, "unfinished switch banner");
   assert.ok(await page.getByRole("button", { name: "Finish switching" }).isVisible());
   assert.equal(be.state.getsByDraft.get(oldStillApproved), 1, "old draft must be loaded once");
   // Banner must appear above everything else (before goal/steps/cards).
@@ -1522,7 +1525,7 @@ async function replacedAndSwitchRecovery(browser, be) {
 
   const decBefore = be.state.posts.filter((p) => p.path === `/api/v1/drafts/${newUnfinished}/decision`).length;
   await page.getByRole("button", { name: "Finish switching" }).click();
-  await until(async () => (await page.getByText("Almost done. Your old version is still switched on.").count()) === 0, "unfinished banner cleared after 200");
+  await until(async () => (await page.locator('[data-pane=detail]').getByText("Almost done. Your old version is still switched on.").count()) === 0, "unfinished banner cleared after 200");
   const decAfter = be.state.posts.filter((p) => p.path === `/api/v1/drafts/${newUnfinished}/decision`);
   assert.equal(decAfter.length, decBefore + 1);
   assert.deepEqual(decAfter.at(-1).body, { revision: 4, decision: "approve" });
@@ -1544,7 +1547,7 @@ async function replacedAndSwitchRecovery(browser, be) {
   await expectTitle(page, "Approved");
   await until(async () => (await page.getByRole("heading", { name: "Run it" }).isVisible()), "Run it visible when old draft is 404");
   await sleep(300);
-  assert.equal(await page.getByText("Almost done. Your old version is still switched on.").count(), 0);
+  assert.equal(await page.locator('[data-pane=detail]').getByText("Almost done. Your old version is still switched on.").count(), 0);
   assert.equal(await page.getByRole("button", { name: "Finish switching" }).count(), 0);
   step("approved draft whose old draft is 404 shows nothing extra");
 
@@ -1563,7 +1566,7 @@ async function replacedAndSwitchRecovery(browser, be) {
   await expectTitle(page, "Approved");
   await until(async () => (await page.getByRole("heading", { name: "Run it" }).isVisible()), "Run it visible when old draft is replaced");
   await sleep(300);
-  assert.equal(await page.getByText("Almost done. Your old version is still switched on.").count(), 0);
+  assert.equal(await page.locator('[data-pane=detail]').getByText("Almost done. Your old version is still switched on.").count(), 0);
   assert.equal(await page.getByRole("button", { name: "Finish switching" }).count(), 0);
   step("approved draft whose old draft is already replaced shows nothing extra");
 
@@ -1592,7 +1595,7 @@ async function replacedAndSwitchRecovery(browser, be) {
   await expectTitle(page, "Approved");
   await until(async () => (await page.getByRole("heading", { name: "Run it" }).isVisible()), "page stays usable when old draft load returns 500");
   await sleep(300);
-  assert.equal(await page.getByText("Almost done. Your old version is still switched on.").count(), 0);
+  assert.equal(await page.locator('[data-pane=detail]').getByText("Almost done. Your old version is still switched on.").count(), 0);
   assert.equal(await page.getByRole("button", { name: "Finish switching" }).count(), 0);
   be.state.getStatusOverride.delete(old500);
   step("old draft 500 error claims nothing, offers nothing, keeps page usable");
@@ -1620,14 +1623,14 @@ async function replacedAndSwitchRecovery(browser, be) {
   be.state.decisionMode.set(tested503, "503_after_approve");
   await page.goto(`${WEB}/drafts/${tested503}`);
   await expectTitle(page, "The test finished");
-  await page.getByRole("button", { name: "Approve" }).click();
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
   await expectTitle(page, "Approved");
-  await until(async () => (await page.getByText("Almost done. Your old version is still switched on.").count()) > 0, "503 approve reloaded into unfinished switch state");
-  assert.equal(await page.getByText("Something went wrong on our side").count(), 0, "generic error must not be shown");
+  await until(async () => (await page.locator('[data-pane=detail]').getByText("Almost done. Your old version is still switched on.").count()) > 0, "503 approve reloaded into unfinished switch state");
+  assert.equal(await page.locator('[data-pane=detail]').getByText("Something went wrong on our side").count(), 0, "generic error must not be shown");
   assert.equal(await page.getByRole("heading", { name: "Run it" }).count(), 0);
   assert.equal(await page.getByRole("heading", { name: "Every day at" }).count(), 0);
   await page.getByRole("button", { name: "Finish switching" }).click();
-  await until(async () => (await page.getByText("Almost done. Your old version is still switched on.").count()) === 0, "Finish switching after 503 clears banner");
+  await until(async () => (await page.locator('[data-pane=detail]').getByText("Almost done. Your old version is still switched on.").count()) === 0, "Finish switching after 503 clears banner");
   await until(async () => (await page.getByRole("heading", { name: "Run it" }).isVisible()), "Run it visible after Finish switching");
   step("approve 503 reloads draft and shows unfinished switch state instead of generic error");
 
@@ -1645,14 +1648,14 @@ async function replacedAndSwitchRecovery(browser, be) {
   be.state.decisionMode.set(tested409, "409_other_approved");
   await page.goto(`${WEB}/drafts/${tested409}`);
   await expectTitle(page, "The test finished");
-  await page.getByRole("button", { name: "Approve" }).click();
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
   await until(async () => (await page.getByRole("alert").count()) > 0, "409 other approved alert");
   assert.match(
     await page.getByRole("alert").first().textContent(),
     /Another change was approved in the meantime\. This one was not switched on\./,
   );
   assert.equal((await page.locator("ol li").allTextContents()).length, 3, "draft must stay open for reading");
-  assert.ok(await page.getByText("Competing change workflow.").isVisible());
+  assert.ok(await page.locator('[data-pane=detail]').getByText("Competing change workflow.").isVisible());
   await noJargon(page);
   await shot(page, "switch-2-409-other-approved");
   step("409 'Another change was approved in the meantime.' shows plain message and keeps draft open");

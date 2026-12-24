@@ -15,6 +15,7 @@ import {
 } from "@teachonce/shared";
 
 import {
+  DASHBOARD_ORIGIN,
   PENDING_WORKFLOW_KEY,
   STATE_STORAGE_KEY,
   TOOLBAR_POSITION_KEY,
@@ -626,6 +627,9 @@ export function Overlay() {
         : live
           ? "Recording"
           : "Recorder ready";
+
+  /* TeachOnce's own pages keep the full view: no tab until a recording runs. */
+  if (hidden && window.location.origin === DASHBOARD_ORIGIN) return null;
 
   return (
     <>
