@@ -4,10 +4,13 @@ from unittest.mock import Mock
 
 import pytest
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 from pymongo.errors import DuplicateKeyError, PyMongoError
 
 from app import ai_provider, connection_bindings as bindings, runs
+from app.connection_evidence import connection_evidence
 from app.draft_provider import TrialNotConfiguredError
+from app.main import app
 
 
 class Collection:
@@ -154,3 +157,37 @@ def test_live_disabled_before_resolving_bindings(monkeypatch):
     with pytest.raises(runs.LiveRunNotConfiguredError):
         runs._live_settings()
     resolver.assert_not_called()
+
+
+def test_connections_evidence_and_metadata_use_same_binding_revision(configured, monkeypatch):
+    _, collection = configured
+    reads = {"gmail": 0, "sheets": 0}
+
+    def changing_binding(query):
+        key = query["_id"]
+        reads[key] += 1
+        revision = reads[key]
+        return {
+            "grantStatus": "granted", "container": "n8n1",
+            "n8nCredentialId": f"{key}-{revision}", "account": f"{key}-{revision}@example.net",
+        }
+
+    monkeypatch.setattr(collection, "find_one", changing_binding)
+    monkeypatch.setattr(runs.settings, "spreadsheet", "sheets")
+    monkeypatch.setattr(runs.settings, "live_run_enabled", False)
+    monkeypatch.setattr(runs.settings, "trial_container_name", "n8n1")
+    evidence = {f"verifiedConnections.{key}": connection_evidence(key, "n8n1", f"{key}-1") for key in reads}
+    drafts = Mock()
+    drafts.find_one.side_effect = lambda query, _: {"_id": "draft"} if all(
+        evidence.get(key) == value for key, value in query.items()
+    ) else None
+    monkeypatch.setattr(runs, "drafts_collection", lambda: drafts)
+    monkeypatch.setattr(runs, "runs_collection", Mock(side_effect=AssertionError("unexpected run history lookup")))
+
+    response = TestClient(app).get("/api/v1/connections")
+    assert response.status_code == 200
+    assert response.json() == [
+        {"app": key, "status": "connected", "grantStatus": "granted", "account": f"{key}-1@example.net"}
+        for key in reads
+    ]
+    assert reads == {"gmail": 1, "sheets": 1}

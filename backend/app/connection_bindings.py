@@ -17,38 +17,57 @@ def bindings_collection():
     return client.teachonce.google_connections
 
 
-def _managed(app: ConnectionApp) -> bool:
-    return app in ("gmail", "sheets") and getattr(settings, "google_connections_enabled", False)
-
-
-def credential_id(app: ConnectionApp, mode: Literal["trial", "live"]) -> str:
-    prefix = "trial" if mode == "trial" else "live_run"
+def _current_binding(app: ConnectionApp) -> dict | None:
     # The OAuth UI flag changes enrollment availability, never existing bindings.
     # A store error must propagate instead of reviving a legacy reference.
     if app in ("gmail", "sheets"):
-        binding = bindings_collection().find_one({"_id": app})
-        if binding is not None:
-            container = getattr(settings, f"{prefix}_container_name").strip()
-            if binding.get("grantStatus") == "granted" and binding.get("container") == container:
-                return binding.get("n8nCredentialId", "")
-            return ""
+        return bindings_collection().find_one({"_id": app})
+    return None
+
+
+def _resolve_credential(app: ConnectionApp, mode: Literal["trial", "live"], binding: dict | None) -> str:
+    prefix = "trial" if mode == "trial" else "live_run"
+    if binding is not None:
+        container = getattr(settings, f"{prefix}_container_name").strip()
+        if binding.get("grantStatus") == "granted" and binding.get("container") == container:
+            return binding.get("n8nCredentialId", "")
+        return ""
     return getattr(settings, f"{prefix}_{app}_credential_id").strip()
 
 
-def connection_metadata(app: ConnectionApp) -> dict[str, str]:
+def credential_id(app: ConnectionApp, mode: Literal["trial", "live"]) -> str:
+    return _resolve_credential(app, mode, _current_binding(app))
+
+
+def _metadata_available(app: ConnectionApp) -> bool:
     secret = getattr(settings, "google_client_secret", "")
     if hasattr(secret, "get_secret_value"):
         secret = secret.get_secret_value()
-    if not (_managed(app) and getattr(settings, "google_client_id", "") and secret
-            and getattr(settings, "google_n8n_container_name", "")):
-        return {"grantStatus": "unavailable"}
-    binding = bindings_collection().find_one({"_id": app})
+    return bool(app in ("gmail", "sheets") and getattr(settings, "google_connections_enabled", False)
+                and getattr(settings, "google_client_id", "") and secret
+                and getattr(settings, "google_n8n_container_name", ""))
+
+
+def _grant_metadata(binding: dict | None) -> dict[str, str]:
     if binding is None:
         return {"grantStatus": "not_connected"}
     metadata = {"grantStatus": binding["grantStatus"]}
     if binding.get("account"):
         metadata["account"] = binding["account"]
     return metadata
+
+
+def connection_metadata(app: ConnectionApp) -> dict[str, str]:
+    if not _metadata_available(app):
+        return {"grantStatus": "unavailable"}
+    return _grant_metadata(_current_binding(app))
+
+
+def connection_snapshot(app: ConnectionApp, mode: Literal["trial", "live"]) -> tuple[str, dict[str, str]]:
+    """Resolve execution evidence and public metadata from one binding revision."""
+    binding = _current_binding(app)
+    metadata = _grant_metadata(binding) if _metadata_available(app) else {"grantStatus": "unavailable"}
+    return _resolve_credential(app, mode, binding), metadata
 
 
 def binding_version(app: ConnectionApp) -> int:

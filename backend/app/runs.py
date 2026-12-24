@@ -25,7 +25,7 @@ from app.ai_provider import (
     extract_confirmed_send_to,
     restore_ai_draft,
 )
-from app.connection_bindings import connection_metadata, credential_id
+from app.connection_bindings import connection_snapshot, credential_id
 from app.connection_evidence import ConnectionApp, connection_evidence
 from app.core.config import settings
 from app.draft_provider import DraftProviderError, ProviderNotConfiguredError, ProviderStrictModel
@@ -775,7 +775,7 @@ def connections():
     statuses = []
     try:
         for app in apps:
-            reference = credential_id(app, mode)
+            reference, metadata = connection_snapshot(app, mode)
             status = "not_checked"
             if not reference:
                 status = "not_connected"
@@ -785,7 +785,7 @@ def connections():
                     {"status": "succeeded", **evidence}, {"_id": 1},
                 ):
                     status = "connected"
-            statuses.append({"app": app, "status": status, **connection_metadata(app)})
+            statuses.append({"app": app, "status": status, **metadata})
     except PyMongoError:
         raise HTTPException(503, STORAGE_ERROR) from None
     return statuses
