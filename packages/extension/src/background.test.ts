@@ -655,7 +655,7 @@ describe("automatic screenshots and password guard", () => {
     expect(env.addCapture).not.toHaveBeenCalled();
   });
 
-  it("finding 1: overlay hiding gives up waiting for a frame after 300ms", async () => {
+  it("finding 1: overlay hiding gives up waiting for a frame after 600ms", async () => {
     vi.useFakeTimers();
     const rec = makeActiveRec("rec-overlay-raf");
     const env = await setupBackground({ activeRec: rec });
@@ -687,7 +687,7 @@ describe("automatic screenshots and password guard", () => {
       const p = capturedHideFn!(false).then(() => {
         resolved = true;
       });
-      await vi.advanceTimersByTimeAsync(299);
+      await vi.advanceTimersByTimeAsync(599);
       expect(resolved).toBe(false);
       await vi.advanceTimersByTimeAsync(2);
       await p;

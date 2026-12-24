@@ -547,6 +547,7 @@ export function Overlay() {
   /* A recording always shows the bar; afterwards it is a notch again. */
   useEffect(() => {
     if (live && open) setOpen(false);
+    if (live) setWanted(false);
   }, [live, open]);
   const hidden = !live && !open && !counting;
 

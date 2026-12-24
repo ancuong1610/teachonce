@@ -802,7 +802,7 @@ async function tabHasVisiblePasswordField(tabId: number): Promise<boolean> {
 
 async function setOverlayVisibility(tabId: number, visible: boolean): Promise<boolean> {
   try {
-    await chrome.scripting.executeScript({
+    const [ran] = await chrome.scripting.executeScript({
       target: { tabId, allFrames: false },
       func: async (vis: boolean, layerId: string) => {
         document.querySelectorAll<HTMLElement>("#teachonce-overlay-host").forEach((host) => {
@@ -814,19 +814,20 @@ async function setOverlayVisibility(tabId: number, visible: boolean): Promise<bo
           layer.style.setProperty("visibility", vis ? "visible" : "hidden", "important");
         }
         if (!vis) {
-          await new Promise<void>((resolve) => {
+          /* False when the page never painted: the toolbar may still be on screen. */
+          return await new Promise<boolean>((resolve) => {
             let settled = false;
-            const done = () => {
+            const done = (painted: boolean) => {
               if (settled) return;
               settled = true;
-              resolve();
+              resolve(painted);
             };
-            const timer = setTimeout(done, 300);
+            const timer = setTimeout(() => done(false), 600);
             requestAnimationFrame(() =>
               requestAnimationFrame(() => {
                 clearTimeout(timer);
                 /* The picture is taken from the screen, which lags the page. */
-                setTimeout(done, 150);
+                setTimeout(() => done(true), 150);
               }),
             );
           });
@@ -834,7 +835,7 @@ async function setOverlayVisibility(tabId: number, visible: boolean): Promise<bo
       },
       args: [visible, REVIEW_LAYER_IFRAME_ID],
     });
-    return true;
+    return (ran?.result as unknown) !== false;
   } catch {
     return false;
   }
