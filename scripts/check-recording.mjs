@@ -35,6 +35,7 @@ const FRAME_COVERED_BTN = "FRAME_COVERED_SECRET_9901";
 const RELOADED_BTN_LABEL = "ReloadedBtn";
 const SAME_ORIGIN_BTN_LABEL = "SameOriginBtn";
 const NAV_STEPS = 5;
+const PASSWORD_TEXT = "PASSWORD_VALUE_3319";
 
 const GMAIL_HTML = `<!doctype html>
 <html>
@@ -54,6 +55,7 @@ const GMAIL_HTML = `<!doctype html>
     <a id="mail-link" class="mail-item" href="#inbox/msg-1">${MAIL_LINK_TEXT}</a>
     <div id="mail-body" style="display:none;">${MAIL_BODY_TEXT}</div>
     <button id="archive-btn" type="button">Archive</button>
+    <input id="secret-field" type="password" aria-label="Account secret" />
     <button id="reloaded-btn" type="button">${RELOADED_BTN_LABEL}</button>
     <iframe id="same-origin-frame" srcdoc="<button id='so-btn' type='button'>${SAME_ORIGIN_BTN_LABEL}</button>" style="display:block;margin-top:12px;width:200px;height:60px;border:1px solid #94a3b8;"></iframe>
     <script>
@@ -306,6 +308,7 @@ try {
   await gmailPage.click("#mail-link");
   await gmailPage.waitForSelector("#mail-body", { state: "visible" });
   await gmailPage.click("#archive-btn");
+  await gmailPage.fill("#secret-field", PASSWORD_TEXT);
   await gmailPage.waitForTimeout(700); // allow batch flush
 
   // 2. Restart the extension service worker right in the middle of recording!
@@ -375,6 +378,10 @@ try {
     db.close();
     return JSON.stringify(dump);
   });
+  assert(
+    !preStopDbDump.includes(PASSWORD_TEXT) && !preStopDbDump.includes(`"${"*".repeat(PASSWORD_TEXT.length)}"`),
+    "A password value, or its length as asterisks, must never be stored",
+  );
   assert(
     !preStopDbDump.includes(UNTOUCHED_BTN),
     `Untouched tab marker (${UNTOUCHED_BTN}) must NOT appear in IndexedDB before Stop`,
@@ -503,6 +510,8 @@ try {
     MAIL_LINK_TEXT,
     MAIL_BODY_TEXT,
     TYPED_EXCEL_TEXT,
+    PASSWORD_TEXT,
+    `"${"*".repeat(PASSWORD_TEXT.length)}"`,
     UNTOUCHED_BTN,
     untouchedSrv.origin,
     FRAME_COVERED_BTN,
