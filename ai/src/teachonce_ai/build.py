@@ -26,6 +26,7 @@ from .field_references import (
     is_expression_string,
     is_field_name,
     render_compiler_field_expression,
+    AMOUNT_FIELD,
     render_field_reference,
 )
 from .minimal_checker import MINIMAL_CHECKER_VERSION, check_workflow
@@ -502,6 +503,13 @@ def compile_review_workflow(
     positions = {}
     runtime_sources = {}
     compiled_output_fields: dict[str, set[str]] = {}
+    # The amount is read from the body, which Gmail returns only for the full message.
+    wants_amount = any(
+        isinstance(field.value, Mapping) and AMOUNT_FIELD in field.value
+        for other in ir.steps
+        for field in other.config
+        if field.field_path == "columnMapping"
+    )
     compiled_steps_by_id: dict[str, tuple[Any, Any, int | float, dict[str, Any]]] = {}
     for step in ir.steps:
         binding, definition, versions = resolved_bindings.get(
@@ -634,6 +642,8 @@ def compile_review_workflow(
                 unresolved.append(parameter.source_field or parameter.parameter_path)
                 continue
             set_parameter_path(parameters, parameter.parameter_path, value)
+        if wants_amount and step.capability == "gmail.search_messages":
+            parameters["simple"] = False
         if binding.node_type == "n8n-nodes-base.set" and "columnMapping" in configuration:
             column_mapping = configuration["columnMapping"]
             if not isinstance(column_mapping, Mapping) or not column_mapping:
@@ -643,7 +653,10 @@ def compile_review_workflow(
                 for source_field, column_name in column_mapping.items():
                     if (
                         not is_field_name(source_field)
-                        or source_field not in upstream_output_fields
+                        or (
+                            source_field not in upstream_output_fields
+                            and source_field != AMOUNT_FIELD
+                        )
                     ):
                         unresolved.append(str(source_field))
                         continue
@@ -657,7 +670,9 @@ def compile_review_workflow(
                     assignments.append(
                         {
                             "name": column_name,
-                            "value": render_compiler_field_expression(source_field),
+                            "value": render_compiler_field_expression(
+                                source_field, full_message=wants_amount
+                            ),
                             "type": "string",
                         }
                     )

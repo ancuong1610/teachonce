@@ -89,7 +89,7 @@ class ChangeOutput(BaseModel):
 
     supported: bool
     email_search: str | None
-    columns: list[Literal["From", "Subject", "Received date"]] | None
+    columns: list[Literal["From", "Subject", "Received date", "Amount"]] | None
     summary_email_to: str | None
 
 

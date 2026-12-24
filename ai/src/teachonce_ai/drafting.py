@@ -202,8 +202,9 @@ _QUESTION_SPECS: dict[tuple[str, str], _QuestionSpec] = {
         slug="columns",
         text="Which details should be added as columns?",
         reason=(
-            "These columns are written for each matching email. Only these three can be "
-            "written for now, so amounts and attached files are not copied."
+            "These columns are written for each matching email. Amount is filled only when "
+            "the email text shows one clear total, and attached files are not read. A sheet "
+            "that already has a header row needs an Amount header."
         ),
         answer_type=AnswerType.MULTI_SELECT,
         options=tuple(_COLUMN_OPTIONS),

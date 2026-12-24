@@ -53,3 +53,11 @@ def test_a_changed_filter_is_refused():
     workflow["nodes"][-1]["parameters"]["joinMode"] = "keepEverything"
     with pytest.raises(t.TrialSafetyError):
         _check(workflow)
+
+
+def test_amount_does_not_identify_a_row():
+    workflow = _workflow()
+    workflow["nodes"][1]["parameters"]["assignments"]["assignments"].append({"name": "Amount"})
+    workflow = t.prepare_trial_workflow(workflow, workflow_id=t.trial_workflow_id())
+    assert workflow["nodes"][-1]["parameters"]["fieldsToMatchString"] == "From, Subject"
+    _check(workflow)
