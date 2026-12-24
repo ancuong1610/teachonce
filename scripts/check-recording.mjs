@@ -378,6 +378,8 @@ try {
     db.close();
     return JSON.stringify(dump);
   });
+  // Positive control: typed input does reach this dump, as asterisks.
+  assert(preStopDbDump.includes(`"${"*".repeat(SEARCH_QUERY.length)}"`), "Masked search input missing");
   assert(
     !preStopDbDump.includes(PASSWORD_TEXT) && !preStopDbDump.includes(`"${"*".repeat(PASSWORD_TEXT.length)}"`),
     "A password value, or its length as asterisks, must never be stored",
