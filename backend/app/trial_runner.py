@@ -69,6 +69,100 @@ ALLOWED_NODE_TYPES = frozenset(
     }
 )
 
+# A trial appends rows, so a second trial must leave out the ones already there.
+# A plain Merge node: `n8n execute` gets no task runner for a Code node.
+# A Merge node stays forbidden apart from this exact one.
+_MERGE_TYPE = "n8n-nodes-base.merge"
+TRIAL_READ_NODE = "TeachOnce: read the test sheet"
+TRIAL_SKIP_NODE = "TeachOnce: leave out rows already there"
+
+
+def _picked_fields(node: Mapping[str, Any] | None) -> list[str]:
+    assignments = ((node or {}).get("parameters") or {}).get("assignments") or {}
+    if (node or {}).get("type") != "n8n-nodes-base.set":
+        return []
+    names = [str(a["name"]) for a in assignments.get("assignments") or [] if a.get("name")]
+    # An expression must never reach the Merge node's parameters.
+    return [] if any(n.startswith("=") for n in names) else names
+
+
+def _skip_parameters(fields: list[str]) -> dict[str, Any]:
+    return {
+        "mode": "combine",
+        "combineBy": "combineByFields",
+        "fieldsToMatchString": ", ".join(fields),
+        "joinMode": "keepNonMatches",
+        "outputDataFrom": "input1",
+        # A missing detail is null here and "" when read back from the sheet.
+        "options": {"fuzzyCompare": True},
+    }
+
+
+def _read_parameters(append: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "resource": "sheet",
+        "operation": "read",
+        "documentId": copy.deepcopy(append.get("documentId")),
+        "sheetName": copy.deepcopy(append.get("sheetName")),
+        "options": {},
+    }
+
+
+def _feeding_nodes(workflow: Mapping[str, Any], target: str) -> list[str]:
+    return [
+        source
+        for source, outputs in (workflow.get("connections") or {}).items()
+        for group in outputs.get("main", [])
+        for link in group or []
+        if link.get("node") == target
+    ]
+
+
+def _skip_rows_already_there(workflow: dict[str, Any]) -> None:
+    """Put a sheet read and a filter in front of the Google Sheets append, in place."""
+    appends = [n for n in workflow["nodes"] if _is_sheets_append_node(n)]
+    if len(appends) != 1:
+        return  # Nothing to filter; the validator decides whether this may run.
+    append = appends[0]
+    feeding = _feeding_nodes(workflow, append.get("name"))
+    source = next((n for n in workflow["nodes"] if [n.get("name")] == feeding), None)
+    fields = _picked_fields(source)
+    if not fields:
+        return
+
+    def to(node: str, index: int = 0) -> dict[str, Any]:
+        return {"node": node, "type": "main", "index": index}
+
+    connections = workflow["connections"]
+    for group in connections[feeding[0]]["main"]:
+        links = [link for link in group or [] if link.get("node") != append["name"]]
+        if len(links) != len(group or []):
+            group[:] = links + [to(TRIAL_SKIP_NODE), to(TRIAL_READ_NODE)]
+    connections[TRIAL_READ_NODE] = {"main": [[to(TRIAL_SKIP_NODE, 1)]]}
+    connections[TRIAL_SKIP_NODE] = {"main": [[to(append["name"])]]}
+    read = {
+        "name": TRIAL_READ_NODE,
+        "type": _SHEETS_TYPE,
+        "typeVersion": append.get("typeVersion"),
+        "position": [0, 0],
+        "parameters": _read_parameters(append.get("parameters") or {}),
+        # One read however many emails, and an empty sheet still carries on.
+        "executeOnce": True,
+        "alwaysOutputData": True,
+    }
+    if "credentials" in append:
+        read["credentials"] = copy.deepcopy(append["credentials"])
+    workflow["nodes"] += [
+        read,
+        {
+            "name": TRIAL_SKIP_NODE,
+            "type": _MERGE_TYPE,
+            "typeVersion": 3,
+            "position": [0, 0],
+            "parameters": _skip_parameters(fields),
+        },
+    ]
+
 _MANUAL_TRIGGER_TYPE = "n8n-nodes-base.manualTrigger"
 _GMAIL_TYPE = "n8n-nodes-base.gmail"
 _EXCEL_TYPE = "n8n-nodes-base.microsoftExcel"
@@ -165,6 +259,7 @@ class TrialExecutionResult:
     error_category: TrialErrorCategory | None = None
     gmail_count: int | None = None
     rows_written: int = 0
+    all_already_there: bool = False
     failed_node_type: Literal["gmail", "excel", "sheets", "other"] | None = None
     unconfirmed: bool = False
 
@@ -439,6 +534,7 @@ def prepare_trial_workflow(
         elif _is_gmail_mark_node(node) or _is_gmail_send_node(node):
             node["disabled"] = True
 
+    _skip_rows_already_there(copy_wf)
     return copy_wf
 
 
@@ -586,7 +682,19 @@ def validate_trial_workflow(
         if not isinstance(node, Mapping):
             raise TrialSafetyError("invalid_workflow")
         node_type = node.get("type")
-        if (
+        is_skip_node = (
+            spreadsheet == "sheets"
+            and node_type == _MERGE_TYPE
+            and node.get("typeVersion") == 3
+            and node.get("name") == TRIAL_SKIP_NODE
+        )
+        if is_skip_node:
+            sources = _feeding_nodes(workflow, TRIAL_SKIP_NODE)
+            picked = [f for n in nodes if n.get("name") in sources for f in _picked_fields(n)]
+            if not picked or node.get("parameters") != _skip_parameters(picked):
+                raise TrialSafetyError("disallowed_node_type")
+
+        if not is_skip_node and (
             not isinstance(node_type, str)
             or node_type not in ALLOWED_NODE_TYPES
             or node_type == disallowed_target_type
@@ -644,7 +752,17 @@ def validate_trial_workflow(
             ):
                 raise TrialSafetyError("worksheet_mismatch")
 
-        if node_type == _SHEETS_TYPE:
+        if node_type == _SHEETS_TYPE and node.get("name") == TRIAL_READ_NODE:
+            params = node.get("parameters") or {}
+            if params != _read_parameters(params) or not (
+                _is_id_locator(params.get("documentId"), expected_spreadsheet_id, exact_keys=True)
+                and (
+                    expected_sheet_name is None
+                    or _is_name_locator(params.get("sheetName"), expected_sheet_name)
+                )
+            ):
+                raise TrialSafetyError("disallowed_sheets_operation")
+        elif node_type == _SHEETS_TYPE:
             if not _is_sheets_append_node(node):
                 raise TrialSafetyError("disallowed_sheets_operation")
             has_target_append = True
@@ -917,6 +1035,7 @@ def _parse_execution_result(
         if isinstance(n, Mapping) and is_target_node(n) and n.get("name")
     }
 
+    read_names = {TRIAL_READ_NODE} if spreadsheet == "sheets" else set()
     payload = _extract_json_payload(stdout)
     gmail_count: int | None = None
     gmail_ran = False
@@ -950,7 +1069,7 @@ def _parse_execution_result(
                             all_runs_succeeded = False
                             if name in gmail_names:
                                 failed_node_type = "gmail"
-                            elif name in target_names:
+                            elif name in target_names or name in read_names:
                                 failed_node_type = failed_node_type or target_node_kind
                             else:
                                 failed_node_type = failed_node_type or "other"
@@ -977,7 +1096,8 @@ def _parse_execution_result(
                         continue
                     node_errs = _node_error_objects(run_data, name)
                     if node_errs:
-                        failed_node_type = failed_node_type or "other"
+                        kind = target_node_kind if name in read_names else "other"
+                        failed_node_type = failed_node_type or kind
                         structured_errors.extend(node_errs)
 
             result_error = result_data.get("error")
@@ -1036,7 +1156,8 @@ def _parse_execution_result(
             unconfirmed=True,
         )
 
-    if gmail_count != 0 and not (target_ran and rows_written > 0):
+    all_already_there = not target_ran and _count_node_output_items(run_data, TRIAL_SKIP_NODE) == 0
+    if gmail_count != 0 and not (all_already_there or (target_ran and rows_written > 0)):
         return TrialExecutionResult(
             status="failed",
             error_category="other",
@@ -1053,6 +1174,7 @@ def _parse_execution_result(
         rows_written=rows_written,
         failed_node_type=None,
         unconfirmed=False,
+        all_already_there=bool(gmail_count) and all_already_there,
     )
 
 

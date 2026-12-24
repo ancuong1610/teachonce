@@ -207,6 +207,9 @@ _TRIAL_SUCCESS_MESSAGE_SHEETS = (
     "Trial finished. Check the test Google Sheet to confirm the added rows."
 )
 _TRIAL_AUTH_EXPIRED_MESSAGE = "Sign-in expired. Reconnect your account and try again."
+_TRIAL_ALREADY_THERE_MESSAGE = (
+    "Every matching row is already in the test sheet. Nothing new was added."
+)
 _TRIAL_NOT_FOUND_MESSAGE = "The test workbook or worksheet could not be found."
 _TRIAL_NOT_FOUND_MESSAGE_SHEETS = "The test Google Sheet or tab could not be found."
 _TRIAL_TIMEOUT_MESSAGE = "Some rows may have been written. Check the test file."
@@ -299,7 +302,9 @@ def _map_execution_to_trial_result(
                     TrialStep(
                         id=step.id,
                         status="succeeded",
-                        summary="Added rows to the test Google Sheet.",
+                        summary="No new rows to add."
+                        if execution.all_already_there
+                        else "Added rows to the test Google Sheet.",
                     )
                 )
             else:
@@ -309,7 +314,11 @@ def _map_execution_to_trial_result(
             finishedAt=finished_at,
             steps=steps,
             rowsWritten=max(0, execution.rows_written),
-            message=_TRIAL_SUCCESS_MESSAGE_SHEETS if is_sheets else _TRIAL_SUCCESS_MESSAGE,
+            message=_TRIAL_ALREADY_THERE_MESSAGE
+            if execution.all_already_there
+            else _TRIAL_SUCCESS_MESSAGE_SHEETS
+            if is_sheets
+            else _TRIAL_SUCCESS_MESSAGE,
         )
 
     if execution.status == "timeout":
