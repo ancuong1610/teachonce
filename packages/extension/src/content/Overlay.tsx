@@ -29,7 +29,7 @@ type ToolbarPos = { left: number; top: number };
 const EDGE_PX = 8;
 const BAR_HEIGHT = 72;
 /** Toolbar widths computed so no button label is clipped. */
-const BAR_WIDTH_IDLE = 500;
+const BAR_WIDTH_IDLE = 536;
 const BAR_WIDTH_LIVE = 524;
 const HOME_TOP = 14;
 /** Dropped this close to home, it snaps back to the centre. */

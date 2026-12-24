@@ -213,7 +213,7 @@
     0 0 0 4px #4b5563;
 }
 
-.to-bar[data-mode="idle"] { width: 500px; }
+.to-bar[data-mode="idle"] { width: 536px; }
 .to-bar[data-mode="live"] { width: 524px; }
 
 /* Inert 27:128 — the toolbar during the countdown, above the scrim. */
