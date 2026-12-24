@@ -169,6 +169,7 @@ def _skip_rows_already_there(workflow: dict[str, Any]) -> None:
 _MANUAL_TRIGGER_TYPE = "n8n-nodes-base.manualTrigger"
 _GMAIL_TYPE = "n8n-nodes-base.gmail"
 _EXCEL_TYPE = "n8n-nodes-base.microsoftExcel"
+_SET_TYPE = "n8n-nodes-base.set"
 _SHEETS_TYPE = "n8n-nodes-base.googleSheets"
 _GMAIL_CREDENTIAL_TYPE = "gmailOAuth2"
 _EXCEL_CREDENTIAL_TYPE = "microsoftExcelOAuth2Api"
@@ -497,6 +498,7 @@ def prepare_trial_workflow(
     workflow_id: str,
     timezone: str = DEFAULT_TRIAL_TIMEZONE,
     now: datetime | None = None,
+    preview: bool = False,
 ) -> dict[str, Any]:
     """Return a deep copy hardened for trial execution without mutating the original."""
     if not WORKFLOW_ID_PATTERN.fullmatch(workflow_id):
@@ -537,8 +539,39 @@ def prepare_trial_workflow(
         elif _is_gmail_mark_node(node) or _is_gmail_send_node(node):
             node["disabled"] = True
 
-    _skip_rows_already_there(copy_wf)
+    if preview:
+        _cut_before_append(copy_wf)
+    else:
+        _skip_rows_already_there(copy_wf)
     return copy_wf
+
+
+def _cut_before_append(workflow: dict[str, Any]) -> None:
+    """Keep only what leads up to the sheet append, in place: a preview writes nothing."""
+    appends = [n for n in workflow["nodes"] if _is_sheets_append_node(n)]
+    if len(appends) != 1:
+        raise TrialSafetyError("missing_sheets_node")
+    keep: set[str] = set()
+    pending = _feeding_nodes(workflow, appends[0].get("name"))
+    while pending:
+        name = pending.pop()
+        if name not in keep:
+            keep.add(name)
+            pending += _feeding_nodes(workflow, name)
+    workflow["nodes"] = [n for n in workflow["nodes"] if n.get("name") in keep]
+    workflow["connections"] = {
+        source: {
+            "main": [
+                [link for link in group or [] if link.get("node") in keep]
+                for group in outputs.get("main", [])
+            ]
+        }
+        for source, outputs in (workflow.get("connections") or {}).items()
+        if source in keep
+    }
+
+
+_PREVIEW_NODE_TYPES = frozenset({_MANUAL_TRIGGER_TYPE, _GMAIL_TYPE, _SET_TYPE})
 
 
 def _validate_node_credentials(
@@ -644,6 +677,7 @@ def validate_trial_workflow(
     expected_spreadsheet_id: str = "",
     expected_sheet_name: str | None = None,
     expected_sheets_credential_id: str | None = None,
+    preview: bool = False,
 ) -> None:
     """Enforce all trial safety invariants as an allowlist immediately before import."""
     if not isinstance(workflow, Mapping):
@@ -703,6 +737,13 @@ def validate_trial_workflow(
             or node_type == disallowed_target_type
         ):
             raise TrialSafetyError("disallowed_node_type")
+
+        # A preview may only read: no spreadsheet node at all, and Gmail search only.
+        if preview and (
+            node_type not in _PREVIEW_NODE_TYPES
+            or (node_type == _GMAIL_TYPE and not _is_gmail_search_node(node))
+        ):
+            raise TrialSafetyError("preview_would_write")
 
         continue_on_fail = node.get("continueOnFail")
         if continue_on_fail is not None and continue_on_fail is not False:
@@ -785,7 +826,7 @@ def validate_trial_workflow(
 
     if manual_trigger_count != 1:
         raise TrialSafetyError("non_manual_trigger")
-    if not has_target_append:
+    if not preview and not has_target_append:
         raise TrialSafetyError(
             "missing_sheets_node" if spreadsheet == "sheets" else "missing_excel_node"
         )
@@ -1179,6 +1220,173 @@ def _parse_execution_result(
         unconfirmed=False,
         all_already_there=bool(gmail_count) and all_already_there,
     )
+
+
+# Gmail names the same things differently in its short and its full message. Both are
+# shown under the short names. A column that reads the body (the amount) comes first.
+_PREVIEW_SOURCES = (
+    ("text", "snippet"),
+    ("headers", "From"),
+    ("from", "From"),
+    ("From", "From"),
+    ("subject", "Subject"),
+    ("Subject", "Subject"),
+    ("date", "internalDate"),
+    ("internalDate", "internalDate"),
+)
+_PREVIEW_TEXT_LIMIT = 500
+_JSON_FIELD_RE = re.compile(r"\$json\.([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def _preview_source(expression: str) -> str | None:
+    fields = _JSON_FIELD_RE.findall(expression)
+    return next(
+        (shown for field, shown in _PREVIEW_SOURCES if field in fields),
+        fields[0] if fields else None,
+    )
+
+
+def _preview_email(item: Mapping[str, Any], columns: list[dict[str, str | None]]) -> dict[str, str]:
+    sender = item.get("from")
+    values = {
+        "From": item.get("From", sender.get("text") if isinstance(sender, Mapping) else None),
+        "Subject": item.get("Subject", item.get("subject")),
+        "internalDate": item.get("internalDate", item.get("date")),
+        "snippet": item.get("snippet", item.get("text")),
+    }
+    # Show the line of the body that a cell was taken from, however far down it is.
+    body = item.get("text")
+    for column in columns:
+        if column["source"] == "snippet" and column["value"] and isinstance(body, str):
+            line = next((line for line in body.splitlines() if column["value"] in line), None)
+            if line is not None:
+                values["snippet"] = line.strip()
+                break
+    for column in columns:
+        if column["source"] and column["source"] not in values:
+            values[column["source"]] = item.get(column["source"])
+    return {name: _shown(value) for name, value in values.items() if value is not None}
+
+
+@dataclass(frozen=True)
+class PreviewResult:
+    """One real email and the row it would become. Shown to the user, never stored."""
+
+    status: Literal["succeeded", "failed", "timeout"]
+    error_category: TrialErrorCategory | None = None
+    email_count: int = 0
+    email: dict[str, str] | None = None
+    columns: list[dict[str, str | None]] | None = None
+
+
+def _output_items(run_data: Mapping[str, Any], node_name: str) -> list[Mapping[str, Any]]:
+    items: list[Mapping[str, Any]] = []
+    for run in run_data.get(node_name) or []:
+        for branch in ((run.get("data") or {}).get("main")) or []:
+            items += [i["json"] for i in branch or [] if isinstance(i.get("json"), Mapping)]
+    return items
+
+
+def _shown(value: Any) -> str:
+    return "" if value is None else str(value)[:_PREVIEW_TEXT_LIMIT]
+
+
+def _parse_preview_result(
+    workflow: Mapping[str, Any], returncode: int, stdout: str, stderr: str
+) -> PreviewResult:
+    if returncode in _TIMEOUT_EXIT_CODES:
+        return PreviewResult(status="timeout", error_category="timeout")
+    payload = _extract_json_payload(stdout)
+    result_data = ((payload or {}).get("data") or {}).get("resultData") or {}
+    run_data = result_data.get("runData")
+    runs = (
+        [run for node_runs in run_data.values() for run in node_runs]
+        if isinstance(run_data, Mapping)
+        else []
+    )
+    errors = [run["error"] for run in runs if run.get("error")]
+    errors += [e for e in (result_data.get("error"), (payload or {}).get("error")) if e]
+    if (
+        returncode != 0
+        or errors
+        or _has_execute_failure_marker(stdout, stderr)
+        or payload is None
+        or payload.get("finished") is not True
+        or payload.get("status") != "success"
+        or any(run.get("executionStatus") != "success" for run in runs)
+    ):
+        return PreviewResult(status="failed", error_category=_classify_structured_errors(errors))
+
+    nodes = workflow.get("nodes") or []
+    search = next((n for n in nodes if _is_gmail_search_node(n)), None)
+    set_node = next((n for n in nodes if n.get("type") == _SET_TYPE), None)
+    if (
+        search is None
+        or set_node is None
+        or not isinstance(run_data, Mapping)
+        or search.get("name") not in run_data
+    ):
+        return PreviewResult(status="failed", error_category="other")
+    emails = _output_items(run_data, search.get("name"))
+    if not emails:
+        return PreviewResult(status="succeeded")
+    rows = _output_items(run_data, set_node.get("name"))
+    if len(rows) != len(emails):
+        return PreviewResult(status="failed", error_category="other")
+
+    # Gmail returns the newest email first, and Set keeps the order.
+    columns: list[dict[str, str | None]] = []
+    assignments = (set_node.get("parameters") or {}).get("assignments") or {}
+    for assignment in assignments.get("assignments") or []:
+        columns.append(
+            {
+                "name": str(assignment.get("name")),
+                "source": _preview_source(str(assignment.get("value") or "")),
+                "value": _shown(rows[0].get(assignment.get("name"))),
+            }
+        )
+    return PreviewResult(
+        status="succeeded",
+        email_count=len(emails),
+        email=_preview_email(emails[0], columns),
+        columns=columns,
+    )
+
+
+def run_preview_workflow(
+    workflow: Mapping[str, Any],
+    *,
+    container: str,
+    draft_id: str,
+    expected_gmail_credential_id: str,
+    expected_sheets_credential_id: str,
+    timeout_seconds: int = 120,
+    runner: CommandRunner | None = None,
+) -> PreviewResult:
+    """Validate, import, and execute a read-only preview workflow in n8n."""
+    validate_container_name(container)
+    validate_trial_workflow(
+        workflow,
+        spreadsheet="sheets",
+        expected_gmail_credential_id=expected_gmail_credential_id,
+        expected_sheets_credential_id=expected_sheets_credential_id,
+        preview=True,
+    )
+    # Its own key: a preview still reading must not fail a test (the container lock queues them).
+    with _draft_guard(f"preview:{draft_id}"):
+        result = execute_workflow_in_container(
+            workflow,
+            container=container,
+            workflow_id=str(workflow["id"]),
+            timeout_seconds=timeout_seconds,
+            runner=runner,
+            temp_prefix="teachonce-preview",
+        )
+    if result.status == "timeout":
+        return PreviewResult(status="timeout", error_category="timeout")
+    if result.status != "ok" or result.returncode is None:
+        return PreviewResult(status="failed", error_category="other")
+    return _parse_preview_result(workflow, result.returncode, result.stdout, result.stderr)
 
 
 def execute_workflow_in_container(

@@ -576,6 +576,17 @@ def test_sheets_end_to_end_draft_to_trial_and_live_validation():
         expected_sheets_credential_id="sheets-cred",
     )
 
+    # Preview path: the same compiled workflow, cut before the append.
+    preview = prepare_trial_workflow(trial_configured, workflow_id=trial_workflow_id(), preview=True)
+    validate_trial_workflow(
+        preview,
+        spreadsheet="sheets",
+        expected_gmail_credential_id="gmail-cred",
+        expected_sheets_credential_id="sheets-cred",
+        preview=True,
+    )
+    assert sorted(n["type"].split(".")[1] for n in preview["nodes"]) == ["gmail", "manualTrigger", "set"]
+
     # Real run path: build_run_workflow -> prepare_live_workflow -> validate_live_workflow
     run_wf = drafting.build_run_workflow(ready, confirmation=confirmation, setup=setup, dependencies=deps)
     live_prepared = prepare_live_workflow(run_wf, workflow_id=live_workflow_id())

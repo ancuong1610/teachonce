@@ -32,6 +32,7 @@ import {
   type FormErrors,
   type FormValues,
 } from "./QuestionsForm";
+import { PreviewSection } from "./PreviewSection";
 import { RunItSection } from "./RunItSection";
 import type { RunRecord } from "./runsApi";
 import { ScheduleSection } from "./ScheduleSection";
@@ -46,8 +47,6 @@ const REPLACE_BANNER = "Your current workflow stays as it is until you approve t
 
 const TRY_IT_SENTENCE_EXCEL =
   "This reads up to 5 emails and adds rows to your test Excel file. It does not send email or change your inbox.";
-const TRY_IT_SENTENCE_SHEETS =
-  "This reads up to 5 emails and adds rows to your test Google Sheet. It does not send email or change your inbox.";
 
 const APP_NAME = { gmail: "Gmail", excel: "Excel", sheets: "Google Sheets" } as const;
 
@@ -518,6 +517,16 @@ export function DraftScreen() {
 
   const tryIt = () => void run(() => startTrial(draft.draftId, draft.revision));
   const reject = () => void run(() => decide(draft.draftId, draft.revision, "reject"));
+  /* "No" at the preview: start the change message for the person to finish. */
+  const pointAtWrong = (column: string | null) => {
+    setChangeMessage(column ? `The "${column}" column is wrong: ` : "It reads the wrong emails: ");
+    setChangeError(null);
+    requestAnimationFrame(() => {
+      const box = changeInputRef.current;
+      box?.focus();
+      box?.setSelectionRange(box.value.length, box.value.length);
+    });
+  };
   const approve = () => {
     /* Only a test that worked can be approved, whatever the server allows. */
     if (draft.status !== "tested" || !trialOk) return;
@@ -739,14 +748,23 @@ export function DraftScreen() {
               <span>{draft.error.message}</span>
             </p>
           )}
-          {(draft.status === "ready" || !trialOk) && (
+          {(draft.status === "ready" || !trialOk) && isSheets && (
+            <PreviewSection
+              key={`${draft.draftId}:${draft.revision}:${draft.status}`}
+              draftId={draft.draftId}
+              revision={draft.revision}
+              busy={busy}
+              onTry={tryIt}
+              onReject={reject}
+              onWrong={pointAtWrong}
+            />
+          )}
+          {(draft.status === "ready" || !trialOk) && !isSheets && (
             <Surface padding="lg" className={styles.card}>
               <h2 id="try-h" className={styles.h2}>
                 {draft.status === "ready" ? "Try it" : "Try again"}
               </h2>
-              <p className={styles.body}>
-                {isSheets ? TRY_IT_SENTENCE_SHEETS : TRY_IT_SENTENCE_EXCEL}
-              </p>
+              <p className={styles.body}>{TRY_IT_SENTENCE_EXCEL}</p>
               <div className={styles.actions}>
                 <Button variant="primary" size="lg" icon="flask" disabled={busy} onClick={tryIt}>
                   {draft.status === "ready" ? "Try it" : "Try again"}

@@ -6,7 +6,7 @@ from functools import lru_cache
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Response
 from gridfs.errors import NoFile
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pymongo import MongoClient, ReturnDocument
@@ -17,6 +17,7 @@ from app.draft_provider import (
     DraftProviderError,
     DraftResult,
     ProviderNotConfiguredError,
+    PreviewUnavailableError,
     ProviderTrialResult,
     TrialNotConfiguredError,
     get_draft_provider,
@@ -81,6 +82,10 @@ class AnswersRequest(StrictRequest):
 class TrialRequest(StrictRequest):
     revision: int = Field(ge=1)
     confirmed: Literal[True]
+
+
+class PreviewRequest(StrictRequest):
+    revision: int = Field(ge=1)
 
 
 class DecisionRequest(StrictRequest):
@@ -823,6 +828,36 @@ def start_trial(draft_id: str, body: TrialRequest, background_tasks: BackgroundT
         "revision": updated["revision"],
         "status": updated["status"],
     }
+
+
+@router.post("/drafts/{draft_id}/preview")
+def preview_trial(draft_id: str, body: PreviewRequest, response: Response):
+    """Show one real email and the row it would add. Writes and stores none of it.
+
+    Like a trial, it leaves an inactive workflow (no email content) in n8n.
+    """
+    collection = drafts_collection()
+    doc = _get_draft_or_404(collection, draft_id)
+    if doc["revision"] != body.revision:
+        raise HTTPException(409, STALE_REVISION_DETAIL)
+    if doc["status"] not in TRIAL_ALLOWED_STATUSES or not isinstance(doc.get("state"), dict):
+        raise HTTPException(409, WRONG_STATE_DETAIL)
+    _refuse_if_outdated(collection, doc)
+    try:
+        preview = get_draft_provider().preview_trial(doc["state"])
+    except PreviewUnavailableError:
+        raise HTTPException(409, {"code": "preview_unavailable"}) from None
+    except TrialNotConfiguredError:
+        raise HTTPException(409, {"code": TRIAL_NOT_CONFIGURED_CODE}) from None
+    except Exception as exc:
+        # The type only: the message could quote the email that was read.
+        logger.error("Draft preview failed: draft_id=%s error_type=%s", draft_id, type(exc).__name__)
+        raise HTTPException(502, {"code": "preview_failed"}) from None
+    if preview.status != "succeeded":
+        code = "reconnect" if preview.error_category == "auth_expired" else "preview_failed"
+        raise HTTPException(502, {"code": code})
+    response.headers["Cache-Control"] = "no-store"
+    return {"emailCount": preview.email_count, "email": preview.email, "columns": preview.columns}
 
 
 def _claim_old_draft(collection: Any, old_draft_id: str, new_draft_id: str) -> bool:
