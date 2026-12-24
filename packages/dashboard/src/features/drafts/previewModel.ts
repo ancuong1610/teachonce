@@ -32,7 +32,7 @@ export function toBlocks(preview: Preview): { fields: EmailField[]; cells: RowCe
     // The time is shown as the cell has it, so the two can never disagree (time zones).
     value:
       field === "internalDate"
-        ? (cells.find((_, i) => columns[i].source === field)?.value ?? readable(value))
+        ? (cells.find((_, i) => columns[i].source === field)?.value || readable(value))
         : value,
     marks: cells.flatMap((cell, i) => (cell.mark !== null && columns[i].source === field ? [cell.mark] : [])),
   }));
