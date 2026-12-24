@@ -385,6 +385,10 @@ export function DraftScreen() {
 
   const recording = recordingOfDraft(draftId);
   const toLibrary = useCallback(() => navigate("/library", { state: { list: true } }), [navigate]);
+  const recordAgain = useCallback(
+    () => navigate("/library", { state: { list: true, openNew: true } }),
+    [navigate],
+  );
   const startAgain = useCallback(() => {
     if (!recording) return;
     forgetRecording(recording);
@@ -599,7 +603,7 @@ export function DraftScreen() {
 
       {draft.status === "failed" && (
         <Surface padding="lg" className={`${styles.card} ${styles.failed}`}>
-          <h2 className={styles.h2}>What happened</h2>
+          <h2 className={styles.h2}>{draft.error?.code === "task_not_supported" ? "One more thing is needed" : "What happened"}</h2>
           <p className={styles.failedText}>
             {draft.error?.message || "TeachOnce could not finish. Nothing was switched on."}
           </p>
@@ -633,12 +637,19 @@ export function DraftScreen() {
               </>
             ) : (
               <>
-                {recording && (
-                  <Button variant="primary" size="lg" onClick={startAgain}>
-                    Start again
+                {/* Running the same recording again would be refused again. */}
+                {draft.error?.code === "task_not_supported" || draft.error?.code === "record_again" ? (
+                  <Button variant="primary" size="lg" onClick={recordAgain}>
+                    Record again
                   </Button>
+                ) : (
+                  recording && (
+                    <Button variant="primary" size="lg" onClick={startAgain}>
+                      Start again
+                    </Button>
+                  )
                 )}
-                <Button size="lg" variant={recording ? "secondary" : "primary"} onClick={toLibrary}>
+                <Button size="lg" variant="secondary" onClick={toLibrary}>
                   Go to library
                 </Button>
               </>

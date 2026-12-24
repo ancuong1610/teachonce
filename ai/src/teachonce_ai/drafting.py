@@ -302,15 +302,15 @@ def _unsupported_message(reason: str, task: str) -> str:
             f"invoice email in Gmail, then click a cell in your sheet in {sheet}. Buttons "
             "on the TeachOnce recording bar do not count."
         )
-    missing = {
-        "missing_sheet": f"{sheet}",
-        "missing_gmail": "Gmail",
-        "missing_both": f"Gmail or {sheet}",
+    seen, missing = {
+        "missing_sheet": ("you working in Gmail", f"your sheet in {sheet}"),
+        "missing_gmail": (f"your sheet in {sheet}", "the invoice email in Gmail"),
+        "missing_both": ("your clicks", "Gmail or your sheet"),
     }[reason]
     return (
-        f"TeachOnce could not tell what to do, because this recording did not open {missing}. "
-        f"Record again: open an invoice email in Gmail, then open your sheet in {sheet}, "
-        "and write in the task description what to copy."
+        f"Almost there. TeachOnce saw {seen}, but it did not see {missing}, so it cannot tell "
+        f"what to do yet. Next: record again, open an invoice email in Gmail, then open your sheet and click "
+        "the cell where it belongs."
     )
 
 
