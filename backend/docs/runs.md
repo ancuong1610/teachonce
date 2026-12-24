@@ -29,6 +29,8 @@ is refused with `409` and `detail: {code: "draft_outdated", message: "..."}`
 before executor setup or reserving a run. Its approval, revision and existing
 history are unchanged. Re-record the task for the current setup. With live
 execution disabled, the existing `run_not_configured` response still applies.
+For a scheduled firing, the scheduler records a `run_skipped` history entry
+with a fixed outdated-draft reason, advances the schedule and holds no run lease.
 Storage problems keep a plain text `503` detail. IDs use the API's
 32-character lowercase hexadecimal format.
 

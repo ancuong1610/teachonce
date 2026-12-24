@@ -202,6 +202,12 @@ def _fire(collection, schedule: dict, started_at: datetime, now: datetime, stop:
         reason = None
         if error.status_code == 409 and error.detail == runs.ACTIVE_RUN:
             reason = "a previous run is still active or needs review"
+        elif (
+            error.status_code == 409
+            and isinstance(error.detail, dict)
+            and error.detail.get("code") == runs.OUTDATED_CODE
+        ):
+            reason = "the approved draft is outdated"
         elif error.status_code == 503 and error.detail == runs.SETUP_ERROR_DETAIL:
             reason = "live runs are not set up yet"
         if reason is not None:

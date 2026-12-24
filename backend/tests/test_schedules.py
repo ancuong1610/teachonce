@@ -223,6 +223,32 @@ def test_missing_executor_skips_firing_and_records_skipped_run(env, monkeypatch)
     assert history.rows[0]["nextRunAt"] > schedules._millis(DUE)
 
 
+def test_outdated_draft_skips_firing_and_records_skipped_run(env, monkeypatch):
+    client, old, _, history, run_history = env
+    assert client.put(_path(), json=CONFIG).status_code == 200
+    draft_before = deepcopy(old)
+    factory = Mock()
+    check = Mock(return_value="private preflight detail")
+    monkeypatch.setattr(runs, "get_run_runner", factory)
+    monkeypatch.setattr(runs, "_outdated_reason", check)
+    monkeypatch.setattr(runs, "_draft_notice_recipient", lambda _: None)
+
+    schedules._poll(history, NOW, DUE, Event(), _inline)
+
+    check.assert_called_once_with(old["state"])
+    factory.assert_not_called()
+    assert len(run_history.rows) == 1
+    skipped = run_history.rows[0]
+    assert skipped["draftId"] == OLD and skipped["revision"] == REVISION
+    assert skipped["trigger"] == "schedule" and skipped["status"] == "failed"
+    assert skipped["errorCode"] == "run_skipped"
+    assert skipped["errorMessage"] == "This run was skipped because the approved draft is outdated."
+    assert not skipped["leaseHeld"] and not skipped["executionStarted"]
+    assert skipped["counts"] is None
+    assert history.rows[0]["nextRunAt"] == schedules._millis(DUE + timedelta(days=1))
+    assert old == draft_before
+
+
 def test_schedule_change_after_reservation_stops_dispatch(env, monkeypatch):
     client, _, _, history, run_history = env
     client.put(_path(), json=CONFIG)
