@@ -274,13 +274,32 @@ chrome.storage.onChanged?.addListener((changes, area) => {
   }
 });
 
+/* A tab opened before the extension was loaded has no toolbar yet, and some
+   pages never allow one: say so on the icon instead of doing nothing. */
+async function showToolbar(tabId: number): Promise<void> {
+  const show = () =>
+    chrome.tabs.sendMessage(tabId, { type: "TEACHONCE_SHOW_TOOLBAR" }, { frameId: 0 });
+  try {
+    await show().catch(async () => {
+      const files = chrome.runtime.getManifest().content_scripts?.[0]?.js ?? [];
+      await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files });
+      await new Promise((done) => setTimeout(done, 300));
+      await show();
+    });
+    await chrome.action.setBadgeText({ tabId, text: "" });
+  } catch {
+    await chrome.action.setBadgeText({ tabId, text: "!" }).catch(() => undefined);
+    await chrome.action
+      .setTitle({ tabId, title: "TeachOnce cannot work on this page. Try another page." })
+      .catch(() => undefined);
+  }
+}
+
 chrome.action?.onClicked.addListener((tab) => {
   const url = tab.url ?? "";
   const recordable = /^https?:/.test(url) && !url.startsWith(`${DASHBOARD_ORIGIN}/`);
   if (recordable && tab.id !== undefined) {
-    void chrome.tabs
-      .sendMessage(tab.id, { type: "TEACHONCE_SHOW_TOOLBAR" }, { frameId: 0 })
-      .catch(() => undefined);
+    void showToolbar(tab.id);
     return;
   }
   void chrome.sidePanel?.open({ windowId: tab.windowId }).catch(() => undefined);

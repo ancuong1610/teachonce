@@ -459,8 +459,8 @@ export function Overlay() {
      it was put on each site. Logged as a deviation in docs/handover.md. */
   /* A recording always shows the bar; afterwards it is a notch again. */
   useEffect(() => {
-    if (live) setOpen(false);
-  }, [live]);
+    if (live && open) setOpen(false);
+  }, [live, open]);
   const hidden = !live && !open && !counting;
 
   // Trigger a short slide-up animation when returning from hidden.

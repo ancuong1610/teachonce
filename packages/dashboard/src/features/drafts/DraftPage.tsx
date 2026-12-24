@@ -36,7 +36,7 @@ export function DraftPage({ title, progress, tabs, mark, announce, focusKey, chi
     <div className={styles.page}>
       <div className={styles.column}>
         <header className={styles.head}>
-          <Link to="/library" className={styles.backLink}>
+          <Link to="/library" state={{ list: true }} className={styles.backLink}>
             <Icon name="arrow-left" size={14} /> All workflows
           </Link>
           <div className={styles.titleRow}>

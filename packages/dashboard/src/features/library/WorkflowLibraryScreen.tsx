@@ -130,6 +130,8 @@ export function WorkflowLibraryScreen() {
   const navigate = useNavigate();
   const onIndex = pathname === "/library";
   const arrivedId = (state as { arrived?: string } | null)?.arrived ?? null;
+  /* Set when someone pressed "Go to library", so nothing is reopened for them. */
+  const askedForList = Boolean((state as { list?: boolean } | null)?.list);
   /* The recorder opens /library?recording=<id> once a recording has been sent,
      or ?draft=<id> when a draft already exists. */
   const [params, setParams] = useSearchParams();
@@ -145,6 +147,8 @@ export function WorkflowLibraryScreen() {
   const [refreshError, setRefreshError] = useState(false);
   const [query, setQuery] = useState("");
   const [metaById, setMetaById] = useState<Record<string, ApprovedMeta>>({});
+  /* Bumped when the open workflow ran or was rescheduled. */
+  const [metaTick, setMetaTick] = useState(0);
 
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
@@ -279,7 +283,10 @@ export function WorkflowLibraryScreen() {
 
   /* The open workflow says when it changed, so its row stays true. */
   useEffect(() => {
-    const refresh = () => void loadList(false);
+    const refresh = () => {
+      setMetaTick((t) => t + 1);
+      void loadList(false);
+    };
     window.addEventListener("teachonce:drafts-changed", refresh);
     return () => window.removeEventListener("teachonce:drafts-changed", refresh);
   }, [loadList]);
@@ -329,7 +336,7 @@ export function WorkflowLibraryScreen() {
     return () => {
       cancelled = true;
     };
-  }, [approvedKey]);
+  }, [approvedKey, metaTick]);
 
   useFocusTrap(modalRef, creating);
 
@@ -391,8 +398,8 @@ export function WorkflowLibraryScreen() {
     try {
       await decide(item.draftId, item.revision, "reject");
       setConfirmRemoveId(null);
-      if (item.draftId === openId) navigate("/library", { replace: true });
       await loadList(false);
+      if (item.draftId === openId) navigate("/library", { replace: true });
     } catch (err) {
       const changed = err instanceof ApiError && err.status === 409;
       setRemoveError(
@@ -426,10 +433,10 @@ export function WorkflowLibraryScreen() {
   /* A wide screen never shows an empty right side. */
   const firstId = (waitingItems[0] ?? items[0])?.draftId;
   useEffect(() => {
-    if (!onIndex || draftParam || recordingParam || view !== "ready" || !firstId) return;
+    if (!onIndex || askedForList || draftParam || recordingParam || view !== "ready" || !firstId) return;
     if (!window.matchMedia(WIDE).matches) return;
     navigate(`/drafts/${encodeURIComponent(firstId)}`, { replace: true });
-  }, [onIndex, draftParam, recordingParam, view, firstId, navigate]);
+  }, [onIndex, askedForList, draftParam, recordingParam, view, firstId, navigate]);
 
   const openStatus = items.find((i) => i.draftId === openId)?.status;
   /* One title per page: the open workflow owns it when there is one. */

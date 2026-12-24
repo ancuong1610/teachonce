@@ -64,7 +64,11 @@ const REACHED: Partial<Record<Draft["status"], number>> = {
 const answersKey = (draftId: string) => `teachonce:answers:${draftId}`;
 
 function rememberAnswers(draftId: string, answers: [string, string][]): void {
-  sessionStorage.setItem(answersKey(draftId), JSON.stringify(answers));
+  try {
+    sessionStorage.setItem(answersKey(draftId), JSON.stringify(answers));
+  } catch {
+    /* Full or blocked storage must not stop the answers being sent. */
+  }
 }
 
 function readAnswers(draftId: string): [string, string][] {
@@ -299,6 +303,7 @@ export function DraftScreen() {
     setActiveRunId(null);
     setNeedsReviewRun(null);
     setSwitchUnfinished(false);
+    checkedSwitchRef.current = null;
   }, [draftId]);
 
   const bumpRuns = useCallback(() => setRunsRefreshKey((k) => k + 1), []);
@@ -362,10 +367,15 @@ export function DraftScreen() {
     if (changed) window.dispatchEvent(new Event("teachonce:drafts-changed"));
   }, [changed]);
 
+  /* A run that started or ended changes the row too. */
+  useEffect(() => {
+    window.dispatchEvent(new Event("teachonce:drafts-changed"));
+  }, [runsRefreshKey, activeRunId]);
+
   useEffect(() => setPicked(null), [draftId, currentDraft?.status]);
 
   const recording = recordingOfDraft(draftId);
-  const toLibrary = useCallback(() => navigate("/library"), [navigate]);
+  const toLibrary = useCallback(() => navigate("/library", { state: { list: true } }), [navigate]);
   const startAgain = useCallback(() => {
     if (!recording) return;
     forgetRecording(recording);
