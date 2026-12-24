@@ -316,6 +316,8 @@ export function Overlay() {
      having opened it on this page. */
   const [open, setOpen] = useState(false);
   const [revealing, setRevealing] = useState(false);
+  /* A new workflow is waiting to be recorded: point at Record. */
+  const [wanted, setWanted] = useState(false);
   const prevHiddenRef = useRef(true);
 
   const flashConfirm = useCallback(
@@ -463,6 +465,10 @@ export function Overlay() {
       switch (msg.type) {
         case "TEACHONCE_SHOW_TOOLBAR":
           setOpen(true);
+          void chrome.storage.local.get(PENDING_WORKFLOW_KEY).then((v) => {
+            const at = (v[PENDING_WORKFLOW_KEY] as { at?: number } | undefined)?.at ?? 0;
+            setWanted(Date.now() - at < 10 * 60_000);
+          });
           break;
         case "TEACHONCE_START":
           start(msg.workflowName);
@@ -962,6 +968,7 @@ export function Overlay() {
             <button
               type="button"
               className="to-toggle"
+              data-wanted={(wanted && !live) || undefined}
               data-live={live || undefined}
               onClick={live ? () => void stop() : () => void startWithCountdown()}
               disabled={counting}

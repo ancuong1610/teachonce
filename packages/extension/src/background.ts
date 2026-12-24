@@ -295,6 +295,17 @@ async function showToolbar(tabId: number): Promise<void> {
   }
 }
 
+/* The page where a new task starts, with the toolbar already showing. */
+async function openStartPage(url: string): Promise<void> {
+  const tab = await chrome.tabs.create({ url });
+  const loaded = (tabId: number, change: { status?: string }) => {
+    if (tabId !== tab.id || change.status !== "complete") return;
+    chrome.tabs.onUpdated.removeListener(loaded);
+    void showToolbar(tabId);
+  };
+  chrome.tabs.onUpdated.addListener(loaded);
+}
+
 chrome.action?.onClicked.addListener((tab) => {
   const url = tab.url ?? "";
   const recordable = /^https?:/.test(url) && !url.startsWith(`${DASHBOARD_ORIGIN}/`);
@@ -1059,6 +1070,15 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
         .then(() => startRecording((msg as { workflowName?: string }).workflowName))
         .then(sendResponse, (e: unknown) => sendResponse({ ok: false, error: errorMessage(e) }));
       return true;
+    }
+
+    case "TEACHONCE_OPEN_START": {
+      const { url } = msg as { url?: string };
+      /* Only our own library may ask, and only for a web page. */
+      if (sender.tab?.url?.startsWith(`${DASHBOARD_ORIGIN}/`) && /^https?:\/\//i.test(url ?? "")) {
+        void openStartPage(url!).catch(() => undefined);
+      }
+      return false;
     }
 
     case "TEACHONCE_OPEN_PANEL": {

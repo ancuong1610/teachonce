@@ -38,12 +38,13 @@ type ViewState = "loading" | "ready" | "error" | "hidden";
 export interface ScheduleSectionProps {
   /** Set when "Set time" was pressed elsewhere: bring the time into view. */
   ask?: number;
+  onAsked?: () => void;
   draftId: string;
   revision: number;
   onConflict?: () => void;
 }
 
-export function ScheduleSection({ draftId, revision, onConflict, ask }: ScheduleSectionProps) {
+export function ScheduleSection({ draftId, revision, onConflict, ask, onAsked }: ScheduleSectionProps) {
   const timeId = useId();
   const timezone = browserTimezone();
 
@@ -99,6 +100,7 @@ export function ScheduleSection({ draftId, revision, onConflict, ask }: Schedule
     const input = document.getElementById(timeId);
     input?.scrollIntoView?.({ block: "center" });
     input?.focus();
+    onAsked?.();
   }, [ask, view, timeId]);
 
   const isDirty = enabled !== savedEnabled || (time || DEFAULT_TIME) !== savedTime;
