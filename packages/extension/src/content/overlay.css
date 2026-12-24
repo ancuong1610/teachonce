@@ -912,10 +912,14 @@
   left: auto;
 }
 
-[data-tour-target] {
-  outline: 3px solid var(--ink);
-  outline-offset: 3px;
-  box-shadow: 0 0 0 9px rgba(255, 196, 0, 0.55);
+.to-tour-ring {
+  position: fixed;
+  z-index: 2147483647;
+  box-sizing: border-box;
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  box-shadow: 0 0 0 3px rgba(255, 196, 0, 0.75);
+  pointer-events: none;
 }
 
 .to-bar [data-tour-target]:disabled {

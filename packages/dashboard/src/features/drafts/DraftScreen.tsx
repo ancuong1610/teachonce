@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 
 import { Icon, type IconName } from "@teachonce/shared";
 
@@ -275,6 +275,10 @@ function ChangeSection({ message, error, busy, onChange, onSubmit, inputRef }: C
 export function DraftScreen() {
   const { draftId = "" } = useParams();
   const navigate = useNavigate();
+  /* What a row in the list was pressed for, and when. */
+  const asked = useLocation().state as { want?: "run" | "schedule"; at?: number } | null;
+  const runAsk = asked?.want === "run" ? asked.at : undefined;
+  const scheduleAsk = asked?.want === "schedule" ? asked.at : undefined;
   const { view, lostContact, notice, busy, reload, run } = useDraft(draftId);
 
   /* Answers live here, not in the form, so they survive every change of state
@@ -372,7 +376,7 @@ export function DraftScreen() {
     window.dispatchEvent(new Event("teachonce:drafts-changed"));
   }, [runsRefreshKey, activeRunId]);
 
-  useEffect(() => setPicked(null), [draftId, currentDraft?.status]);
+  useEffect(() => setPicked(null), [draftId, currentDraft?.status, runAsk, scheduleAsk]);
 
   const recording = recordingOfDraft(draftId);
   const toLibrary = useCallback(() => navigate("/library", { state: { list: true } }), [navigate]);
@@ -798,6 +802,7 @@ export function DraftScreen() {
           {!switchUnfinished && (
             <>
               <RunItSection
+                ask={runAsk}
                 draftId={draft.draftId}
                 revision={draft.revision}
                 spreadsheetApp={isSheets ? "sheets" : "excel"}
@@ -809,6 +814,7 @@ export function DraftScreen() {
                 onConflict={handleConflictReload}
               />
               <ScheduleSection
+                ask={scheduleAsk}
                 draftId={draft.draftId}
                 revision={draft.revision}
                 onConflict={handleConflictReload}

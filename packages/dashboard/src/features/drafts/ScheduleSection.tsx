@@ -36,12 +36,14 @@ function formatNextRun(iso: string): string {
 type ViewState = "loading" | "ready" | "error" | "hidden";
 
 export interface ScheduleSectionProps {
+  /** Set when "Set time" was pressed elsewhere: bring the time into view. */
+  ask?: number;
   draftId: string;
   revision: number;
   onConflict?: () => void;
 }
 
-export function ScheduleSection({ draftId, revision, onConflict }: ScheduleSectionProps) {
+export function ScheduleSection({ draftId, revision, onConflict, ask }: ScheduleSectionProps) {
   const timeId = useId();
   const timezone = browserTimezone();
 
@@ -91,6 +93,13 @@ export function ScheduleSection({ draftId, revision, onConflict }: ScheduleSecti
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (!ask || view !== "ready") return;
+    const input = document.getElementById(timeId);
+    input?.scrollIntoView?.({ block: "center" });
+    input?.focus();
+  }, [ask, view, timeId]);
 
   const isDirty = enabled !== savedEnabled || (time || DEFAULT_TIME) !== savedTime;
 

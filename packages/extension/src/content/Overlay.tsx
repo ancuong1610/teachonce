@@ -189,7 +189,12 @@ const tellPanel = (type: "TEACHONCE_OPEN_PANEL" | "TEACHONCE_CLOSE_PANEL") =>
 /** Three short lines, each beside what it talks about, until finished or skipped once. */
 function TourCard() {
   const [page, setPage] = useState<number | null>(null);
-  const [place, setPlace] = useState<{ left: number; top: number; arrow: number } | null>(null);
+  const [place, setPlace] = useState<{
+    left: number;
+    top: number;
+    arrow: number;
+    ring: { left: number; top: number; width: number; height: number };
+  } | null>(null);
   const card = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -210,7 +215,9 @@ function TourCard() {
     targets.forEach((el) => el.setAttribute("data-tour-target", ""));
     const measure = () => {
       const rects = targets.map((el) => el.getBoundingClientRect());
-      const middle = (Math.min(...rects.map((r) => r.left)) + Math.max(...rects.map((r) => r.right))) / 2;
+      const first = Math.min(...rects.map((r) => r.left));
+      const end = Math.max(...rects.map((r) => r.right));
+      const middle = (first + end) / 2;
       const left = Math.max(12, Math.min(middle - 150, window.innerWidth - 312));
       /* Under the whole toolbar, so the card never hides behind it. */
       const bar = targets[0].closest(".to-bar")?.getBoundingClientRect().bottom ?? 0;
@@ -218,7 +225,11 @@ function TourCard() {
       const height = card.current?.offsetHeight ?? 0;
       const fits = below + height < window.innerHeight;
       const top = fits ? below : Math.min(...rects.map((r) => r.top)) - height - 16;
-      setPlace({ left, top, arrow: fits ? middle - left : -100 });
+      /* One frame around the step's buttons, so two never run into each other. */
+      const high = Math.min(...rects.map((r) => r.top));
+      const low = Math.max(...rects.map((r) => r.bottom));
+      const ring = { left: first - 2, top: high - 2, width: end - first + 4, height: low - high + 4 };
+      setPlace({ left, top, arrow: fits ? middle - left : -100, ring });
     };
     measure();
     /* Again once the toolbar has slid in, and after it was moved. */
@@ -253,6 +264,8 @@ function TourCard() {
     setPage(page + 1);
   };
   return (
+    <>
+    {place && <div className="to-tour-ring" style={place.ring} aria-hidden="true" />}
     <section
       ref={card}
       className="to-tour"
@@ -279,6 +292,7 @@ function TourCard() {
         </button>
       </div>
     </section>
+    </>
   );
 }
 
@@ -833,8 +847,6 @@ export function Overlay() {
         {announcement}
       </span>
 
-      {open && !live && !counting && <TourCard />}
-
       {!counting && (hidden ? (
         <button
           type="button"
@@ -973,6 +985,9 @@ export function Overlay() {
           </div>
         </div>
       ))}
+
+      {/* After the toolbar, so its frame is drawn on top of it. */}
+      {open && !live && !counting && <TourCard />}
     </>
   );
 }

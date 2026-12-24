@@ -109,6 +109,25 @@ interface ApprovedMeta {
 /* Wide enough to show the list and one workflow side by side. */
 const WIDE = "(min-width: 900px)";
 
+const WIDTH_KEY = "teachonce:list-width";
+const MIN_WIDTH = 260;
+const MAX_WIDTH = 560;
+const clampWidth = (w: number) => Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(w)));
+
+/* The list's width and whether it is put away, kept for next time. */
+function useListSize() {
+  const [width, setWidth] = useState(() =>
+    clampWidth(Number(localStorage.getItem(WIDTH_KEY)) || 340),
+  );
+  const [collapsed, setCollapsed] = useState(false);
+  const resize = (next: number) => {
+    const w = clampWidth(next);
+    setWidth(w);
+    localStorage.setItem(WIDTH_KEY, String(w));
+  };
+  return { width, resize, collapsed, setCollapsed };
+}
+
 /* How long a draft the recorder just sent gets to show up in the list. */
 const LOOK_FOR_MS = 30_000;
 
@@ -128,6 +147,7 @@ export function WorkflowLibraryScreen() {
   const { draftId: openId } = useParams();
   const { pathname, state } = useLocation();
   const navigate = useNavigate();
+  const list = useListSize();
   const onIndex = pathname === "/library";
   const arrivedId = (state as { arrived?: string } | null)?.arrived ?? null;
   /* Set when someone pressed "Go to library", so nothing is reopened for them. */
@@ -392,6 +412,11 @@ export function WorkflowLibraryScreen() {
     }, 1200);
   }
 
+  /* A row's button opens the workflow and says what it was pressed for. */
+  function openFor(id: string, want: "run" | "schedule") {
+    navigate(`/drafts/${encodeURIComponent(id)}`, { state: { want, at: Date.now() } });
+  }
+
   async function confirmRemove(item: DraftListItem) {
     setRemovingId(item.draftId);
     setRemoveError(null);
@@ -443,7 +468,12 @@ export function WorkflowLibraryScreen() {
   const Title = onIndex ? "h1" : "h2";
 
   return (
-    <div className={styles.split} data-detail={onIndex ? undefined : ""}>
+    <div
+      className={styles.split}
+      data-detail={onIndex ? undefined : ""}
+      data-collapsed={list.collapsed ? "" : undefined}
+      style={{ ["--list-width" as string]: `${list.width}px` }}
+    >
       <div className={styles.page}>
       <div className={styles.column}>
         <header className={styles.header}>
@@ -700,6 +730,29 @@ export function WorkflowLibraryScreen() {
                         </dl>
                       )}
 
+                      {!confirming && item.status !== "drafting" && item.status !== "testing" && (
+                        <div className={styles.cardActions}>
+                          <Button
+                            variant="secondary"
+                            icon="play"
+                            aria-label={item.status === "approved" ? `Run ${title}` : `Continue with ${title}`}
+                            onClick={() => openFor(item.draftId, "run")}
+                          >
+                            {item.status === "approved" ? "Run" : "Continue"}
+                          </Button>
+                          {item.status === "approved" && (
+                            <Button
+                              variant="ghost"
+                              icon="clock"
+                              aria-label={`Set a daily time for ${title}`}
+                              onClick={() => openFor(item.draftId, "schedule")}
+                            >
+                              Set time
+                            </Button>
+                          )}
+                        </div>
+                      )}
+
                       {confirming ? (
                         <div className={styles.confirmBox} role="region" aria-label={`Remove ${title}`}>
                           <p className={styles.confirmText}>Remove “{title}” from your library?</p>
@@ -752,6 +805,50 @@ export function WorkflowLibraryScreen() {
         {view === "ready" && openStatus !== "approved" && <ConnectionsSection />}
       </div>
       </div>
+
+      {list.collapsed ? (
+        <button
+          type="button"
+          className={styles.openList}
+          aria-label="Show your workflows"
+          onClick={() => list.setCollapsed(false)}
+        >
+          <Icon name="chevron-right" size={16} />
+        </button>
+      ) : (
+        <div className={styles.divider}>
+          <div
+            className={styles.dragger}
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize the workflow list"
+            aria-valuenow={list.width}
+            aria-valuemin={MIN_WIDTH}
+            aria-valuemax={MAX_WIDTH}
+            tabIndex={0}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.currentTarget.setPointerCapture(e.pointerId);
+            }}
+            onPointerMove={(e) => {
+              if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+              list.resize(e.clientX - e.currentTarget.parentElement!.parentElement!.getBoundingClientRect().left);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowLeft") list.resize(list.width - 16);
+              if (e.key === "ArrowRight") list.resize(list.width + 16);
+            }}
+          />
+          <button
+            type="button"
+            className={styles.closeList}
+            aria-label="Hide your workflows"
+            onClick={() => list.setCollapsed(true)}
+          >
+            <Icon name="chevron-left" size={16} />
+          </button>
+        </div>
+      )}
 
       <div className={styles.detail} data-pane="detail">
         <Outlet />
