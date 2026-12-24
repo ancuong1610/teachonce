@@ -1254,6 +1254,12 @@ async function runAndScheduleFlow(browser, be) {
   assert.ok(await page.locator('[data-pane=detail]').getByText("Set up, not tried yet").isVisible());
   await noJargon(page);
   await shot(page, "run-1-approved-idle");
+  /* The row's Run button asks before anything runs. */
+  await page.getByRole("button", { name: /^Run Read/ }).first().click();
+  await page.getByText("Run now for real?").waitFor();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("button", { name: "Hide your workflows" }).click();
+  await page.getByRole("button", { name: "Show your workflows" }).click();
 
   // Schedule: off by default, toggle on, change time, save, shows Next run.
   const toggle = page.getByRole("switch");
