@@ -942,12 +942,15 @@ function ReviewStepCard({
                 }}
                 onDragStart={(e) => {
                   e.dataTransfer.setData(CAPTURE_DRAG, cap.id);
-                  /* The ghost is the picture alone, never what sits beside it. */
-                  const img = e.currentTarget.querySelector("img");
-                  if (img) e.dataTransfer.setDragImage(img, img.width / 2, img.height / 2);
+                  /* The ghost is the picture and its black boxes: no number, no ×, no blank strip. */
+                  const box = e.currentTarget.querySelector("img")?.parentElement;
+                  if (box) e.dataTransfer.setDragImage(box, box.offsetWidth / 2, box.offsetHeight / 2);
                 }}
               >
                 <div className="sp__gridFrame">
+                  <span className="sp__gridNumber" aria-hidden="true">
+                    {ci + 1}
+                  </span>
                   <EvidenceThumbnail
                     src={cap.thumb}
                     redacted={maskCount > 0}
@@ -971,10 +974,6 @@ function ReviewStepCard({
                     <Icon name="close" size={14} />
                   </button>
                 </div>
-                <span className="sp__gridMeta">
-                  Picture {ci + 1}
-                  {maskCount > 0 ? ` · ${maskCount} hidden` : ""}
-                </span>
               </div>
             );
           })}
