@@ -15,9 +15,11 @@ import {
 } from "@teachonce/shared";
 
 import {
+  DASHBOARD_ORIGIN,
   PENDING_WORKFLOW_KEY,
   STATE_STORAGE_KEY,
   TOOLBAR_POSITION_KEY,
+  TOUR_SEEN_STORAGE_KEY,
 } from "../config";
 
 type ToolbarPos = { left: number; top: number };
@@ -170,6 +172,51 @@ async function grabShot(): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+const TOUR = [
+  ["Do your task once", "Press Record, then work the way you always do."],
+  ["Mark each part", "Press New step at each new part, and Stop at the end."],
+  ["Check, then send", "Black out anything private. Nothing is sent until you confirm."],
+] as const;
+
+/** Three short lines beside the toolbar, until finished or skipped once. */
+function TourCard() {
+  const [page, setPage] = useState<number | null>(null);
+  useEffect(() => {
+    void chrome.storage.local.get(TOUR_SEEN_STORAGE_KEY).then((store) => {
+      if (!store[TOUR_SEEN_STORAGE_KEY]) setPage(0);
+    });
+  }, []);
+  if (page === null) return null;
+  const [title, body] = TOUR[page];
+  const last = page === TOUR.length - 1;
+  const done = () => {
+    setPage(null);
+    void chrome.storage.local.set({ [TOUR_SEEN_STORAGE_KEY]: true });
+  };
+  return (
+    <section className="to-tour" aria-label="How TeachOnce works">
+      <p className="to-tour-count">
+        {page + 1} of {TOUR.length}
+      </p>
+      <h2>{title}</h2>
+      <p>{body}</p>
+      <div className="to-tour-actions">
+        <button type="button" onClick={done}>
+          Skip
+        </button>
+        {page > 0 && (
+          <button type="button" onClick={() => setPage(page - 1)}>
+            Back
+          </button>
+        )}
+        <button type="button" data-primary onClick={() => (last ? done() : setPage(page + 1))}>
+          {last ? "Got it" : "Next"}
+        </button>
+      </div>
+    </section>
+  );
 }
 
 export function Overlay() {
@@ -337,6 +384,9 @@ export function Overlay() {
   useEffect(() => {
     const handle = (msg: ExtensionMessage) => {
       switch (msg.type) {
+        case "TEACHONCE_SHOW_TOOLBAR":
+          setOpen(true);
+          break;
         case "TEACHONCE_START":
           start(msg.workflowName);
           break;
@@ -409,8 +459,8 @@ export function Overlay() {
      it was put on each site. Logged as a deviation in docs/handover.md. */
   /* A recording always shows the bar; afterwards it is a notch again. */
   useEffect(() => {
-    if (live) setOpen(false);
-  }, [live]);
+    if (live && open) setOpen(false);
+  }, [live, open]);
   const hidden = !live && !open && !counting;
 
   // Trigger a short slide-up animation when returning from hidden.
@@ -627,6 +677,9 @@ export function Overlay() {
           ? "Recording"
           : "Recorder ready";
 
+  /* TeachOnce's own pages keep the full view: no tab until a recording runs. */
+  if (hidden && window.location.origin === DASHBOARD_ORIGIN) return null;
+
   return (
     <>
       {counting && (
@@ -716,6 +769,8 @@ export function Overlay() {
       <span className="to-sr" aria-live="polite" aria-atomic="true">
         {announcement}
       </span>
+
+      {open && !live && !counting && <TourCard />}
 
       {!counting && (hidden ? (
         <button

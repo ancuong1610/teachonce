@@ -12,6 +12,8 @@ export interface DraftPageProps {
   title: string;
   /** Where it stands between Check, Try and Approve. */
   progress?: Progress | null;
+  /** The clickable parts of one workflow, in place of the progress line. */
+  tabs?: ReactNode;
   /** One short sentence for screen readers, read out when the state changes. */
   announce?: string;
   /** A picture of the state beside the title; the title says it in words. */
@@ -25,7 +27,7 @@ export interface DraftPageProps {
  * Frame shared by every state of the draft screens: one page title that takes
  * focus when the state changes, and a polite live region for the news.
  */
-export function DraftPage({ title, progress, mark, announce, focusKey, children }: DraftPageProps) {
+export function DraftPage({ title, progress, tabs, mark, announce, focusKey, children }: DraftPageProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     heading.current?.focus({ preventScroll: false });
@@ -34,7 +36,7 @@ export function DraftPage({ title, progress, mark, announce, focusKey, children 
     <div className={styles.page}>
       <div className={styles.column}>
         <header className={styles.head}>
-          <Link to="/library" className={styles.backLink}>
+          <Link to="/library" state={{ list: true }} className={styles.backLink}>
             <Icon name="arrow-left" size={14} /> All workflows
           </Link>
           <div className={styles.titleRow}>
@@ -47,7 +49,7 @@ export function DraftPage({ title, progress, mark, announce, focusKey, children 
               {title}
             </h1>
           </div>
-          {progress && <Stages {...progress} />}
+          {tabs ?? (progress && <Stages {...progress} />)}
         </header>
         <p role="status" aria-live="polite" className={styles.srOnly}>
           {announce ?? title}

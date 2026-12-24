@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import {
+  Link,
+  Outlet,
+  useLocation,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 
 import { Icon } from "@teachonce/shared";
 
@@ -8,7 +15,6 @@ import {
   CreateWorkflowSetup,
   Making,
   SearchInput,
-  Stages,
   StatusPill,
   Surface,
 } from "@/components/ui";
@@ -100,6 +106,9 @@ interface ApprovedMeta {
   lastRunLoaded?: boolean;
 }
 
+/* Wide enough to show the list and one workflow side by side. */
+const WIDE = "(min-width: 900px)";
+
 /* How long a draft the recorder just sent gets to show up in the list. */
 const LOOK_FOR_MS = 30_000;
 
@@ -116,6 +125,13 @@ function stepSummary(item: DraftListItem): string {
 }
 
 export function WorkflowLibraryScreen() {
+  const { draftId: openId } = useParams();
+  const { pathname, state } = useLocation();
+  const navigate = useNavigate();
+  const onIndex = pathname === "/library";
+  const arrivedId = (state as { arrived?: string } | null)?.arrived ?? null;
+  /* Set when someone pressed "Go to library", so nothing is reopened for them. */
+  const askedForList = Boolean((state as { list?: boolean } | null)?.list);
   /* The recorder opens /library?recording=<id> once a recording has been sent,
      or ?draft=<id> when a draft already exists. */
   const [params, setParams] = useSearchParams();
@@ -131,6 +147,8 @@ export function WorkflowLibraryScreen() {
   const [refreshError, setRefreshError] = useState(false);
   const [query, setQuery] = useState("");
   const [metaById, setMetaById] = useState<Record<string, ApprovedMeta>>({});
+  /* Bumped when the open workflow ran or was rescheduled. */
+  const [metaTick, setMetaTick] = useState(0);
 
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
@@ -247,14 +265,31 @@ export function WorkflowLibraryScreen() {
     };
   }, [looking, draftParam]);
 
+  /* The draft the recorder sent opens beside the list, with its questions. */
+  useEffect(() => {
+    if (!targetId) return;
+    navigate(`/drafts/${encodeURIComponent(targetId)}`, {
+      replace: true,
+      state: { arrived: targetId },
+    });
+  }, [targetId, navigate]);
+
   useEffect(() => {
     const card = cardRef.current;
-    if (!targetId || !card || scrolledToRef.current === targetId) return;
-    scrolledToRef.current = targetId;
-    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    card.focus({ preventScroll: true });
-    card.scrollIntoView({ block: "center", behavior: still ? "auto" : "smooth" });
-  }, [targetId]);
+    if (!arrivedId || !card || scrolledToRef.current === arrivedId) return;
+    scrolledToRef.current = arrivedId;
+    card.scrollIntoView({ block: "nearest" });
+  }, [arrivedId, items]);
+
+  /* The open workflow says when it changed, so its row stays true. */
+  useEffect(() => {
+    const refresh = () => {
+      setMetaTick((t) => t + 1);
+      void loadList(false);
+    };
+    window.addEventListener("teachonce:drafts-changed", refresh);
+    return () => window.removeEventListener("teachonce:drafts-changed", refresh);
+  }, [loadList]);
 
   const approvedKey = useMemo(
     () =>
@@ -301,7 +336,7 @@ export function WorkflowLibraryScreen() {
     return () => {
       cancelled = true;
     };
-  }, [approvedKey]);
+  }, [approvedKey, metaTick]);
 
   useFocusTrap(modalRef, creating);
 
@@ -363,8 +398,8 @@ export function WorkflowLibraryScreen() {
     try {
       await decide(item.draftId, item.revision, "reject");
       setConfirmRemoveId(null);
-      if (item.draftId === draftParam) setParams({}, { replace: true });
       await loadList(false);
+      if (item.draftId === openId) navigate("/library", { replace: true });
     } catch (err) {
       const changed = err instanceof ApiError && err.status === 409;
       setRemoveError(
@@ -387,21 +422,34 @@ export function WorkflowLibraryScreen() {
     if (!showSearch || !trimmedQuery) return items;
     return items.filter(
       (i) =>
-        i.draftId === draftParam ||
+        i.draftId === openId ||
         i.goal.toLowerCase().includes(trimmedQuery) ||
         i.steps.some((s) => s.label.toLowerCase().includes(trimmedQuery)),
     );
-  }, [items, showSearch, trimmedQuery, draftParam]);
+  }, [items, showSearch, trimmedQuery, openId]);
   const waitingItems = items.filter((i) => nextStep(i.status, i.trialResult?.status).needsYou);
   const waiting = waitingItems.length;
 
+  /* A wide screen never shows an empty right side. */
+  const firstId = (waitingItems[0] ?? items[0])?.draftId;
+  useEffect(() => {
+    if (!onIndex || askedForList || draftParam || recordingParam || view !== "ready" || !firstId) return;
+    if (!window.matchMedia(WIDE).matches) return;
+    navigate(`/drafts/${encodeURIComponent(firstId)}`, { replace: true });
+  }, [onIndex, askedForList, draftParam, recordingParam, view, firstId, navigate]);
+
+  const openStatus = items.find((i) => i.draftId === openId)?.status;
+  /* One title per page: the open workflow owns it when there is one. */
+  const Title = onIndex ? "h1" : "h2";
+
   return (
-    <div className={styles.page}>
+    <div className={styles.split} data-detail={onIndex ? undefined : ""}>
+      <div className={styles.page}>
       <div className={styles.column}>
         <header className={styles.header}>
           <div className={styles.headingGroup}>
             <p className={styles.eyebrow}>WORKFLOW LIBRARY</p>
-            <h1 className={styles.title}>Your workflows</h1>
+            <Title className={styles.title}>Your workflows</Title>
             <p className={styles.subtitle}>
               Tasks you taught TeachOnce, ready to finish, try, or run.
             </p>
@@ -444,7 +492,14 @@ export function WorkflowLibraryScreen() {
           </p>
         )}
 
-        {view === "error" && (
+        {view === "error" && !onIndex && (
+          <p role="status" className={styles.notice}>
+            <Icon name="info" size={16} />
+            <span>The list could not be loaded.</span>
+          </p>
+        )}
+
+        {view === "error" && onIndex && (
           <Surface padding="lg" className={styles.stateCard}>
             <h2 className={styles.stateTitle}>TeachOnce isn&apos;t responding</h2>
             <p className={styles.stateBody}>
@@ -539,8 +594,8 @@ export function WorkflowLibraryScreen() {
               <li>Press New workflow above.</li>
               <li>Name it and describe what it should do.</li>
               <li>
-                Open the recorder with the small tab at the bottom edge of the page, press Start,
-                and do the task once. TeachOnce shows the steps back to you.
+                Open the website where you do the task, open the recorder with the small tab at
+                its bottom edge, press Start, and do the task once. TeachOnce shows the steps back to you.
               </li>
             </ol>
             <div className={styles.stateActions}>
@@ -579,8 +634,8 @@ export function WorkflowLibraryScreen() {
             <ul className={styles.list} aria-label="Workflows">
               {filtered.map((item) => {
                 const next = nextStep(item.status, item.trialResult?.status);
-                const arrived = item.draftId === targetId;
-                const making = arrived && item.status === "drafting";
+                const arrived = item.draftId === arrivedId;
+                const open = item.draftId === openId;
                 const title =
                   item.goal.trim() || (item.status === "drafting" ? "New recording" : "Untitled workflow");
                 const isChangeWaiting =
@@ -595,60 +650,34 @@ export function WorkflowLibraryScreen() {
                 const showSchedule = Boolean(approvedMeta?.schedule);
                 const showLastRun = Boolean(approvedMeta?.lastRunLoaded);
                 const summary = stepSummary(item);
-                /* One dark button draws the eye: the new one if there is one,
-                   otherwise the first that is waiting for the person. */
-                const primary = !making && item.draftId === (targetId ?? waitingItems[0]?.draftId);
 
                 return (
                   <li key={item.draftId}>
                     <div
                       ref={arrived ? cardRef : undefined}
-                      tabIndex={arrived ? -1 : undefined}
-                      className={`${styles.card} ${arrived ? styles.arrived : ""}`}
+                      className={`${styles.card} ${open ? styles.open : ""}`}
                       aria-labelledby={`wf-${item.draftId}`}
                       role="group"
                     >
                       {arrived && <p className={styles.arrivedTag}>Your new workflow</p>}
-                      <div className={styles.cardHead}>
-                        <h3 id={`wf-${item.draftId}`} className={styles.cardTitle}>
+                      <h3 id={`wf-${item.draftId}`} className={styles.cardTitle}>
+                        <Link
+                          to={`/drafts/${encodeURIComponent(item.draftId)}`}
+                          aria-current={open ? "page" : undefined}
+                          className={styles.cardLink}
+                        >
                           {title}
-                        </h3>
-                        <div className={styles.chips}>
-                          {item.replacesDraftId && item.status !== "approved" && (
-                            <StatusPill tone="warning">
-                              {isChangeWaiting ? "Change waiting for you" : "Change to a workflow"}
-                            </StatusPill>
-                          )}
-                          <StatusPill tone={next.tone}>{next.label}</StatusPill>
-                        </div>
+                        </Link>
+                      </h3>
+                      <div className={styles.chips}>
+                        {item.replacesDraftId && item.status !== "approved" && (
+                          <StatusPill tone="warning">
+                            {isChangeWaiting ? "Change waiting for you" : "Change to a workflow"}
+                          </StatusPill>
+                        )}
+                        <StatusPill tone={next.tone}>{next.label}</StatusPill>
                       </div>
-
-                      {arrived && !making && next.progress && <Stages {...next.progress} />}
-
-                      {making && <Making phase="working" stalled={refreshError} />}
-
-                      {arrived && next.needsYou && <p className={styles.nextLabel}>What to do next</p>}
-
-                      {!making && (arrived || item.status !== "approved") && (
-                        <p className={arrived ? styles.nextStrong : styles.next}>
-                          {next.sentence}
-                        </p>
-                      )}
-
-                      {arrived && item.steps.length > 0 ? (
-                        <ol className={styles.steps}>
-                          {item.steps.map((step, idx) => (
-                            <li key={step.id} className={styles.step}>
-                              <span className={styles.stepIndex} aria-hidden="true">
-                                {idx + 1}.
-                              </span>
-                              <span>{step.label}</span>
-                            </li>
-                          ))}
-                        </ol>
-                      ) : (
-                        summary && <p className={styles.summary}>{summary}</p>
-                      )}
+                      {summary && <p className={styles.summary}>{summary}</p>}
 
                       {(showSchedule || showLastRun) && (
                         <dl className={styles.metaList}>
@@ -694,15 +723,9 @@ export function WorkflowLibraryScreen() {
                           </div>
                         </div>
                       ) : (
-                        <div className={styles.cardActions}>
-                          <Link
-                            to={`/drafts/${encodeURIComponent(item.draftId)}`}
-                            aria-label={`${next.action}: ${title}`}
-                            className={primary ? styles.primaryLink : styles.secondaryLink}
-                          >
-                            {next.action}
-                          </Link>
-                          {canRemove && (
+                        open &&
+                        canRemove && (
+                          <div className={styles.cardActions}>
                             <Button
                               variant="ghost"
                               className={styles.remove}
@@ -714,8 +737,8 @@ export function WorkflowLibraryScreen() {
                             >
                               Remove
                             </Button>
-                          )}
-                        </div>
+                          </div>
+                        )
                       )}
                     </div>
                   </li>
@@ -725,7 +748,13 @@ export function WorkflowLibraryScreen() {
           </section>
         )}
 
-        <ConnectionsSection />
+        {/* An approved workflow shows the accounts in its own details. */}
+        {view === "ready" && openStatus !== "approved" && <ConnectionsSection />}
+      </div>
+      </div>
+
+      <div className={styles.detail} data-pane="detail">
+        <Outlet />
       </div>
 
       {creating && (

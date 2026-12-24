@@ -63,15 +63,12 @@ await sleep(700);
 await panel.screenshot({ path: join(OUT, "1-sidepanel-start.png") });
 log("1. side panel — start view");
 
-// --- real click: type a name, press Start recording ---
-// A fresh profile shows the first-time tour; close it like a person would.
-await panel.getByRole("button", { name: "Skip tour" }).click();
-await panel.getByPlaceholder("e.g. Add a new team member").fill("Add a new team member");
-await panel.getByRole("button", { name: /Start recording/i }).click();
+// --- start as the toolbar's Record button does ---
+const started = await panel.evaluate(() =>
+  chrome.runtime.sendMessage({ type: "TEACHONCE_START", workflowName: "Add a new team member" }),
+);
+if (!started?.ok) throw new Error("Start failed: " + (started?.error ?? "no answer"));
 await sleep(2000);
-
-const startError = await panel.locator(".sp__error").textContent().catch(() => null);
-if (startError) throw new Error("Start failed in the side panel: " + startError.trim());
 
 await page.bringToFront();
 await sleep(600);
@@ -79,7 +76,7 @@ await sleep(600);
 if ((await page.locator("#teachonce-overlay-host").count()) === 0) {
   throw new Error("recorder overlay did not attach to " + page.url());
 }
-log("2. Start recording clicked — overlay attached to", page.url());
+log("2. recording started — overlay attached to", page.url());
 
 await page.screenshot({ path: join(OUT, "2-toolbar-recording.png") });
 log("3. toolbar recording on the page");

@@ -870,3 +870,60 @@
 @media (max-width: 660px) {
   .to-bar { flex-wrap: wrap; justify-content: center; height: auto; }
 }
+
+/* ---------- the first-time tour card ---------- */
+
+.to-tour {
+  position: fixed;
+  right: 24px;
+  bottom: 96px;
+  z-index: 2147483647;
+  box-sizing: border-box;
+  width: 300px;
+  padding: 16px;
+  border: 2px solid var(--ink);
+  border-radius: 16px;
+  background: var(--on-dark);
+  color: var(--text);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.16);
+  font: 14px/1.45 var(--font);
+  pointer-events: auto;
+}
+
+.to-tour h2 {
+  margin: 2px 0 4px;
+  font-size: 16px;
+}
+
+.to-tour p {
+  margin: 0;
+}
+
+.to-tour-count {
+  font-size: 12px;
+  color: #59616b;
+}
+
+.to-tour-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.to-tour-actions button {
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid #dfe3e8;
+  border-radius: 10px;
+  background: var(--on-dark);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.to-tour-actions button[data-primary] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--on-dark);
+}

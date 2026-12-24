@@ -13,6 +13,7 @@ import {
   BACKEND_URL,
   CLEANED_SESSION_STORAGE_KEY,
   DASHBOARD_URL,
+  DASHBOARD_ORIGIN,
   NOTICE_STORAGE_KEY,
   REVIEW_LAYER_IFRAME_ID,
   SAVED_SESSION_ID_KEY,
@@ -258,10 +259,53 @@ async function recoverOnStartup(): Promise<void> {
 }
 const startupReady: Promise<void> = recoverOnStartup();
 
+/* The icon shows the toolbar on the page. It opens the side panel only when a
+   recording waits to be checked, or on a page that cannot be recorded. */
+async function syncActionBehavior(): Promise<void> {
+  const store = await chrome.storage.local.get(SAVED_SESSION_ID_KEY);
+  await chrome.sidePanel?.setPanelBehavior?.({
+    openPanelOnActionClick: Boolean(store[SAVED_SESSION_ID_KEY]),
+  });
+}
+void startupReady.then(syncActionBehavior).catch(() => undefined);
+chrome.storage.onChanged?.addListener((changes, area) => {
+  if (area === "local" && SAVED_SESSION_ID_KEY in changes) {
+    void syncActionBehavior().catch(() => undefined);
+  }
+});
+
+/* A tab opened before the extension was loaded has no toolbar yet, and some
+   pages never allow one: say so on the icon instead of doing nothing. */
+async function showToolbar(tabId: number): Promise<void> {
+  const show = () =>
+    chrome.tabs.sendMessage(tabId, { type: "TEACHONCE_SHOW_TOOLBAR" }, { frameId: 0 });
+  try {
+    await show().catch(async () => {
+      const files = chrome.runtime.getManifest().content_scripts?.[0]?.js ?? [];
+      await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files });
+      await new Promise((done) => setTimeout(done, 300));
+      await show();
+    });
+    await chrome.action.setBadgeText({ tabId, text: "" });
+  } catch {
+    await chrome.action.setBadgeText({ tabId, text: "!" }).catch(() => undefined);
+    await chrome.action
+      .setTitle({ tabId, title: "TeachOnce cannot work on this page. Try another page." })
+      .catch(() => undefined);
+  }
+}
+
+chrome.action?.onClicked.addListener((tab) => {
+  const url = tab.url ?? "";
+  const recordable = /^https?:/.test(url) && !url.startsWith(`${DASHBOARD_ORIGIN}/`);
+  if (recordable && tab.id !== undefined) {
+    void showToolbar(tab.id);
+    return;
+  }
+  void chrome.sidePanel?.open({ windowId: tab.windowId }).catch(() => undefined);
+});
+
 chrome.runtime.onInstalled.addListener(() => {
-  void chrome.sidePanel
-    ?.setPanelBehavior?.({ openPanelOnActionClick: true })
-    .catch(() => undefined);
   void injectIntoOpenTabs();
 });
 

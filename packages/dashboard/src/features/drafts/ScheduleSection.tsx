@@ -111,6 +111,7 @@ export function ScheduleSection({ draftId, revision, onConflict }: ScheduleSecti
         time: time || DEFAULT_TIME,
         timezone,
       });
+      window.dispatchEvent(new Event("teachonce:drafts-changed"));
       if (currentDraftRef.current !== id) return;
       const nextEnabled = Boolean(saved.enabled);
       const nextTime = saved.time || DEFAULT_TIME;

@@ -276,6 +276,7 @@ export interface RecorderPrivacyOptions {
 
 export type ExtensionMessage =
   | { type: "TEACHONCE_START"; workflowName?: string }
+  | { type: "TEACHONCE_SHOW_TOOLBAR" }
   | { type: "TEACHONCE_STOP" }
   | { type: "TEACHONCE_PHASE_CUT" }
   | { type: "TEACHONCE_CAPTURE" }
