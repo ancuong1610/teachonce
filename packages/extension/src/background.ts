@@ -802,7 +802,7 @@ async function tabHasVisiblePasswordField(tabId: number): Promise<boolean> {
 
 async function setOverlayVisibility(tabId: number, visible: boolean): Promise<boolean> {
   try {
-    const [ran] = await chrome.scripting.executeScript({
+    const ran = await chrome.scripting.executeScript({
       target: { tabId, allFrames: false },
       func: async (vis: boolean, layerId: string) => {
         document.querySelectorAll<HTMLElement>("#teachonce-overlay-host").forEach((host) => {
@@ -814,20 +814,20 @@ async function setOverlayVisibility(tabId: number, visible: boolean): Promise<bo
           layer.style.setProperty("visibility", vis ? "visible" : "hidden", "important");
         }
         if (!vis) {
-          /* False when the page never painted: the toolbar may still be on screen. */
-          return await new Promise<boolean>((resolve) => {
+          /* "not-painted" when the page never did: the toolbar may still be on screen. */
+          return await new Promise<string>((resolve) => {
             let settled = false;
-            const done = (painted: boolean) => {
+            const done = (state: string) => {
               if (settled) return;
               settled = true;
-              resolve(painted);
+              resolve(state);
             };
-            const timer = setTimeout(() => done(false), 600);
+            const timer = setTimeout(() => done("not-painted"), 600);
             requestAnimationFrame(() =>
               requestAnimationFrame(() => {
                 clearTimeout(timer);
                 /* The picture is taken from the screen, which lags the page. */
-                setTimeout(() => done(true), 150);
+                setTimeout(() => done("painted"), 150);
               }),
             );
           });
@@ -835,7 +835,7 @@ async function setOverlayVisibility(tabId: number, visible: boolean): Promise<bo
       },
       args: [visible, REVIEW_LAYER_IFRAME_ID],
     });
-    return (ran?.result as unknown) !== false;
+    return (ran?.[0]?.result as unknown) !== "not-painted";
   } catch {
     return false;
   }
