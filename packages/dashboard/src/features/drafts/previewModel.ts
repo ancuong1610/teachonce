@@ -24,7 +24,8 @@ export function toBlocks(preview: Preview): { fields: EmailField[]; cells: RowCe
   const cells = columns.map((c, i) => ({
     name: c.name,
     value: c.value,
-    mark: c.source !== null && c.source in email ? i + 1 : null,
+    // An empty cell took no text, so it points at none.
+    mark: c.value !== "" && c.source !== null && c.source in email ? i + 1 : null,
   }));
   const fields = Object.entries(email).map(([field, value]) => ({
     name: FIELD_NAMES[field] ?? field,
