@@ -33,10 +33,13 @@ describe("account buttons", () => {
   it("keeps access given apart from a run that worked", () => {
     const granted = accountView(gmail({ grantStatus: "granted" }));
     expect(granted.label).toBe("Access given");
-    expect(granted.note).toMatch(/No run has used it/);
+    expect(granted.note).toMatch(/No run has worked/);
     expect(accountView(gmail({ grantStatus: "granted", status: "connected" })).note).toMatch(
       /run has worked/,
     );
+    const manual = accountView(gmail({ grantStatus: "not_connected", status: "connected" }));
+    expect(manual.label).toBe("Set up by hand");
+    expect(manual.note).toMatch(/run has worked/);
     expect(accountView(gmail({ grantStatus: "unavailable" })).label).toBe("Set up, not tried yet");
   });
 

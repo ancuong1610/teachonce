@@ -63,13 +63,15 @@ export function accountView({ app, status, grantStatus }: ConnectionEntry): Acco
     return { tone: "warning", label: "Sign in again", note: "Press Sign in again." };
   }
   if (grantStatus === "not_connected") {
+    if (status === "not_connected") {
+      return { tone: "stopped", label: "Not connected", note: "Press Connect to sign in." };
+    }
+    /* A manual setup still runs, so it must not look missing. */
+    const worked = status === "connected" ? "A run has worked with it. " : "";
     return {
-      tone: "stopped",
-      label: "Not connected",
-      note:
-        status === "not_connected"
-          ? "Press Connect to sign in."
-          : "It was set up by hand. Connect to use your own sign-in instead.",
+      tone: "neutral",
+      label: "Set up by hand",
+      note: `${worked}Connect to use your own sign-in instead.`,
     };
   }
   const note =
@@ -77,7 +79,7 @@ export function accountView({ app, status, grantStatus }: ConnectionEntry): Acco
       ? "A run has worked with this account."
       : status === "not_connected"
         ? "TeachOnce cannot use it yet. Ask the person who set up TeachOnce."
-        : "No run has used it yet. Try one of your workflows.";
+        : "No run has worked with it yet. Try one of your workflows.";
   return { tone: "neutral", label: "Access given", note };
 }
 
