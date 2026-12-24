@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -174,20 +175,70 @@ async function grabShot(): Promise<string | null> {
   }
 }
 
+/* Title, text, and the toolbar buttons the step is about. */
 const TOUR = [
-  ["Do your task once", "Press Record, then work the way you always do."],
-  ["Mark each part", "Press New step at each new part, and Stop at the end."],
-  ["Check, then send", "Black out anything private. Nothing is sent until you confirm."],
+  ["Do your task once", "Press Record, then work the way you always do.", [".to-toggle"]],
+  ["Mark each part", "Press New step at each new part, Screenshot to keep a picture, and Stop at the end.", [".to-step", ".to-shot"]],
+  ["Check, then send", "After Stop, this panel on the right shows your recording. Black out anything private; nothing is sent until you confirm. To come back to TeachOnce, press its icon at the top of your browser.", []],
 ] as const;
+const PANEL_PAGE = 2;
 
-/** Three short lines beside the toolbar, until finished or skipped once. */
+const tellPanel = (type: "TEACHONCE_OPEN_PANEL" | "TEACHONCE_CLOSE_PANEL") =>
+  void chrome.runtime.sendMessage({ type } satisfies ExtensionMessage)?.catch(() => undefined);
+
+/** Three short lines, each beside what it talks about, until finished or skipped once. */
 function TourCard() {
   const [page, setPage] = useState<number | null>(null);
+  const [place, setPlace] = useState<{ left: number; top: number; arrow: number } | null>(null);
+  const card = useRef<HTMLElement>(null);
+
   useEffect(() => {
     void chrome.storage.local.get(TOUR_SEEN_STORAGE_KEY).then((store) => {
       if (!store[TOUR_SEEN_STORAGE_KEY]) setPage(0);
     });
   }, []);
+
+  /* Ring the buttons of this step and put the card under them. */
+  useLayoutEffect(() => {
+    setPlace(null);
+    if (page === null || !card.current) return;
+    const root = card.current.getRootNode() as ParentNode;
+    const targets = TOUR[page][2]
+      .map((selector) => root.querySelector<HTMLElement>(selector))
+      .filter((el): el is HTMLElement => el !== null);
+    if (!targets.length) return;
+    targets.forEach((el) => el.setAttribute("data-tour-target", ""));
+    const measure = () => {
+      const rects = targets.map((el) => el.getBoundingClientRect());
+      const middle = (Math.min(...rects.map((r) => r.left)) + Math.max(...rects.map((r) => r.right))) / 2;
+      const left = Math.max(12, Math.min(middle - 150, window.innerWidth - 312));
+      /* Under the whole toolbar, so the card never hides behind it. */
+      const bar = targets[0].closest(".to-bar")?.getBoundingClientRect().bottom ?? 0;
+      const below = Math.max(bar, ...rects.map((r) => r.bottom)) + 16;
+      const height = card.current?.offsetHeight ?? 0;
+      const fits = below + height < window.innerHeight;
+      const top = fits ? below : Math.min(...rects.map((r) => r.top)) - height - 16;
+      setPlace({ left, top, arrow: fits ? middle - left : -100 });
+    };
+    measure();
+    /* Again once the toolbar has slid in, and after it was moved. */
+    const later = window.setTimeout(measure, 600);
+    window.addEventListener("resize", measure);
+    window.addEventListener("pointerup", measure);
+    return () => {
+      window.clearTimeout(later);
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("pointerup", measure);
+      targets.forEach((el) => el.removeAttribute("data-tour-target"));
+    };
+  }, [page]);
+
+  /* Whatever the tour opened closes when it leaves that step, however it leaves. */
+  useEffect(() => {
+    if (page !== PANEL_PAGE) return;
+    return () => tellPanel("TEACHONCE_CLOSE_PANEL");
+  }, [page]);
+
   if (page === null) return null;
   const [title, body] = TOUR[page];
   const last = page === TOUR.length - 1;
@@ -195,8 +246,20 @@ function TourCard() {
     setPage(null);
     void chrome.storage.local.set({ [TOUR_SEEN_STORAGE_KEY]: true });
   };
+  const next = () => {
+    if (last) return done();
+    /* Chrome opens the panel only from a click, so ask during this one. */
+    if (page + 1 === PANEL_PAGE) tellPanel("TEACHONCE_OPEN_PANEL");
+    setPage(page + 1);
+  };
   return (
-    <section className="to-tour" aria-label="How TeachOnce works">
+    <section
+      ref={card}
+      className="to-tour"
+      aria-label="How TeachOnce works"
+      data-corner={page === PANEL_PAGE ? "" : undefined}
+      style={place ? { left: place.left, top: place.top, ["--arrow" as string]: `${place.arrow}px` } : undefined}
+    >
       <p className="to-tour-count">
         {page + 1} of {TOUR.length}
       </p>
@@ -211,7 +274,7 @@ function TourCard() {
             Back
           </button>
         )}
-        <button type="button" data-primary onClick={() => (last ? done() : setPage(page + 1))}>
+        <button type="button" data-primary onClick={next}>
           {last ? "Got it" : "Next"}
         </button>
       </div>

@@ -1061,6 +1061,14 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
       return true;
     }
 
+    case "TEACHONCE_OPEN_PANEL": {
+      /* Directly, with no await first: the click must still count. */
+      if (sender.tab) {
+        void chrome.sidePanel?.open({ windowId: sender.tab.windowId })?.catch(() => undefined);
+      }
+      return false;
+    }
+
     case "TEACHONCE_STOP": {
       // Must call chrome.sidePanel.open SYNCHRONOUSLY as a direct method call
       // before any await/then so the user gesture from clicking Stop in the

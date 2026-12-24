@@ -99,6 +99,18 @@ export function SidePanel() {
     });
   }, [persistedSendState]);
 
+  /* The tour opened this panel to show it, and is done with it. */
+  useEffect(() => {
+    const close = (msg: ExtensionMessage) => {
+      if (msg.type !== "TEACHONCE_CLOSE_PANEL") return;
+      void chrome.tabs?.getCurrent?.().then((tab) => {
+        if (!tab) window.close();
+      });
+    };
+    chrome.runtime.onMessage?.addListener(close);
+    return () => chrome.runtime.onMessage?.removeListener(close);
+  }, []);
+
   /* A picture moved by keyboard keeps the focus in its new step. */
   const [focusShot, setFocusShot] = useState<string | null>(null);
   useEffect(() => {

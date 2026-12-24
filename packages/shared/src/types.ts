@@ -277,6 +277,9 @@ export interface RecorderPrivacyOptions {
 export type ExtensionMessage =
   | { type: "TEACHONCE_START"; workflowName?: string }
   | { type: "TEACHONCE_SHOW_TOOLBAR" }
+  /* The tour shows where the panel lives, then puts it away. */
+  | { type: "TEACHONCE_OPEN_PANEL" }
+  | { type: "TEACHONCE_CLOSE_PANEL" }
   | { type: "TEACHONCE_STOP" }
   | { type: "TEACHONCE_PHASE_CUT" }
   | { type: "TEACHONCE_CAPTURE" }
