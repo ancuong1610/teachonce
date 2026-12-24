@@ -24,6 +24,11 @@ a fixed `code` and `message`. `needsReview` is `true` only when
 The start endpoint returns `409` for an unapproved or stale revision or
 when another run holds the draft's lease. An unavailable setup returns
 `503` with `{"code": "run_not_configured", "message": "Live runs are not set up yet"}`.
+When live execution is enabled, a draft proven outdated by the current provider
+is refused with `409` and `detail: {code: "draft_outdated", message: "..."}`
+before executor setup or reserving a run. Its approval, revision and existing
+history are unchanged. Re-record the task for the current setup. With live
+execution disabled, the existing `run_not_configured` response still applies.
 Storage problems keep a plain text `503` detail. IDs use the API's
 32-character lowercase hexadecimal format.
 
