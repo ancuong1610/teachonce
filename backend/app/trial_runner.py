@@ -86,7 +86,7 @@ def _picked_fields(node: Mapping[str, Any] | None) -> list[str]:
     if any(n.startswith("=") for n in names):
         return []
     # Amount does not identify a row: older rows and older headers do not have it.
-    return [n for n in names if n != "Amount"] or names
+    return [n for n in names if n != "Amount"]
 
 
 def _skip_parameters(fields: list[str]) -> dict[str, Any]:
@@ -627,8 +627,8 @@ def _writes_amount(nodes: list[Any]) -> bool:
 def _has_allowed_sheets_params(params: Mapping[str, Any], *, amount: bool = False) -> bool:
     if not set(params) <= _ALLOWED_SHEETS_APPEND_PARAM_KEYS:
         return False
-    # With Amount, a sheet without that header skips the column instead of failing.
-    options = _SHEETS_APPEND_OPTIONS | ({"handlingExtraData": "ignoreIt"} if amount else {})
+    # With Amount, an older sheet gets the new header instead of the run failing.
+    options = _SHEETS_APPEND_OPTIONS | ({"handlingExtraData": "insertInNewColumn"} if amount else {})
     return params.get("options") == options
 
 

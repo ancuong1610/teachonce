@@ -361,7 +361,7 @@ def validate_live_workflow(
                 expected_id=expected_gmail_credential_id,
             )
             _validate_param_keys(params, _ALLOWED_SEARCH_PARAM_KEYS, "disallowed_search_parameter")
-            if params.get("simple", True) not in (True, False):
+            if params.get("simple", True) is not True and not _writes_amount(nodes):
                 raise LiveSafetyError("disallowed_search_parameter")
             if params.get("returnAll", False) is not False:
                 raise LiveSafetyError("gmail_return_all_enabled")

@@ -204,7 +204,7 @@ _QUESTION_SPECS: dict[tuple[str, str], _QuestionSpec] = {
         reason=(
             "These columns are written for each matching email. Amount is filled only when "
             "the email text shows one clear total, and attached files are not read. A sheet "
-            "that already has a header row needs an Amount header."
+            "without an Amount header gets one added."
         ),
         answer_type=AnswerType.MULTI_SELECT,
         options=tuple(_COLUMN_OPTIONS),
@@ -1064,9 +1064,9 @@ def apply_trial_setup(workflow: Mapping[str, Any], setup: Mapping[str, Any]) -> 
                 }
                 # n8n's defaults would add columns to the header and evaluate email text as formulas.
                 params["options"] = {"handlingExtraData": "error", "cellFormat": "RAW"}
-                # A sheet made before Amount existed has no such header: leave it out there.
+                # A sheet made before Amount existed gets that header added; nothing is dropped.
                 if _writes_amount(result):
-                    params["options"]["handlingExtraData"] = "ignoreIt"
+                    params["options"]["handlingExtraData"] = "insertInNewColumn"
 
     if not (matched_gmail and matched_target and matched_label):
         target_name = "Google Sheets" if is_sheets else "Excel"

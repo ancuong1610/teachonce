@@ -23,26 +23,31 @@ _COMPILER_FIELD_EXPRESSIONS: dict[str, str] = {
         for field in _FORMULA_SAFE_TEXT_FIELDS
     },
 }
-# The amount of an invoice, read from the subject and body by a fixed rule: a total
-# label directly followed by money. No match, or two different ones, stays empty.
-_NUMBER = r"\d+(?:[.,']\d{3})*(?:[.,]\d{1,2})?(?![.,']?\d)"
+# The amount of an invoice, read from the subject and body by a fixed rule. A line has to
+# start with a total label and end with its money. Anything else, two different totals,
+# or wording that says a figure is before tax, leaves the cell empty.
+_NUMBER = r"\d+(?:[.,']\d{3})*(?:[.,]\d{1,2})?"
 _CURRENCY = r"(?:€|\$|£|₫|EUR\b|USD\b|GBP\b|CHF\b|VND\b)"
-_MONEY = rf"(?:{_CURRENCY}\s?{_NUMBER}|{_NUMBER}\s?{_CURRENCY})"
+_MONEY = rf"(?:{_CURRENCY}[ \t\u00a0]?{_NUMBER}|{_NUMBER}[ \t\u00a0]?{_CURRENCY})"
+_GAP = r"[ \t\u00a0*|]*"
+_TAX_NOTE = r"(?:\((?:incl|inkl)[^()\n]{0,20}\))?"
 _TOTAL_LABEL = (
-    r"(?<![A-Za-zÀ-ỹ])(?<!sub[ -])(?<!net )(?<!netto )(?<!tax )(?<!vat )"
     r"(?:grand total|total amount due|total amount|total due|amount due|amount paid"
-    r"|amount charged|balance due|invoice total|invoice amount|payment of|total"
-    r"|gesamtbetrag|rechnungsbetrag|gesamtsumme|endbetrag|zahlbetrag|zu zahlen|gesamt|betrag"
-    r"|tổng cộng|tổng tiền|số tiền)"
-    r"(?:\s*\((?:incl|inkl)[^()\n]{0,20}\))?"
+    r"|amount charged|balance due|invoice total|invoice amount|total"
+    r"|gesamtbetrag|rechnungsbetrag|rechnungssumme|bruttobetrag|gesamtsumme|endbetrag"
+    r"|zahlbetrag|zu zahlen|gesamt"
+    r"|tổng thanh toán|tổng cộng|tổng tiền)"
 )
+_BEFORE_TAX = r"zzgl|\bexcl|\bexkl|chưa (?:bao gồm )?(?:thuế|vat)"
 _AMOUNT_EXPRESSION = (
-    "={{ ((found) => found.length && found.every((f) => f[0] === found[0][0]) "
-    "? found[0][1] : '')(Array.from("
-    "(String($json.subject ?? '') + '\\n' + String($json.text ?? ''))"
-    f".matchAll(/{_TOTAL_LABEL}\\s*(?:[:=]|is\\b)?\\s*({_MONEY})/gi), "
+    "={{ ((text) => ((found) => found.length && found.every((f) => f[0] === found[0][0]) "
+    "? found[0][1] : '')("
+    f"/{_BEFORE_TAX}/i.test(text) ? [] : Array.from(text.matchAll("
+    f"/^{_GAP}{_TOTAL_LABEL}{_GAP}{_TAX_NOTE}{_GAP}[:=]?\\s*({_MONEY})"
+    f"(?={_GAP}{_TAX_NOTE}[ \\t\\u00a0*|.]*\\r?$)/gim), "
     "(m) => [m[1].replace(/[^0-9.,]/g, '') + m[1].replace(/[0-9.,'\\s]/g, '').toUpperCase()"
-    ".replace('EUR', '€').replace('USD', '$').replace('GBP', '£'), m[1]])) }}"
+    ".replace('EUR', '€').replace('USD', '$').replace('GBP', '£'), m[1]])))"
+    "(String($json.subject ?? '') + '\\n' + String($json.text ?? '')) }}"
 )
 
 

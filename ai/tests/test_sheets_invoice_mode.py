@@ -443,7 +443,7 @@ def test_recording_with_only_screenshots_says_nothing_was_recorded():
     assert model.requests == []
 
 
-def test_amount_column_reads_the_full_message_and_tolerates_an_old_header():
+def test_amount_column_reads_the_full_message_and_extends_an_old_header():
     model = _StaticModel({
         "match": "gmail_invoices_to_excel",
         "emailSearch": "subject:invoice",
@@ -474,4 +474,4 @@ def test_amount_column_reads_the_full_message_and_tolerates_an_old_header():
     assert [a["name"] for a in assigned] == ["From", "Subject", "Received", "Amount"]
     assert "$json.date" in assigned[2]["value"]
     options = nodes["n8n-nodes-base.googleSheets"]["parameters"]["options"]
-    assert options == {"handlingExtraData": "ignoreIt", "cellFormat": "RAW"}
+    assert options == {"handlingExtraData": "insertInNewColumn", "cellFormat": "RAW"}
