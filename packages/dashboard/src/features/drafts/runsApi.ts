@@ -3,7 +3,7 @@
  * endpoints (/api/v1). Screens map every status and error to plain words.
  */
 
-import { call } from "./api";
+import { ApiError, call } from "./api";
 
 export type RunTrigger = "manual" | "schedule";
 export type RunStatus = "running" | "succeeded" | "failed";
@@ -49,6 +49,7 @@ export type ConnectionStatus = "connected" | "not_checked" | "not_connected" | "
 export interface ConnectionEntry {
   app: ConnectionApp;
   status: ConnectionStatus;
+  account?: string;
 }
 
 export const startRun = (draftId: string, revision: number) =>
@@ -84,3 +85,19 @@ export const saveSchedule = (
 
 export const getConnections = () =>
   call<ConnectionEntry[]>("/connections");
+
+/*
+ * Whether the server can start a sign-in at all. A GET on the POST-only start
+ * address starts nothing: it answers 405 when the address exists, 404 when not.
+ */
+export const canStartConnection = () =>
+  call<unknown>("/connections/gmail/start").then(
+    () => false,
+    (e: unknown) => e instanceof ApiError && e.status === 405,
+  );
+
+export const startConnection = (app: ConnectionApp) =>
+  call<{ authorizeUrl: string }>(`/connections/${app}/start`, { method: "POST" });
+
+export const removeConnection = (app: ConnectionApp) =>
+  call<void>(`/connections/${app}`, { method: "DELETE" });
