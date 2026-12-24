@@ -63,8 +63,9 @@ def _digest(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
 
-def _cookie(app: str) -> str:
-    return "teachonce_google_" + app
+def _cookie(app: str, state: str) -> str:
+    # Separate pending flows: an older callback cannot erase a newer flow's cookie.
+    return "teachonce_google_" + app + "_" + (_digest(state) if state else "")
 
 
 def _client(app: str, *, token=None):
@@ -83,11 +84,11 @@ def _mutation(request: Request) -> None:
         raise HTTPException(503, {"code": "connections_unavailable"})
 
 
-def _result(app: str, result: str):
+def _result(app: str, result: str, state: str):
     response = RedirectResponse(settings.google_dashboard_origin + "/library?" + urlencode({"connect": app, "result": result}), status_code=303)
     response.headers["cache-control"] = "no-store"
     response.headers["referrer-policy"] = "no-referrer"
-    response.delete_cookie(_cookie(app), path=COOKIE_PATH, httponly=True, samesite="lax")
+    response.delete_cookie(_cookie(app, state), path=COOKIE_PATH, httponly=True, samesite="lax")
     return response
 
 
@@ -111,7 +112,7 @@ def start(app: GoogleApp, request: Request, response: Response, body: StartReque
         })
     except PyMongoError:
         raise HTTPException(503, {"code": "connection_storage_unavailable"}) from None
-    response.set_cookie(_cookie(app), browser, max_age=600, httponly=True, samesite="lax", path=COOKIE_PATH)
+    response.set_cookie(_cookie(app, state), browser, max_age=600, httponly=True, samesite="lax", path=COOKIE_PATH)
     response.headers["cache-control"] = "no-store"
     return {"authorizeUrl": url}
 
@@ -151,7 +152,7 @@ def callback(request: Request):
         collection = states_collection()
         pending = collection.find_one({"_id": _digest(state)})
         app = pending.get("app") if pending else None
-        browser = request.cookies.get(_cookie(app)) if app in SCOPES else None
+        browser = request.cookies.get(_cookie(app, state)) if app in SCOPES else None
         if not browser or not browser.startswith(state + ".") or len(browser) > 256:
             raise HTTPException(400, {"code": "invalid_oauth_state"})
         pending = collection.find_one_and_delete({
@@ -161,10 +162,10 @@ def callback(request: Request):
             raise HTTPException(400, {"code": "invalid_oauth_state"})
         error = request.query_params.get("error")
         if error:
-            return _result(app, "cancelled" if error == "access_denied" else "failed")
+            return _result(app, "cancelled" if error == "access_denied" else "failed", state)
         code = request.query_params.get("code", "")
         if not code or len(code) > 4096:
-            return _result(app, "failed")
+            return _result(app, "failed", state)
         token, account, subject = _exchange(app, code, browser.split(".", 1)[1])
         credential = provision_google_credential(
             app, token, container=settings.google_n8n_container_name,
@@ -172,12 +173,12 @@ def callback(request: Request):
         )
         saved = save_binding(app, expected_version=pending["version"], credential_id=credential,
                              container=settings.google_n8n_container_name, account=account, subject=subject)
-        return _result(app, "connected" if saved else "failed")
+        return _result(app, "connected" if saved else "failed", state)
     except HTTPException:
         raise
     except Exception:
         # Provider/CLI exceptions can contain codes or tokens. Never log/rethrow them.
-        return _result(app if app in SCOPES else "gmail", "failed")
+        return _result(app if app in SCOPES else "gmail", "failed", state)
 
 
 @router.delete("/{app}", status_code=204)
@@ -188,4 +189,8 @@ def disconnect(app: GoogleApp, request: Request, response: Response):
     except PyMongoError:
         raise HTTPException(503, {"code": "connection_storage_unavailable"}) from None
     response.headers["cache-control"] = "no-store"
-    response.delete_cookie(_cookie(app), path=COOKIE_PATH, httponly=True, samesite="lax")
+    prefix = _cookie(app, "")
+    for name in request.cookies:
+        suffix = name.removeprefix(prefix)
+        if name.startswith(prefix) and len(suffix) == 64 and all(c in "0123456789abcdef" for c in suffix):
+            response.delete_cookie(name, path=COOKIE_PATH, httponly=True, samesite="lax")

@@ -109,6 +109,16 @@ def test_cancel_is_one_use_and_has_no_token_or_code_in_redirect(env):
     assert finish(client, state, code="replay").status_code == 400
 
 
+def test_an_older_cancel_does_not_delete_a_new_pending_flow_cookie(env):
+    client, _, provision, _, _ = env
+    old = begin(client)["state"][0]
+    new = begin(client)["state"][0]
+    assert finish(client, old, error="access_denied").headers["location"].endswith("result=cancelled")
+    assert g._cookie("gmail", new) in client.cookies
+    assert finish(client, new, code="new-code").headers["location"].endswith("result=connected")
+    provision.assert_called_once()
+
+
 @pytest.mark.parametrize("stage", ["exchange", "provision", "save-race"])
 def test_failure_never_exposes_provider_secrets_or_claims_connected(env, monkeypatch, caplog, stage):
     client, _, provision, save, _ = env
