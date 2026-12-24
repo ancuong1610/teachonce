@@ -187,7 +187,7 @@ def test_terminal_success_has_redacted_counts_and_history(env, monkeypatch):
     assert client.get(BASE + "?limit=1").json() == [detail]
     assert not any(row["leaseHeld"] for row in history.rows)
     assert client.get("/api/v1/connections").json() == [
-        {"app": "gmail", "status": "connected"}, {"app": "excel", "status": "connected"},
+        {"app": "gmail", "status": "connected", "grantStatus": "unavailable"}, {"app": "excel", "status": "connected", "grantStatus": "unavailable"},
     ]
 
 
@@ -284,18 +284,18 @@ def test_connections_require_matching_real_execution_evidence(env, monkeypatch):
     monkeypatch.setattr(settings, "trial_excel_credential_id", "excel-trial-ref")
     draft["trialResult"] = {"status": "succeeded"}
     assert client.get("/api/v1/connections").json() == [
-        {"app": "gmail", "status": "not_checked"}, {"app": "excel", "status": "not_checked"},
+        {"app": "gmail", "status": "not_checked", "grantStatus": "unavailable"}, {"app": "excel", "status": "not_checked", "grantStatus": "unavailable"},
     ]
     draft["verifiedConnections"] = {
         "gmail": connection_evidence("gmail", "trial-n8n-test", "gmail-trial-ref"),
     }
     assert client.get("/api/v1/connections").json() == [
-        {"app": "gmail", "status": "connected"}, {"app": "excel", "status": "not_checked"},
+        {"app": "gmail", "status": "connected", "grantStatus": "unavailable"}, {"app": "excel", "status": "not_checked", "grantStatus": "unavailable"},
     ]
     monkeypatch.setattr(settings, "trial_gmail_credential_id", "new-gmail-ref")
     monkeypatch.setattr(settings, "trial_excel_credential_id", "")
     assert client.get("/api/v1/connections").json() == [
-        {"app": "gmail", "status": "not_checked"}, {"app": "excel", "status": "not_connected"},
+        {"app": "gmail", "status": "not_checked", "grantStatus": "unavailable"}, {"app": "excel", "status": "not_connected", "grantStatus": "unavailable"},
     ]
 
 

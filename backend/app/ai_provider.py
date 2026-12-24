@@ -10,6 +10,7 @@ import threading
 from datetime import UTC, datetime
 from typing import Any
 
+from app.connection_bindings import credential_id
 from app.connection_evidence import connection_evidence
 from app.core.config import settings
 from app.draft_provider import (
@@ -223,8 +224,8 @@ def _read_trial_settings() -> dict[str, str]:
     if settings.spreadsheet == "sheets":
         values = {
             "container": settings.trial_container_name.strip(),
-            "gmailCredentialId": settings.trial_gmail_credential_id.strip(),
-            "sheetsCredentialId": settings.trial_sheets_credential_id.strip(),
+            "gmailCredentialId": credential_id("gmail", "trial"),
+            "sheetsCredentialId": credential_id("sheets", "trial"),
             "spreadsheetId": settings.trial_spreadsheet_id.strip(),
             "sheetName": settings.trial_sheet_name.strip(),
             "labelId": settings.trial_label_id.strip(),
@@ -232,8 +233,8 @@ def _read_trial_settings() -> dict[str, str]:
     else:
         values = {
             "container": settings.trial_container_name.strip(),
-            "gmailCredentialId": settings.trial_gmail_credential_id.strip(),
-            "excelCredentialId": settings.trial_excel_credential_id.strip(),
+            "gmailCredentialId": credential_id("gmail", "trial"),
+            "excelCredentialId": credential_id("excel", "trial"),
             "workbookId": settings.trial_workbook_id.strip(),
             "worksheetId": settings.trial_worksheet_id.strip(),
             "labelId": settings.trial_label_id.strip(),

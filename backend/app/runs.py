@@ -25,6 +25,7 @@ from app.ai_provider import (
     extract_confirmed_send_to,
     restore_ai_draft,
 )
+from app.connection_bindings import connection_metadata, credential_id
 from app.connection_evidence import ConnectionApp, connection_evidence
 from app.core.config import settings
 from app.draft_provider import DraftProviderError, ProviderNotConfiguredError, ProviderStrictModel
@@ -157,18 +158,20 @@ class LiveRunNotConfiguredError(RuntimeError):
 
 
 def _live_settings() -> LiveRunSettings:
+    if not settings.live_run_enabled:
+        raise LiveRunNotConfiguredError()
     if settings.spreadsheet == "sheets":
         setup = LiveRunSettings(
             container=settings.live_run_container_name.strip(),
-            gmail_credential_id=settings.live_run_gmail_credential_id.strip(),
+            gmail_credential_id=credential_id("gmail", "live"),
             label_id=settings.live_run_label_id.strip(),
             timeout_seconds=settings.live_run_timeout_seconds,
             spreadsheet="sheets",
-            sheets_credential_id=settings.live_run_sheets_credential_id.strip(),
+            sheets_credential_id=credential_id("sheets", "live"),
             spreadsheet_id=settings.live_run_spreadsheet_id.strip(),
             sheet_name=settings.live_run_sheet_name.strip(),
         )
-        if not settings.live_run_enabled or not all((
+        if not all((
             setup.container,
             setup.gmail_credential_id,
             setup.sheets_credential_id,
@@ -181,15 +184,15 @@ def _live_settings() -> LiveRunSettings:
 
     setup = LiveRunSettings(
         container=settings.live_run_container_name.strip(),
-        gmail_credential_id=settings.live_run_gmail_credential_id.strip(),
-        excel_credential_id=settings.live_run_excel_credential_id.strip(),
+        gmail_credential_id=credential_id("gmail", "live"),
+        excel_credential_id=credential_id("excel", "live"),
         workbook_id=settings.live_run_workbook_id.strip(),
         worksheet_id=settings.live_run_worksheet_id.strip(),
         label_id=settings.live_run_label_id.strip(),
         timeout_seconds=settings.live_run_timeout_seconds,
         spreadsheet="excel",
     )
-    if not settings.live_run_enabled or not all((
+    if not all((
         setup.container,
         setup.gmail_credential_id,
         setup.excel_credential_id,
@@ -765,31 +768,22 @@ def list_runs(draft_id: str, limit: Annotated[int, Query(ge=1, le=100)] = 10):
 def connections():
     live = settings.live_run_enabled
     container = (settings.live_run_container_name if live else settings.trial_container_name).strip()
-    if settings.spreadsheet == "sheets":
-        app_refs: dict[ConnectionApp, str] = {
-            "gmail": settings.live_run_gmail_credential_id if live else settings.trial_gmail_credential_id,
-            "sheets": settings.live_run_sheets_credential_id if live else settings.trial_sheets_credential_id,
-        }
-    else:
-        app_refs = {
-            "gmail": settings.live_run_gmail_credential_id if live else settings.trial_gmail_credential_id,
-            "excel": settings.live_run_excel_credential_id if live else settings.trial_excel_credential_id,
-        }
-
+    apps: tuple[ConnectionApp, ...] = ("gmail", "sheets") if settings.spreadsheet == "sheets" else ("gmail", "excel")
+    mode = "live" if live else "trial"
     statuses = []
     try:
-        for app, reference in app_refs.items():
-            credential_id = reference.strip()
+        for app in apps:
+            reference = credential_id(app, mode)
             status = "not_checked"
-            if not credential_id:
+            if not reference:
                 status = "not_connected"
             elif container:
-                evidence = {f"verifiedConnections.{app}": connection_evidence(app, container, credential_id)}
+                evidence = {f"verifiedConnections.{app}": connection_evidence(app, container, reference)}
                 if drafts_collection().find_one(evidence, {"_id": 1}) or runs_collection().find_one(
                     {"status": "succeeded", **evidence}, {"_id": 1},
                 ):
                     status = "connected"
-            statuses.append({"app": app, "status": status})
+            statuses.append({"app": app, "status": status, **connection_metadata(app)})
     except PyMongoError:
         raise HTTPException(503, STORAGE_ERROR) from None
     return statuses
