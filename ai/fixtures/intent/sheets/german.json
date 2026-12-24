@@ -255,7 +255,7 @@
     ],
     "suggest": {
       "queryContains": [
-        "rechnung"
+        "subject:rechnung"
       ],
       "queryExcludes": [],
       "columns": [

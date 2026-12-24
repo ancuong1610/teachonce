@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +11,7 @@ from .drafting import DraftingError, create_draft
 from .intent import _EMAIL_FINDER
 from .local_pipeline import LocalPipelineDependencies
 
+_NEGATED = re.compile(r'(?<!\S)-(?:\([^)]*\)|\{[^}]*\}|(?:\w+:)?"[^"]*"|\S+)')
 CASES_DIR = Path(__file__).parents[2] / "fixtures" / "intent"
 EXPECTED_CAPABILITIES = [
     "workflow.manual_start",
@@ -86,9 +88,10 @@ def _misunderstood(expected: dict[str, Any] | None, suggested: dict[str, Any]) -
     if not expected:
         return None
     query = str(suggested.get("query") or "")
-    folded = query.casefold()
+    # A term behind a minus is left out of the search, so it does not count as asked for.
+    folded = _NEGATED.sub(" ", query).casefold()
     missing = [t for t in expected["queryContains"] if t.casefold() not in folded]
-    extra = [t for t in expected["queryExcludes"] if t.casefold() in folded]
+    extra = [t for t in expected["queryExcludes"] if t.casefold() in query.casefold()]
     if missing or extra:
         return f"search {query!r}: missing {missing}, not asked for {extra}"
     columns = suggested.get("columns") or []

@@ -176,12 +176,12 @@ SHEETS_CASES = [
     understood("attachment_only",
                "Copy invoice emails that have a PDF attached into Google Sheets. "
                "I only need the subject and the date.",
-               "invoice has:pdf", ["filename:pdf"],
+               "invoice has:pdf", ["filename:pdf", "invoice"],
                columns=["Subject", "Received date"]),
     understood("vietnamese",
                "Tôi lấy các email hóa đơn của Acme trong Gmail rồi ghi vào Google Sheets: "
                f"người gửi, tiêu đề, ngày nhận. Xong thì gửi báo cáo cho {ME}.",
-               "from:acme hóa đơn", ["acme"], send_to=ME, excludes=["has:attachment"]),
+               "from:acme hóa đơn", ["acme", "hóa đơn"], send_to=ME, excludes=["invoice", "has:"]),
     understood("vietnamese_subject_word",
                "Email nào tiêu đề có chữ \"Hóa đơn\" thì chép người gửi và ngày nhận vào "
                "bảng tính Google.",
@@ -189,7 +189,7 @@ SHEETS_CASES = [
     understood("german",
                "Ich trage E-Mails mit dem Betreff Rechnung in Google Tabellen ein, nur "
                "Absender und Betreff.",
-               "subject:Rechnung", ["rechnung"], columns=["From", "Subject"]),
+               "subject:Rechnung", ["subject:rechnung"], columns=["From", "Subject"]),
     understood("vietnamese_unread",
                "Chép hóa đơn chưa đọc trong Gmail vào Google Sheets: người gửi, tiêu đề, "
                "ngày nhận.",

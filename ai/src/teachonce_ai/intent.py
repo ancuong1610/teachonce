@@ -338,18 +338,26 @@ def query_is_well_formed(query: str) -> bool:
 
 # Gmail has no "has:pdf" or "has:file": such a search finds nothing. A file type is asked
 # with filename:, any file with has:attachment. Both were seen from the real model.
-_HAS_FILE_TYPE = re.compile(r"(?<![\w:])has:(pdf|csv|xlsx?|docx?|zip)\b", re.I)
+# Only a whole search term, never part of a longer one.
+_HAS_FILE_TYPE = re.compile(
+    r"(?<![^\s({-])has:(pdf|csv|xlsx?|docx?|zip)(?![^\s)}])", re.I
+)
+_HAS_FILE = re.compile(r"(?<![^\s({-])has:files?(?![^\s)}])", re.I)
 
 
-_HAS_FILE = re.compile(r"(?<![\w:])has:files?\b", re.I)
+def _repair_file_search(query: str) -> str:
+    """Fix the invented operators, leaving quoted text as it is."""
+    parts = query.split('"')
+    for i in range(0, len(parts), 2):
+        parts[i] = _HAS_FILE.sub("has:attachment", _HAS_FILE_TYPE.sub(r"filename:\1", parts[i]))
+    return '"'.join(parts)
 
 
 def _valid_search(value: str | None) -> str | None:
     """A query worth suggesting: well formed, no wider scope than the inbox, no secrets."""
     if not isinstance(value, str):
         return None
-    cleaned = _HAS_FILE_TYPE.sub(r"filename:\1", value.strip())
-    cleaned = _HAS_FILE.sub("has:attachment", cleaned)
+    cleaned = _repair_file_search(value.strip())
     if not cleaned or len(cleaned) > MAX_SEARCH or cleaned.startswith("="):
         return None
     if find_expressions(cleaned) or _SCOPE_WIDENING.search(cleaned):

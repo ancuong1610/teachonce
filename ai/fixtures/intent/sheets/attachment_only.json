@@ -255,7 +255,8 @@
     ],
     "suggest": {
       "queryContains": [
-        "filename:pdf"
+        "filename:pdf",
+        "invoice"
       ],
       "queryExcludes": [],
       "columns": [

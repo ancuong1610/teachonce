@@ -256,10 +256,12 @@
     ],
     "suggest": {
       "queryContains": [
-        "acme"
+        "acme",
+        "hóa đơn"
       ],
       "queryExcludes": [
-        "has:attachment"
+        "invoice",
+        "has:"
       ],
       "columns": [
         "From",
