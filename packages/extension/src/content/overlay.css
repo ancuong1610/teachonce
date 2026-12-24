@@ -468,6 +468,10 @@
   color: var(--text);
 }
 
+.to-help {
+  width: 32px;
+}
+
 /* ---------- Hidden bottom-centre notch ---------- */
 
 .to-show-notch {

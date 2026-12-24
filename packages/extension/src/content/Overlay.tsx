@@ -187,10 +187,9 @@ const tellPanel = (type: "TEACHONCE_OPEN_PANEL" | "TEACHONCE_CLOSE_PANEL") =>
   void chrome.runtime.sendMessage({ type } satisfies ExtensionMessage)?.catch(() => undefined);
 
 /** Three short lines, each beside what it talks about, until finished or skipped once. */
-function TourCard({ wanted }: { wanted: boolean }) {
+function TourCard({ replay, onReplayed }: { replay: boolean; onReplayed: () => void }) {
   const [page, setPage] = useState<number | null>(null);
   const [ring, setRing] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
-  const [dismissed, setDismissed] = useState(false);
   const card = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -198,6 +197,13 @@ function TourCard({ wanted }: { wanted: boolean }) {
       if (!store[TOUR_SEEN_STORAGE_KEY]) setPage(0);
     });
   }, []);
+
+  /* The "?" starts it again, finished or not. */
+  useEffect(() => {
+    if (!replay) return;
+    setPage(0);
+    onReplayed();
+  }, [replay, onReplayed]);
 
   /* One frame around the step's buttons, so two never run into each other. */
   useLayoutEffect(() => {
@@ -239,21 +245,7 @@ function TourCard({ wanted }: { wanted: boolean }) {
     return () => tellPanel("TEACHONCE_CLOSE_PANEL");
   }, [page]);
 
-  if (page === null) {
-    /* The tour was seen already: a new workflow still gets one line. */
-    if (!wanted || dismissed) return null;
-    return (
-      <section className="to-tour" aria-label="Ready to record">
-        <h2>Ready to record</h2>
-        <p>Press Record, then do your task once.</p>
-        <div className="to-tour-actions">
-          <button type="button" data-primary onClick={() => setDismissed(true)}>
-            Got it
-          </button>
-        </div>
-      </section>
-    );
-  }
+  if (page === null) return null;
   const [title, body] = TOUR[page];
   const last = page === TOUR.length - 1;
   const done = () => {
@@ -319,6 +311,8 @@ export function Overlay() {
   const [revealing, setRevealing] = useState(false);
   /* A new workflow is waiting to be recorded: point at Record. */
   const [wanted, setWanted] = useState(false);
+  const [replay, setReplay] = useState(false);
+  const replayed = useCallback(() => setReplay(false), []);
   const prevHiddenRef = useRef(true);
 
   const flashConfirm = useCallback(
@@ -983,6 +977,18 @@ export function Overlay() {
               <span>{live ? "Stop" : "Record"}</span>
             </button>
 
+            {!live && !counting && (
+              <button
+                type="button"
+                className="to-hide to-help"
+                aria-label="Show how TeachOnce works"
+                title="How it works"
+                onClick={() => setReplay(true)}
+              >
+                ?
+              </button>
+            )}
+
             {!live && (
             <button
               type="button"
@@ -999,7 +1005,7 @@ export function Overlay() {
       ))}
 
       {/* After the toolbar, so its frame is drawn on top of it. */}
-      {open && !live && !counting && <TourCard wanted={wanted} />}
+      {open && !live && !counting && <TourCard replay={replay} onReplayed={replayed} />}
     </>
   );
 }
