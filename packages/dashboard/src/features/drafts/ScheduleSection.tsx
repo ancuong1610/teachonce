@@ -36,12 +36,15 @@ function formatNextRun(iso: string): string {
 type ViewState = "loading" | "ready" | "error" | "hidden";
 
 export interface ScheduleSectionProps {
+  /** Set when "Set time" was pressed elsewhere: bring the time into view. */
+  ask?: number;
+  onAsked?: () => void;
   draftId: string;
   revision: number;
   onConflict?: () => void;
 }
 
-export function ScheduleSection({ draftId, revision, onConflict }: ScheduleSectionProps) {
+export function ScheduleSection({ draftId, revision, onConflict, ask, onAsked }: ScheduleSectionProps) {
   const timeId = useId();
   const timezone = browserTimezone();
 
@@ -92,6 +95,14 @@ export function ScheduleSection({ draftId, revision, onConflict }: ScheduleSecti
     void load();
   }, [load]);
 
+  useEffect(() => {
+    if (!ask || view !== "ready") return;
+    const input = document.getElementById(timeId);
+    input?.scrollIntoView?.({ block: "center" });
+    input?.focus();
+    onAsked?.();
+  }, [ask, view, timeId]);
+
   const isDirty = enabled !== savedEnabled || (time || DEFAULT_TIME) !== savedTime;
 
   if (view === "hidden") return null;
@@ -111,6 +122,7 @@ export function ScheduleSection({ draftId, revision, onConflict }: ScheduleSecti
         time: time || DEFAULT_TIME,
         timezone,
       });
+      window.dispatchEvent(new Event("teachonce:drafts-changed"));
       if (currentDraftRef.current !== id) return;
       const nextEnabled = Boolean(saved.enabled);
       const nextTime = saved.time || DEFAULT_TIME;

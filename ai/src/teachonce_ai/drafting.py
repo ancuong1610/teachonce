@@ -201,7 +201,11 @@ _QUESTION_SPECS: dict[tuple[str, str], _QuestionSpec] = {
     ("n8n.map_fields", "columnMapping"): _QuestionSpec(
         slug="columns",
         text="Which details should be added as columns?",
-        reason="These columns are written for each matching email.",
+        reason=(
+            "These columns are written for each matching email. Amount is filled only when "
+            "the email text shows one clear total, and attached files are not read. A sheet "
+            "that already has a header row needs an Amount header."
+        ),
         answer_type=AnswerType.MULTI_SELECT,
         options=tuple(_COLUMN_OPTIONS),
     ),
@@ -290,6 +294,13 @@ def _unsupported_message(reason: str, task: str) -> str:
         return (
             "TeachOnce can only do one task so far: copy invoice emails from Gmail "
             f"into {sheet}. This recording looks like a different task."
+        )
+    if reason == "nothing_recorded":
+        return (
+            "TeachOnce recorded no clicks or typing on any website, only screenshots at most, "
+            "so there is nothing to build a workflow from. Record again: click inside an "
+            f"invoice email in Gmail, then click a cell in your sheet in {sheet}. Buttons "
+            "on the TeachOnce recording bar do not count."
         )
     missing = {
         "missing_sheet": f"{sheet}",

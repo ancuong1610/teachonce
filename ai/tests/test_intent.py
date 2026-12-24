@@ -34,6 +34,17 @@ def _field(draft, step_id, path):
     return next(f for f in step.config if f.field_path == path)
 
 
+@pytest.mark.parametrize(
+    "case", load_cases("gmail-invoices-to-sheets"), ids=lambda case: case["name"]
+)
+def test_sheets_fixture_cases(case):
+    deps = load_drafting_dependencies(
+        "gmail-invoices-to-sheets", model=FakeIntentModel(case["fakeModelOutput"])
+    )
+    ok, reason = run_case(case, deps)
+    assert ok, reason
+
+
 @pytest.mark.parametrize("case", load_cases(), ids=lambda case: case["name"])
 def test_fixture_cases_with_fake_model(case):
     assert len(load_cases()) >= 8
@@ -45,6 +56,10 @@ def test_fixture_cases_with_fake_model(case):
     assert ok, reason
 
 
+def test_there_are_sheets_cases():
+    assert len(load_cases("gmail-invoices-to-sheets")) >= 9
+
+
 def test_fixture_packets_come_from_the_real_converter():
     for case in load_cases():
         p = case["packet"]
@@ -52,6 +67,22 @@ def test_fixture_packets_come_from_the_real_converter():
         # No typed text in a real recording.
         assert all(a["input"] in (None, {"classification": "sensitive",
                                          "capturePolicy": "masked"}) for a in p["actions"])
+
+
+@pytest.mark.parametrize(
+    ("said", "kept"),
+    [
+        ("from:acme has:pdf", "from:acme filename:pdf"),
+        ("HAS:XLSX invoice", "filename:XLSX invoice"),
+        ("invoice has:file filename:pdf", "invoice has:attachment filename:pdf"),
+        ("has:attachment -has:drive", "has:attachment -has:drive"),
+        ('(has:pdf) subject:"has:pdf"', '(filename:pdf) subject:"has:pdf"'),
+        ("has:file.pdf", "has:file.pdf"),
+    ],
+)
+def test_file_type_search_gmail_understands(said, kept):
+    draft, _ = _draft({**DESCRIBED, "emailSearch": said})
+    assert _slugs(draft)["query"].suggested_answer == kept
 
 
 def test_output_schema_is_strict_mode_friendly():

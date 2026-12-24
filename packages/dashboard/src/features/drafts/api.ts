@@ -153,6 +153,7 @@ export async function call<T>(path: string, init?: RequestInit): Promise<T> {
     }
     throw new ApiError("http", res.status, code, detail);
   }
+  if (res.status === 204) return undefined as T;
   try {
     return (await res.json()) as T;
   } catch {
@@ -178,6 +179,16 @@ export const sendAnswers = (draftId: string, revision: number, answers: AnswerVa
 
 export const startTrial = (draftId: string, revision: number) =>
   post(`/drafts/${encodeURIComponent(draftId)}/trial`, { revision, confirmed: true }) as Promise<DraftStatusResponse>;
+
+/** One real email and the row it would add. Nothing is written or saved. */
+export interface Preview {
+  emailCount: number;
+  email: Record<string, string> | null;
+  columns: { name: string; source: string | null; value: string }[] | null;
+}
+
+export const getPreview = (draftId: string, revision: number) =>
+  post(`/drafts/${encodeURIComponent(draftId)}/preview`, { revision }) as Promise<Preview>;
 
 export const decide = (draftId: string, revision: number, decision: "approve" | "reject") =>
   post(`/drafts/${encodeURIComponent(draftId)}/decision`, { revision, decision }) as Promise<Draft>;

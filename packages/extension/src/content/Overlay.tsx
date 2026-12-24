@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -15,9 +16,11 @@ import {
 } from "@teachonce/shared";
 
 import {
+  DASHBOARD_ORIGIN,
   PENDING_WORKFLOW_KEY,
   STATE_STORAGE_KEY,
   TOOLBAR_POSITION_KEY,
+  TOUR_SEEN_STORAGE_KEY,
 } from "../config";
 
 type ToolbarPos = { left: number; top: number };
@@ -172,6 +175,127 @@ async function grabShot(): Promise<string | null> {
   }
 }
 
+/* Title, text, and the toolbar buttons the step is about. */
+const TOUR = [
+  ["Do your task once", "Press Record, then work the way you always do.", [".to-toggle"]],
+  ["Mark each part", "Press New step at each new part, Screenshot to keep a picture, and Stop at the end.", [".to-step", ".to-shot"]],
+  ["Check, then send", "After Stop, this panel on the right shows your recording. Black out anything private; nothing is sent until you confirm. To come back to TeachOnce, press its icon at the top of your browser.", []],
+] as const;
+const PANEL_PAGE = 2;
+
+const tellPanel = (type: "TEACHONCE_OPEN_PANEL" | "TEACHONCE_CLOSE_PANEL") =>
+  void chrome.runtime.sendMessage({ type } satisfies ExtensionMessage)?.catch(() => undefined);
+
+/** Three short lines, each beside what it talks about, until finished or skipped once. */
+function TourCard() {
+  const [page, setPage] = useState<number | null>(null);
+  const [place, setPlace] = useState<{
+    left: number;
+    top: number;
+    arrow: number;
+    ring: { left: number; top: number; width: number; height: number };
+  } | null>(null);
+  const card = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    void chrome.storage.local.get(TOUR_SEEN_STORAGE_KEY).then((store) => {
+      if (!store[TOUR_SEEN_STORAGE_KEY]) setPage(0);
+    });
+  }, []);
+
+  /* Ring the buttons of this step and put the card under them. */
+  useLayoutEffect(() => {
+    setPlace(null);
+    if (page === null || !card.current) return;
+    const root = card.current.getRootNode() as ParentNode;
+    const targets = TOUR[page][2]
+      .map((selector) => root.querySelector<HTMLElement>(selector))
+      .filter((el): el is HTMLElement => el !== null);
+    if (!targets.length) return;
+    targets.forEach((el) => el.setAttribute("data-tour-target", ""));
+    const measure = () => {
+      const rects = targets.map((el) => el.getBoundingClientRect());
+      const first = Math.min(...rects.map((r) => r.left));
+      const end = Math.max(...rects.map((r) => r.right));
+      const middle = (first + end) / 2;
+      const left = Math.max(12, Math.min(middle - 150, window.innerWidth - 312));
+      /* Under the whole toolbar, so the card never hides behind it. */
+      const bar = targets[0].closest(".to-bar")?.getBoundingClientRect().bottom ?? 0;
+      const below = Math.max(bar, ...rects.map((r) => r.bottom)) + 16;
+      const height = card.current?.offsetHeight ?? 0;
+      const fits = below + height < window.innerHeight;
+      const top = fits ? below : Math.min(...rects.map((r) => r.top)) - height - 16;
+      /* One frame around the step's buttons, so two never run into each other. */
+      const high = Math.min(...rects.map((r) => r.top));
+      const low = Math.max(...rects.map((r) => r.bottom));
+      const ring = { left: first - 2, top: high - 2, width: end - first + 4, height: low - high + 4 };
+      setPlace({ left, top, arrow: fits ? middle - left : -100, ring });
+    };
+    measure();
+    /* Again once the toolbar has slid in, and after it was moved. */
+    const later = window.setTimeout(measure, 600);
+    window.addEventListener("resize", measure);
+    window.addEventListener("pointerup", measure);
+    return () => {
+      window.clearTimeout(later);
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("pointerup", measure);
+      targets.forEach((el) => el.removeAttribute("data-tour-target"));
+    };
+  }, [page]);
+
+  /* Whatever the tour opened closes when it leaves that step, however it leaves. */
+  useEffect(() => {
+    if (page !== PANEL_PAGE) return;
+    return () => tellPanel("TEACHONCE_CLOSE_PANEL");
+  }, [page]);
+
+  if (page === null) return null;
+  const [title, body] = TOUR[page];
+  const last = page === TOUR.length - 1;
+  const done = () => {
+    setPage(null);
+    void chrome.storage.local.set({ [TOUR_SEEN_STORAGE_KEY]: true });
+  };
+  const next = () => {
+    if (last) return done();
+    /* Chrome opens the panel only from a click, so ask during this one. */
+    if (page + 1 === PANEL_PAGE) tellPanel("TEACHONCE_OPEN_PANEL");
+    setPage(page + 1);
+  };
+  return (
+    <>
+    {place && <div className="to-tour-ring" style={place.ring} aria-hidden="true" />}
+    <section
+      ref={card}
+      className="to-tour"
+      aria-label="How TeachOnce works"
+      data-corner={page === PANEL_PAGE ? "" : undefined}
+      style={place ? { left: place.left, top: place.top, ["--arrow" as string]: `${place.arrow}px` } : undefined}
+    >
+      <p className="to-tour-count">
+        {page + 1} of {TOUR.length}
+      </p>
+      <h2>{title}</h2>
+      <p>{body}</p>
+      <div className="to-tour-actions">
+        <button type="button" onClick={done}>
+          Skip
+        </button>
+        {page > 0 && (
+          <button type="button" onClick={() => setPage(page - 1)}>
+            Back
+          </button>
+        )}
+        <button type="button" data-primary onClick={next}>
+          {last ? "Got it" : "Next"}
+        </button>
+      </div>
+    </section>
+    </>
+  );
+}
+
 export function Overlay() {
   const [state, setState] = useState<RecorderState>(IDLE);
   const [confirmKind, setConfirmKind] = useState<
@@ -192,6 +316,8 @@ export function Overlay() {
      having opened it on this page. */
   const [open, setOpen] = useState(false);
   const [revealing, setRevealing] = useState(false);
+  /* A new workflow is waiting to be recorded: point at Record. */
+  const [wanted, setWanted] = useState(false);
   const prevHiddenRef = useRef(true);
 
   const flashConfirm = useCallback(
@@ -337,6 +463,13 @@ export function Overlay() {
   useEffect(() => {
     const handle = (msg: ExtensionMessage) => {
       switch (msg.type) {
+        case "TEACHONCE_SHOW_TOOLBAR":
+          setOpen(true);
+          void chrome.storage.local.get(PENDING_WORKFLOW_KEY).then((v) => {
+            const at = (v[PENDING_WORKFLOW_KEY] as { at?: number } | undefined)?.at ?? 0;
+            setWanted(Date.now() - at < 10 * 60_000);
+          });
+          break;
         case "TEACHONCE_START":
           start(msg.workflowName);
           break;
@@ -409,8 +542,8 @@ export function Overlay() {
      it was put on each site. Logged as a deviation in docs/handover.md. */
   /* A recording always shows the bar; afterwards it is a notch again. */
   useEffect(() => {
-    if (live) setOpen(false);
-  }, [live]);
+    if (live && open) setOpen(false);
+  }, [live, open]);
   const hidden = !live && !open && !counting;
 
   // Trigger a short slide-up animation when returning from hidden.
@@ -627,6 +760,9 @@ export function Overlay() {
           ? "Recording"
           : "Recorder ready";
 
+  /* TeachOnce's own pages keep the full view: no tab until a recording runs. */
+  if (hidden && window.location.origin === DASHBOARD_ORIGIN) return null;
+
   return (
     <>
       {counting && (
@@ -832,6 +968,7 @@ export function Overlay() {
             <button
               type="button"
               className="to-toggle"
+              data-wanted={(wanted && !live) || undefined}
               data-live={live || undefined}
               onClick={live ? () => void stop() : () => void startWithCountdown()}
               disabled={counting}
@@ -855,6 +992,9 @@ export function Overlay() {
           </div>
         </div>
       ))}
+
+      {/* After the toolbar, so its frame is drawn on top of it. */}
+      {open && !live && !counting && <TourCard />}
     </>
   );
 }

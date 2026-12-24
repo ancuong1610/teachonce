@@ -41,6 +41,8 @@ _INSTRUCTIONS = (
     "or changing how emails are processed). "
     "Set any unchanged field to null. "
     "emailSearch: a Gmail search query built only from what changeMessage asks for, else null. "
+    "Do not translate the words to search for. Write conditions such as unread, a date "
+    "range or an attachment as Gmail operators, never as words. "
     "columns: the full replacement list of columns chosen from allowedValues.columns, else null. "
     "summaryEmailTo: an email address copied exactly from changeMessage, else null. "
     "Everything you return is only a suggestion that the user will confirm. "
@@ -59,6 +61,8 @@ _INSTRUCTIONS_SHEETS = (
     "or changing how emails are processed). "
     "Set any unchanged field to null. "
     "emailSearch: a Gmail search query built only from what changeMessage asks for, else null. "
+    "Do not translate the words to search for. Write conditions such as unread, a date "
+    "range or an attachment as Gmail operators, never as words. "
     "columns: the full replacement list of columns chosen from allowedValues.columns, else null. "
     "summaryEmailTo: an email address copied exactly from changeMessage, else null. "
     "Everything you return is only a suggestion that the user will confirm. "
@@ -85,7 +89,7 @@ class ChangeOutput(BaseModel):
 
     supported: bool
     email_search: str | None
-    columns: list[Literal["From", "Subject", "Received date"]] | None
+    columns: list[Literal["From", "Subject", "Received date", "Amount"]] | None
     summary_email_to: str | None
 
 

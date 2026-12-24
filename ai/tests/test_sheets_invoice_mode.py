@@ -375,3 +375,103 @@ def test_outdated_reason_names_the_spreadsheet_switch():
     old = drafting.create_draft(excel_packet, draft_id="d", dependencies=excel)
     assert drafting.outdated_reason(old, excel) is None
     assert "Excel" in drafting.outdated_reason(old, sheets)
+
+
+def _sheets_deps(response):
+    model = _StaticModel(response)
+    deps = drafting.load_drafting_dependencies(task="gmail-invoices-to-sheets", model=model)
+    return deps, model
+
+
+def _real_shaped_packet():
+    """Synthetic, shaped like the converter's output for a real Gmail + Sheets recording:
+    bare hosts, page loads, icon controls named by their tag, typing in cells, no description."""
+    steps = [
+        ("open_page", "mail.google.com", "page"),
+        ("click", "mail.google.com", "Search mail"),
+        ("type", "mail.google.com", "input"),
+        ("click", "mail.google.com", "div"),
+        ("open_page", "docs.google.com", "page"),
+        ("click", "docs.google.com", "div"),
+        ("type", "docs.google.com", "div"),
+    ]
+    packet = _backend_packet()
+    packet["goalHint"] = {"summary": "Recorded task", "userAnnotations": []}
+    packet["actions"] = [
+        {
+            **packet["actions"][0],
+            "actionId": f"action_{n}",
+            "sequence": n,
+            "timestampMs": n * 1000,
+            "sourceEventIndex": n,
+            "kind": kind,
+            "application": host,
+            "target": target,
+            "input": {"classification": "sensitive", "capturePolicy": "masked"}
+            if kind == "type"
+            else None,
+            "evidenceRefs": [f"evt_{n}"],
+        }
+        for n, (kind, host, target) in enumerate(steps, 1)
+    ]
+    packet["phases"][0]["actionIds"] = [a["actionId"] for a in packet["actions"]]
+    return packet
+
+
+def test_real_shaped_gmail_and_sheets_recording_becomes_a_draft():
+    deps, model = _sheets_deps(
+        {"match": "unclear", "emailSearch": None, "columns": [], "summaryEmailTo": None}
+    )
+    result = drafting.create_draft(_real_shaped_packet(), draft_id="d", dependencies=deps)
+
+    assert len(model.requests) == 1
+    assert [step.app for step in result.steps] == [None, "gmail", None, "sheets", "gmail", "gmail"]
+    assert [q.id.rsplit("_", 1)[-1] for q in result.questions] == ["query", "columns", "email"]
+
+
+def test_recording_with_only_screenshots_says_nothing_was_recorded():
+    packet = _backend_packet()
+    packet["actions"] = []
+    packet["phases"][0]["actionIds"] = []
+    deps, model = _sheets_deps({})
+
+    with pytest.raises(drafting.DraftingError) as error:
+        drafting.create_draft(packet, draft_id="d", dependencies=deps)
+
+    assert error.value.code == "UNSUPPORTED_OPERATIONS"
+    assert "recorded no clicks or typing" in error.value.message
+    assert model.requests == []
+
+
+def test_amount_column_reads_the_full_message_and_never_changes_headers():
+    model = _StaticModel({
+        "match": "gmail_invoices_to_excel",
+        "emailSearch": "subject:invoice",
+        "columns": ["From", "Subject", "Received date", "Amount"],
+        "summaryEmailTo": "me@example.com",
+    })
+    deps = replace(
+        drafting.load_drafting_dependencies(task="gmail-invoices-to-sheets", model=model),
+        mcp=_SheetsReviewMcp(),
+    )
+    packet = _backend_packet()
+    draft = drafting.create_draft(packet, draft_id="draft_amount", dependencies=deps)
+    answers = [{"id": q.id, "value": q.suggested_answer} for q in draft.questions]
+    ready = drafting.answer_questions(draft, answers, packet=packet, dependencies=deps)
+    workflow = drafting.build_run_workflow(
+        ready,
+        confirmation={"confirmed": True, "actorId": "u", "confirmedAt": "2026-12-21T20:00:00Z"},
+        setup={
+            "gmailCredentialId": "g", "sheetsCredentialId": "s", "spreadsheetId": "i",
+            "sheetName": "Invoices", "labelId": "L",
+        },
+        dependencies=deps,
+    )
+    nodes = {n["type"]: n for n in workflow["nodes"] if n["type"] != "n8n-nodes-base.gmail"}
+    search = next(n for n in workflow["nodes"] if n["parameters"].get("operation") == "getAll")
+    assert search["parameters"]["simple"] is False
+    assigned = nodes["n8n-nodes-base.set"]["parameters"]["assignments"]["assignments"]
+    assert [a["name"] for a in assigned] == ["From", "Subject", "Received", "Amount"]
+    assert "$json.date" in assigned[2]["value"]
+    options = nodes["n8n-nodes-base.googleSheets"]["parameters"]["options"]
+    assert options == {"handlingExtraData": "error", "cellFormat": "RAW"}

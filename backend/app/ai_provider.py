@@ -25,9 +25,11 @@ from app.draft_provider import (
 )
 from app.trial_runner import (
     CommandRunner,
+    PreviewResult,
     TrialExecutionResult,
     TrialSafetyError,
     prepare_trial_workflow,
+    run_preview_workflow,
     run_trial_workflow,
     trial_workflow_id,
     validate_container_name,
@@ -39,6 +41,19 @@ SHEETS_TASK = "gmail-invoices-to-sheets"
 
 def default_task() -> str:
     return SHEETS_TASK if settings.spreadsheet == "sheets" else DEFAULT_TASK
+
+
+_GENERIC_UNSUPPORTED = "This task is not supported yet."
+
+
+def _unsupported_message() -> str:
+    """Say what can be built, so a refused recording shows what is missing."""
+    sheet = "Google Sheet" if settings.spreadsheet == "sheets" else "Excel workbook"
+    return (
+        "TeachOnce can't build this yet. So far it builds one task: adding invoice "
+        f"emails from Gmail to {'a' if sheet[0] == 'G' else 'an'} {sheet}. To try it, "
+        f"record yourself opening such an email in Gmail and then your {sheet}."
+    )
 
 PROVIDER_ERROR_CODE = "provider_error"
 PROVIDER_ERROR_MESSAGE = "Draft processing failed. Please try again."
@@ -136,6 +151,8 @@ def _map_drafting_error(exc: Any) -> Exception:
         # These messages are fixed texts written for the user.
         mapped = (mapped[0], getattr(exc, "message", "") or mapped[1])
     if mapped is not None:
+        if mapped[1] == _GENERIC_UNSUPPORTED:
+            mapped = (mapped[0], _unsupported_message())
         return DraftProviderError(mapped[0], mapped[1])
     return DraftProviderError(PROVIDER_ERROR_CODE, PROVIDER_ERROR_MESSAGE)
 
@@ -192,6 +209,9 @@ _TRIAL_SUCCESS_MESSAGE_SHEETS = (
     "Trial finished. Check the test Google Sheet to confirm the added rows."
 )
 _TRIAL_AUTH_EXPIRED_MESSAGE = "Sign-in expired. Reconnect your account and try again."
+_TRIAL_ALREADY_THERE_MESSAGE = (
+    "Every matching row is already in the test sheet. Nothing new was added."
+)
 _TRIAL_NOT_FOUND_MESSAGE = "The test workbook or worksheet could not be found."
 _TRIAL_NOT_FOUND_MESSAGE_SHEETS = "The test Google Sheet or tab could not be found."
 _TRIAL_TIMEOUT_MESSAGE = "Some rows may have been written. Check the test file."
@@ -284,7 +304,9 @@ def _map_execution_to_trial_result(
                     TrialStep(
                         id=step.id,
                         status="succeeded",
-                        summary="Added rows to the test Google Sheet.",
+                        summary="No new rows to add."
+                        if execution.all_already_there
+                        else "Added rows to the test Google Sheet.",
                     )
                 )
             else:
@@ -294,7 +316,11 @@ def _map_execution_to_trial_result(
             finishedAt=finished_at,
             steps=steps,
             rowsWritten=max(0, execution.rows_written),
-            message=_TRIAL_SUCCESS_MESSAGE_SHEETS if is_sheets else _TRIAL_SUCCESS_MESSAGE,
+            message=_TRIAL_ALREADY_THERE_MESSAGE
+            if execution.all_already_there
+            else _TRIAL_SUCCESS_MESSAGE_SHEETS
+            if is_sheets
+            else _TRIAL_SUCCESS_MESSAGE,
         )
 
     if execution.status == "timeout":
@@ -478,6 +504,53 @@ class AiDraftProvider:
         except drafting.DraftingError as exc:
             raise _map_drafting_error(exc) from None
         return _to_backend_draft_result(ai_result)
+
+    def preview_trial(self, state: dict[str, Any]) -> PreviewResult:
+        if settings.spreadsheet != "sheets":
+            raise PreviewUnavailableError()
+        trial_cfg = _read_trial_settings()
+        drafting = _import_drafting()
+        deps = self._deps(drafting)
+        restored = self._restore_ai_draft(drafting, state)
+        draft_id = str(restored.workflow_draft.draft_id)
+        try:
+            validate_container_name(trial_cfg["container"])
+            compiled = drafting.build_trial_workflow(
+                restored,
+                confirmation={
+                    "confirmed": True,
+                    "actorId": "teachonce-user",
+                    "confirmedAt": datetime.now(UTC).isoformat(),
+                },
+                dependencies=deps,
+                container=trial_cfg["container"],
+            )
+            setup_ids = {
+                key: trial_cfg[key]
+                for key in (
+                    "gmailCredentialId", "sheetsCredentialId",
+                    "spreadsheetId", "sheetName", "labelId",
+                )
+            }
+            prepared = prepare_trial_workflow(
+                drafting.apply_trial_setup(compiled, setup_ids),
+                workflow_id=trial_workflow_id(draft_id),
+                timezone=settings.trial_timezone,
+                preview=True,
+            )
+            return run_preview_workflow(
+                prepared,
+                container=trial_cfg["container"],
+                draft_id=draft_id,
+                expected_gmail_credential_id=trial_cfg["gmailCredentialId"],
+                expected_sheets_credential_id=trial_cfg["sheetsCredentialId"],
+                timeout_seconds=settings.trial_timeout_seconds,
+                runner=self._trial_runner,
+            )
+        except TrialSafetyError:
+            return PreviewResult(status="failed", error_category="other")
+        except drafting.DraftingError as exc:
+            raise _map_drafting_error(exc) from None
 
     def run_trial(
         self,

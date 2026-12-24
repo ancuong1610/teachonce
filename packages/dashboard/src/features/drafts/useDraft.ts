@@ -41,8 +41,9 @@ export function useDraft(draftId: string) {
   const [view, setView] = useState<DraftView>({ kind: "loading" });
   const [lostContact, setLostContact] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const busyRef = useRef(false);
+  /* The draft an action is running for: another draft stays usable. */
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const busyRef = useRef<string | null>(null);
   const current = useRef(draftId);
   current.current = draftId;
 
@@ -93,14 +94,15 @@ export function useDraft(draftId: string) {
       action: () => Promise<unknown>,
       options?: { skipReload?: boolean; rejectedMessage?: string; reloadOn503?: boolean },
     ): Promise<ActionResult> => {
-      if (busyRef.current) return "busy";
+      if (busyRef.current === draftId) return "busy";
       const id = draftId;
-      busyRef.current = true;
-      setBusy(true);
+      busyRef.current = id;
+      setBusyId(id);
       setNotice(null);
       try {
         const result = await action();
-        if (current.current !== id) return "ok";
+        /* Someone moved on: leave the other draft alone. */
+        if (current.current !== id) return "busy";
         if (options?.skipReload) return "ok";
         if (isFullDraft(result)) {
           setView((prev) =>
@@ -122,6 +124,7 @@ export function useDraft(draftId: string) {
         await load();
         return "ok";
       } catch (e) {
+        if (current.current !== id) return "busy";
         if (e instanceof ApiError && e.kind === "http" && e.status === 409) {
           await load();
           setNotice(
@@ -151,12 +154,14 @@ export function useDraft(draftId: string) {
         setNotice("Something went wrong on our side. Nothing was changed. Please try again in a moment.");
         return "failed";
       } finally {
-        busyRef.current = false;
-        setBusy(false);
+        if (busyRef.current === id) {
+          busyRef.current = null;
+          setBusyId(null);
+        }
       }
     },
     [draftId, load],
   );
 
-  return { view, lostContact, notice, busy, reload: load, run };
+  return { view, lostContact, notice, busy: busyId === draftId, reload: load, run };
 }

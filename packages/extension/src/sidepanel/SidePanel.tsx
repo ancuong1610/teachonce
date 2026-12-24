@@ -1,5 +1,4 @@
 import {
-  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -28,7 +27,6 @@ import {
 } from "../config";
 import { openReviewLayer } from "../layer/controller";
 import { IDLE_SEND_STATE } from "../sendFlow";
-import { TourContext } from "./Tour";
 import { showLibrary } from "./showLibrary";
 import { useReview } from "./useReview";
 
@@ -71,9 +69,7 @@ function plural(n: number, one: string, many = `${one}s`): string {
 export function SidePanel() {
   const [state, setState] = useState<RecorderState>(IDLE);
   const [sessionId, setSessionId] = useState<string | null>(null);
-  const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [persistedSendState, setPersistedSendState] =
@@ -89,10 +85,31 @@ export function SidePanel() {
 
   useEffect(() => setMoveNote(""), [sessionId]);
 
-  /* The next recording starts with an empty name. */
+  /* The library tab takes over once a recording is sent, so the panel closes.
+     Not when this page is an ordinary tab, or the library did not open. */
+  const wasSending = useRef(false);
   useEffect(() => {
-    if (persistedSendState.phase === "sent") setName("");
-  }, [persistedSendState.phase]);
+    const { phase } = persistedSendState;
+    if (phase === "sending") wasSending.current = true;
+    if (phase !== "sent" || !wasSending.current) return;
+    wasSending.current = false;
+    if (persistedSendState.libraryNotOpened) return;
+    void chrome.tabs?.getCurrent?.().then((tab) => {
+      if (!tab) window.close();
+    });
+  }, [persistedSendState]);
+
+  /* The tour opened this panel to show it, and is done with it. */
+  useEffect(() => {
+    const close = (msg: ExtensionMessage) => {
+      if (msg.type !== "TEACHONCE_CLOSE_PANEL") return;
+      void chrome.tabs?.getCurrent?.().then((tab) => {
+        if (!tab) window.close();
+      });
+    };
+    chrome.runtime.onMessage?.addListener(close);
+    return () => chrome.runtime.onMessage?.removeListener(close);
+  }, []);
 
   /* A picture moved by keyboard keeps the focus in its new step. */
   const [focusShot, setFocusShot] = useState<string | null>(null);
@@ -176,21 +193,6 @@ export function SidePanel() {
   }, [recording, state.startedAt, state.phases]);
 
   const totalLiveCaptures = state.phases.reduce((a, p) => a + p.captureCount, 0);
-
-  async function start() {
-    setError(null);
-    setBusy(true);
-    setConfirmOpen(false);
-    /* Clears the "Sent" note left by the previous recording. */
-    setPersistedSendState(IDLE_SEND_STATE);
-    void chrome.storage.local.set({ [SEND_STATE_STORAGE_KEY]: IDLE_SEND_STATE });
-    const res = await send({
-      type: "TEACHONCE_START",
-      workflowName: name || undefined,
-    });
-    setBusy(false);
-    if (!res.ok) setError(res.error ?? "Could not start recording.");
-  }
 
   /* ---------- Live recording & countdown states (kept clean, nothing from older sessions) ---------- */
   if (recording) {
@@ -295,8 +297,8 @@ export function SidePanel() {
       <div className="sp">
         <Header
           phaseCount={0}
-          title="Record a task"
-          description="Do the task once while TeachOnce watches. It learns the steps from you."
+          title="Nothing to check"
+          description="Open the page where you do the task, then press the TeachOnce icon. The toolbar appears there."
         />
 
         <div className="sp__body sp__body--form">
@@ -318,53 +320,15 @@ export function SidePanel() {
               <span>Recording deleted. Nothing was sent.</span>
             </div>
           )}
-          <label className="sp__label" htmlFor="wf">
-            Workflow name
-          </label>
-          <input
-            id="wf"
-            className="sp__input"
-            placeholder="e.g. Add a new team member"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && void start()}
-          />
           {(error || notice) && (
             <p className="sp__error">
               <Icon name="info" size={13} /> {error ?? notice}
             </p>
           )}
-          <h2 className="sp__sectionTitle">How it works</h2>
-          <ol className="sp__how">
-            <li>Press <strong>Start recording</strong>. A toolbar appears on the page.</li>
-            <li>Do your task. Press <strong>New step</strong> when you move to the next part.</li>
-            <li>Press <strong>Stop</strong>, check what was recorded, then send it.</li>
-          </ol>
-          <p className="sp__note sp__privacy">
-            <Icon name="lock" size={14} />
-            <span>
-              Passwords are never captured. Sensitive fields are masked before anything is
-              stored.
-            </span>
-          </p>
+          <Button variant="primary" onClick={() => void showLibrary()}>
+            Open workflow library
+          </Button>
         </div>
-
-        <footer className="sp__foot">
-          <div className="sp__summary">
-            <span className="sp__summaryLeft">Nothing recorded yet</span>
-            <span className="sp__status" data-tone="neutral">
-              Ready
-            </span>
-          </div>
-          <button
-            className="sp__send"
-            disabled={busy}
-            onClick={() => void start()}
-          >
-            <Icon name="record" size={15} />{" "}
-            {busy ? "Starting…" : "Start recording"}
-          </button>
-        </footer>
       </div>
     );
   }
@@ -773,7 +737,6 @@ function Header({
   title: string;
   description: string;
 }) {
-  const openTour = useContext(TourContext);
   return (
     <header className="sp__head">
       <div className="sp__brandRow">
@@ -781,11 +744,6 @@ function Header({
         <span className="sp__brandRight">
           {phaseCount > 0 && (
             <span className="sp__count">{plural(phaseCount, "step")}</span>
-          )}
-          {openTour && (
-            <button type="button" className="sp__textBtn" onClick={openTour}>
-              Show tour
-            </button>
           )}
         </span>
       </div>
@@ -942,12 +900,15 @@ function ReviewStepCard({
                 }}
                 onDragStart={(e) => {
                   e.dataTransfer.setData(CAPTURE_DRAG, cap.id);
-                  /* The ghost is the picture alone, never what sits beside it. */
-                  const img = e.currentTarget.querySelector("img");
-                  if (img) e.dataTransfer.setDragImage(img, img.width / 2, img.height / 2);
+                  /* The ghost is the picture and its black boxes: no number, no ×, no blank strip. */
+                  const box = e.currentTarget.querySelector("img")?.parentElement;
+                  if (box) e.dataTransfer.setDragImage(box, box.offsetWidth / 2, box.offsetHeight / 2);
                 }}
               >
                 <div className="sp__gridFrame">
+                  <span className="sp__gridNumber" aria-hidden="true">
+                    {ci + 1}
+                  </span>
                   <EvidenceThumbnail
                     src={cap.thumb}
                     redacted={maskCount > 0}
@@ -971,10 +932,6 @@ function ReviewStepCard({
                     <Icon name="close" size={14} />
                   </button>
                 </div>
-                <span className="sp__gridMeta">
-                  Picture {ci + 1}
-                  {maskCount > 0 ? ` · ${maskCount} hidden` : ""}
-                </span>
               </div>
             );
           })}

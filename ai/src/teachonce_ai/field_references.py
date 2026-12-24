@@ -23,7 +23,67 @@ _COMPILER_FIELD_EXPRESSIONS: dict[str, str] = {
         for field in _FORMULA_SAFE_TEXT_FIELDS
     },
 }
-_COMPILER_EXPRESSION_VALUES = frozenset(_COMPILER_FIELD_EXPRESSIONS.values())
+# The amount of an invoice, read from the subject and body by a fixed rule. A line has to
+# start with a total label and end with its money. Anything else, two different totals,
+# or wording that says a figure is before tax, leaves the cell empty.
+_NUMBER = r"\d+(?:[.,']\d{3})*(?:[.,]\d{1,2})?"
+_CURRENCY = r"(?:€|\$|£|₫|EUR\b|USD\b|GBP\b|CHF\b|VND\b)"
+_MONEY = rf"(?:{_CURRENCY}[ \t\u00a0]?{_NUMBER}|{_NUMBER}[ \t\u00a0]?{_CURRENCY})"
+_GAP = r"[ \t\u00a0*|]*"
+_TAX_NOTE = r"(?:\((?:incl|inkl)[^()\n]{0,20}\))?"
+_TOTAL_LABEL = (
+    r"(?:grand total|total amount due|total amount|total due|amount due|amount paid"
+    r"|amount charged|balance due|invoice total|invoice amount|total"
+    r"|gesamtbetrag|rechnungsbetrag|rechnungssumme|bruttobetrag|gesamtsumme|endbetrag"
+    r"|zahlbetrag|zu zahlen|gesamt"
+    r"|tổng thanh toán|tổng cộng|tổng tiền)"
+)
+_BEFORE_TAX = r"zzgl|\bexcl|\bexkl|(?:plus|\+) ?(?:vat|tax|mwst)|chưa (?:bao gồm )?(?:thuế|vat)"
+# Every figure with a currency, spaced thousands included. A larger one than the total
+# line means that line may be a net or a unit figure, so the cell stays empty.
+_FIGURE = r"\d+(?:[.,'’ \u00a0]\d{3})*(?:[.,]\d{1,2})?"
+_ANY_MONEY = rf"{_CURRENCY}[ \t\u00a0]?{_FIGURE}|{_FIGURE}[ \t\u00a0]?{_CURRENCY}"
+_VALUE = (
+    "((s) => Number(s.replace(/[^0-9.,]/g, '').replace(/[.,](?=\\d{3}(?!\\d))/g, '')"
+    ".replace(',', '.')))"
+)
+_AMOUNT_EXPRESSION = (
+    "={{ ((text) => ((found) => found.length && found.every((f) => f[0] === found[0][0]) "
+    f"&& Array.from(text.matchAll(/{_ANY_MONEY}/gi)).every((m) => {_VALUE}(m[0]) <= {_VALUE}(found[0][1])) "
+    "? found[0][1] : '')("
+    f"/{_BEFORE_TAX}/i.test(text) ? [] : Array.from(text.matchAll("
+    f"/^{_GAP}{_TOTAL_LABEL}{_GAP}{_TAX_NOTE}{_GAP}[:=]?\\s*({_MONEY})"
+    f"(?={_GAP}{_TAX_NOTE}[ \\t\\u00a0*|.]*\\r?$)/gim), "
+    "(m) => [m[1].replace(/[^0-9.,]/g, '') + m[1].replace(/[0-9.,'\\s]/g, '').toUpperCase()"
+    ".replace('EUR', '€').replace('USD', '$').replace('GBP', '£'), m[1]])))"
+    "(String($json.subject ?? '') + '\\n' + String($json.text ?? '')) }}"
+)
+
+
+def _text_expression(source: str) -> str:
+    return f'={{{{ String({source}).replace(/^[=+\\-@\\t\\r]/, "\'$&") }}}}'
+
+
+# Only the full message has the body. It names the fields differently, so a mapping
+# that asks for the amount reads the other columns from the full message too.
+_FULL_MESSAGE_EXPRESSIONS: dict[str, str] = {
+    # The raw header line is what the short form returns; use it unless it is encoded.
+    "From": _text_expression(
+        "/=\\?/.test($json.headers?.from ?? '=?') ? ($json.from?.text ?? '') "
+        ": $json.headers.from.replace(/^from:\\s*/i, '').replace(/\\r?\\n\\s+/g, ' ').trim()"
+    ),
+    "Subject": _text_expression("$json.subject ?? ''"),
+    "internalDate": (
+        "={{ $json.date ? DateTime.fromJSDate(new Date($json.date))"
+        ".toFormat('yyyy-MM-dd HH:mm') : '' }}"
+    ),
+    "amount": _AMOUNT_EXPRESSION,
+}
+# Columns worked out here rather than returned by Gmail.
+AMOUNT_FIELD = "amount"
+_COMPILER_EXPRESSION_VALUES = frozenset(_COMPILER_FIELD_EXPRESSIONS.values()) | frozenset(
+    _FULL_MESSAGE_EXPRESSIONS.values()
+)
 
 
 def is_field_name(value: Any) -> bool:
@@ -96,7 +156,9 @@ def render_field_reference(field_name: str) -> str:
     return f"={{{{ $json.{field_name} }}}}"
 
 
-def render_compiler_field_expression(field_name: str) -> str:
+def render_compiler_field_expression(field_name: str, *, full_message: bool = False) -> str:
     if not is_field_name(field_name):
         raise ValueError(f"Invalid field reference name: {field_name!r}")
+    if full_message and field_name in _FULL_MESSAGE_EXPRESSIONS:
+        return _FULL_MESSAGE_EXPRESSIONS[field_name]
     return _COMPILER_FIELD_EXPRESSIONS.get(field_name, render_field_reference(field_name))

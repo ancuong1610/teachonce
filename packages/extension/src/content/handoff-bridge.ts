@@ -17,15 +17,22 @@ export function runHandoffBridge(): void {
 function listenForPrepare(): void {
   window.addEventListener("message", (e: MessageEvent) => {
     if (e.source !== window || e.origin !== window.location.origin) return;
-    const data = e.data as { type?: string; name?: unknown; goal?: unknown } | null;
+    const data = e.data as { type?: string; name?: unknown; url?: unknown } | null;
     if (data?.type !== PREPARE_MESSAGE) return;
     const name = typeof data.name === "string" ? data.name.slice(0, 200) : "";
-    const goal = typeof data.goal === "string" ? data.goal.slice(0, 500) : "";
+    const url = typeof data.url === "string" && /^https?:\/\//i.test(data.url) ? data.url : "";
     if (!name) return;
     void chrome.storage.local
       .set({
-        [PENDING_WORKFLOW_KEY]: { name, goal, at: Date.now() },
+        [PENDING_WORKFLOW_KEY]: { name, at: Date.now() },
       })
-      .then(() => window.postMessage({ type: PREPARED_MESSAGE }, window.location.origin));
+      .then(() => {
+        if (url) {
+          void chrome.runtime
+            .sendMessage({ type: "TEACHONCE_OPEN_START", url })
+            ?.catch(() => undefined);
+        }
+        window.postMessage({ type: PREPARED_MESSAGE }, window.location.origin);
+      });
   });
 }

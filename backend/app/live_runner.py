@@ -59,7 +59,9 @@ _CREDENTIAL_NODE_KEYS = _BASE_NODE_KEYS | {"credentials"}
 _SEND_NODE_KEYS = _CREDENTIAL_NODE_KEYS | {"executeOnce"}
 
 _ALLOWED_TRIGGER_PARAM_KEYS = frozenset()
-_ALLOWED_SEARCH_PARAM_KEYS = frozenset({"resource", "operation", "filters", "limit", "returnAll"})
+_ALLOWED_SEARCH_PARAM_KEYS = frozenset(
+    {"resource", "operation", "filters", "limit", "returnAll", "simple"}
+)
 _ALLOWED_MAP_PARAM_KEYS = frozenset({"mode", "includeOtherFields", "assignments"})
 _ALLOWED_EXCEL_APPEND_PARAM_KEYS = frozenset(
     {"resource", "operation", "dataMode", "workbook", "worksheet"}
@@ -358,6 +360,13 @@ def validate_live_workflow(
                 expected_id=expected_gmail_credential_id,
             )
             _validate_param_keys(params, _ALLOWED_SEARCH_PARAM_KEYS, "disallowed_search_parameter")
+            if params.get("simple", True) is not True and not any(
+                a.get("name") == "Amount"
+                for n in nodes
+                if n.get("type") == _SET_TYPE
+                for a in n["parameters"]["assignments"]["assignments"]
+            ):
+                raise LiveSafetyError("disallowed_search_parameter")
             if params.get("returnAll", False) is not False:
                 raise LiveSafetyError("gmail_return_all_enabled")
             limit = params.get("limit")

@@ -541,3 +541,138 @@
 .arrivalTitle + ul {
   margin-top: var(--space-3);
 }
+
+/* List on the left, the chosen workflow on the right; each scrolls on its own. */
+.split {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: var(--list-width, 340px) 0 minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.split[data-collapsed] {
+  grid-template-columns: 40px minmax(0, 1fr);
+}
+
+.split[data-collapsed] > .page {
+  display: none;
+}
+
+.divider {
+  position: relative;
+  z-index: 2;
+}
+
+.dragger {
+  position: absolute;
+  inset: 0 -5px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.dragger:hover,
+.dragger:focus-visible {
+  background: linear-gradient(to right, transparent 4px, var(--color-action-primary) 4px 6px, transparent 6px);
+  outline: none;
+}
+
+.openList,
+.closeList {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 44px;
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-subtle);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.openList {
+  align-self: center;
+  justify-self: center;
+}
+
+.closeList {
+  position: absolute;
+  top: 50%;
+  left: -14px;
+  transform: translateY(-50%);
+}
+
+.split > .page {
+  border-right: 1px solid var(--color-border-default);
+  padding: var(--space-6) var(--space-4) 64px;
+}
+
+.detail {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.split .card {
+  position: relative;
+  gap: var(--space-2);
+  padding: var(--space-4);
+}
+
+.split .open {
+  border: 2px solid var(--color-action-primary);
+  padding: 15px;
+}
+
+.split .cardTitle {
+  flex: none;
+  font-size: var(--fs-base);
+  line-height: 1.35;
+}
+
+/* The whole row opens the workflow. */
+.cardLink {
+  color: inherit;
+  text-decoration: none;
+}
+
+.cardLink::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-panel);
+}
+
+.split .cardActions,
+.split .confirmBox {
+  position: relative;
+  z-index: 1;
+}
+
+/* One column on a narrow screen: the list, or the open workflow. */
+@media (max-width: 899px) {
+  .split,
+  .split[data-collapsed] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .split[data-collapsed] > .page {
+    display: block;
+  }
+
+  .divider,
+  .openList {
+    display: none;
+  }
+
+  .split > .page {
+    border-right: 0;
+  }
+
+  .split[data-detail] > .page,
+  .split[data-collapsed][data-detail] > .page,
+  .split:not([data-detail]) > .detail {
+    display: none;
+  }
+}

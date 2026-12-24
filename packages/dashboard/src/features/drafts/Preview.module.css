@@ -1,0 +1,129 @@
+.preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.label {
+  margin-bottom: var(--space-2);
+  font: var(--type-label);
+  color: var(--color-text-secondary);
+}
+
+.email {
+  margin: 0;
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-control);
+}
+
+.field {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  font: var(--type-body);
+}
+
+.field + .field {
+  border-top: 1px solid var(--color-border-divider);
+}
+
+.field dt {
+  color: var(--color-text-secondary);
+}
+
+.field dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-text-primary);
+}
+
+.scroll {
+  overflow-x: auto;
+}
+
+.row {
+  width: 100%;
+  border-collapse: collapse;
+  font: var(--type-body);
+  color: var(--color-text-primary);
+}
+
+.row th,
+.row td {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border-default);
+  text-align: left;
+  vertical-align: top;
+}
+
+.row th {
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.row td {
+  min-width: 8rem;
+  overflow-wrap: anywhere;
+}
+
+.row td button {
+  width: 100%;
+  min-height: var(--size-hit-target);
+  padding: 0;
+  border: 1px dashed var(--color-record-text);
+  border-radius: var(--radius-control);
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.row td button:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
+/* No room for a row side by side: one line for each cell, named. */
+@media (max-width: 600px) {
+  .row thead {
+    display: none;
+  }
+
+  .row,
+  .row tbody,
+  .row tr,
+  .row td {
+    display: block;
+  }
+
+  .row td::before {
+    content: attr(data-label);
+    display: block;
+    font: var(--type-caption);
+    opacity: 0.7;
+  }
+}
+
+.mark {
+  display: inline-block;
+  min-width: 1.25rem;
+  margin-right: var(--space-2);
+  border: 1px solid currentcolor;
+  border-radius: var(--radius-pill);
+  font: var(--type-caption);
+  text-align: center;
+}
+
+/* One tint per column, the same on the email and on the row. The number says it too. */
+[data-tone="1"]:is(dd, td, span) { background: #fdf0c2; color: #111; }
+[data-tone="2"]:is(dd, td, span) { background: #d6e9ff; color: #111; }
+[data-tone="3"]:is(dd, td, span) { background: #d9f2d9; color: #111; }
+[data-tone="4"]:is(dd, td, span) { background: #f0defa; color: #111; }
+
+.question {
+  font: var(--type-body-medium);
+  font-weight: 600;
+  color: var(--color-text-primary);
+}

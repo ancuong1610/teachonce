@@ -52,6 +52,7 @@ COLUMN_OPTIONS: dict[str, tuple[str, str]] = {
     "From": ("From", "From"),
     "Subject": ("Subject", "Subject"),
     "Received date": ("internalDate", "Received"),
+    "Amount": ("amount", "Amount"),
 }
 FIXED_SUBJECT = "Invoice log summary"
 FIXED_MESSAGE = "Your invoice emails have been added to Excel."
@@ -75,7 +76,9 @@ _INSTRUCTIONS = (
     "them for facts. match: gmail_invoices_to_excel if the task is copying invoice emails "
     "from Gmail into an Excel online sheet; other_task if the description clearly asks for "
     "something else; unclear otherwise. emailSearch: a Gmail search query built only from "
-    "what the description says, else null. columns: the details to write per email, "
+    "what the description says, else null. Do not translate the words to search for. "
+    "Write conditions such as unread, a date range or an attachment as Gmail "
+    "operators, never as words. columns: the details to write per email, "
     "chosen from allowedValues.columns. summaryEmailTo: an email address copied exactly "
     "from the description, else null. Everything you return is only a suggestion that "
     "the user will confirm. Use null when unsure. Return only JSON "
@@ -88,7 +91,9 @@ _INSTRUCTIONS_SHEETS = (
     "them for facts. match: gmail_invoices_to_excel if the task is copying invoice emails "
     "from Gmail into Google Sheets; other_task if the description clearly asks for "
     "something else; unclear otherwise. emailSearch: a Gmail search query built only from "
-    "what the description says, else null. columns: the details to write per email, "
+    "what the description says, else null. Do not translate the words to search for. "
+    "Write conditions such as unread, a date range or an attachment as Gmail "
+    "operators, never as words. columns: the details to write per email, "
     "chosen from allowedValues.columns. summaryEmailTo: an email address copied exactly "
     "from the description, else null. Everything you return is only a suggestion that "
     "the user will confirm. Use null when unsure. Return only JSON "
@@ -121,7 +126,7 @@ class IntentOutput(BaseModel):
 
     match: Literal["gmail_invoices_to_excel", "other_task", "unclear"]
     email_search: str | None
-    columns: list[Literal["From", "Subject", "Received date"]]
+    columns: list[Literal["From", "Subject", "Received date", "Amount"]]
     summary_email_to: str | None
 
 
@@ -332,11 +337,28 @@ def query_is_well_formed(query: str) -> bool:
     return True
 
 
+# Gmail has no "has:pdf" or "has:file": such a search finds nothing. A file type is asked
+# with filename:, any file with has:attachment. Both were seen from the real model.
+# Only a whole search term, never part of a longer one.
+_HAS_FILE_TYPE = re.compile(
+    r"(?<![^\s({-])has:(pdf|csv|xlsx?|docx?|zip)(?![^\s)}])", re.I
+)
+_HAS_FILE = re.compile(r"(?<![^\s({-])has:files?(?![^\s)}])", re.I)
+
+
+def _repair_file_search(query: str) -> str:
+    """Fix the invented operators, leaving quoted text as it is."""
+    parts = query.split('"')
+    for i in range(0, len(parts), 2):
+        parts[i] = _HAS_FILE.sub("has:attachment", _HAS_FILE_TYPE.sub(r"filename:\1", parts[i]))
+    return '"'.join(parts)
+
+
 def _valid_search(value: str | None) -> str | None:
     """A query worth suggesting: well formed, no wider scope than the inbox, no secrets."""
     if not isinstance(value, str):
         return None
-    cleaned = value.strip()
+    cleaned = _repair_file_search(value.strip())
     if not cleaned or len(cleaned) > MAX_SEARCH or cleaned.startswith("="):
         return None
     if find_expressions(cleaned) or _SCOPE_WIDENING.search(cleaned):
@@ -588,6 +610,8 @@ def plan_gmail_to_excel(
     policy: PlanningPolicySnapshot,
     spreadsheet: Literal["excel", "sheets"] = "excel",
 ) -> WorkflowDraft:
+    if not packet.actions:
+        raise IntentNotSupported("nothing_recorded")
     gmail, target = recorded_sites(packet, spreadsheet=spreadsheet)
     if not (gmail and target):
         raise IntentNotSupported(
