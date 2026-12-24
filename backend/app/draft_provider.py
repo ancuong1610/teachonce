@@ -21,6 +21,10 @@ class TrialNotConfiguredError(RuntimeError):
     """Raised when trial runs are not configured yet."""
 
 
+class PreviewUnavailableError(RuntimeError):
+    """Raised when this setup cannot show a preview (only Google Sheets can)."""
+
+
 class DraftProviderError(RuntimeError):
     """Raised when a draft provider fails with a safe user-facing code and message."""
 
@@ -125,8 +129,15 @@ class DraftProvider(Protocol):
         confirmation: dict[str, Any],
     ) -> ProviderTrialResult: ...
 
+    def preview_trial(self, state: dict[str, Any]) -> Any:
+        """Read one real email and return the row it would add. Writes and stores nothing."""
+        ...
+
 
 class UnavailableDraftProvider:
+    def preview_trial(self, state: dict[str, Any]) -> Any:
+        raise PreviewUnavailableError()
+
     def create_draft(self, packet: dict[str, Any], *, draft_id: str) -> DraftResult:
         raise ProviderNotConfiguredError()
 
@@ -171,6 +182,10 @@ _SIMULATED_STEPS = [
 
 
 class SimulatedDraftProvider:
+    def preview_trial(self, state: dict[str, Any]) -> Any:
+        # Preview values must come from a real read, so nothing is made up here.
+        raise PreviewUnavailableError()
+
     """Deterministic local provider enabled only via TEACHONCE_DRAFT_PROVIDER=simulated."""
 
     def create_draft(self, packet: dict[str, Any], *, draft_id: str) -> DraftResult:
