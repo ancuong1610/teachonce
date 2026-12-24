@@ -62,6 +62,12 @@ export function PreviewSection({ draftId, revision, busy, onTry, onReject, onWro
     </Button>
   );
 
+  const rejectButton = (
+    <Button size="lg" variant="ghost" disabled={busy} onClick={onReject}>
+      Reject
+    </Button>
+  );
+
   const shown = state.at === "shown" ? state : null;
   const blocks = shown && shown.preview.email ? toBlocks(shown.preview) : null;
 
@@ -104,6 +110,7 @@ export function PreviewSection({ draftId, revision, busy, onTry, onReject, onWro
               Try the preview again
             </Button>
             {tryButton("Test without a preview", "secondary")}
+            {rejectButton}
           </div>
         </>
       )}
@@ -120,6 +127,8 @@ export function PreviewSection({ draftId, revision, busy, onTry, onReject, onWro
             <Button size="lg" disabled={busy} onClick={() => onWrong(null)}>
               Change the search
             </Button>
+            {tryButton("Test anyway", "secondary")}
+            {rejectButton}
           </div>
         </>
       )}
@@ -159,6 +168,7 @@ export function PreviewSection({ draftId, revision, busy, onTry, onReject, onWro
                 <Button size="lg" disabled={busy} onClick={() => setState({ ...shown, wrong: true })}>
                   No, something is wrong
                 </Button>
+                {rejectButton}
               </div>
             </>
           )}

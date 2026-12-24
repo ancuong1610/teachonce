@@ -832,7 +832,10 @@ def start_trial(draft_id: str, body: TrialRequest, background_tasks: BackgroundT
 
 @router.post("/drafts/{draft_id}/preview")
 def preview_trial(draft_id: str, body: PreviewRequest, response: Response):
-    """Show one real email and the row it would add. Changes and stores nothing."""
+    """Show one real email and the row it would add. Writes and stores none of it.
+
+    Like a trial, it leaves an inactive workflow (no email content) in n8n.
+    """
     collection = drafts_collection()
     doc = _get_draft_or_404(collection, draft_id)
     if doc["revision"] != body.revision:

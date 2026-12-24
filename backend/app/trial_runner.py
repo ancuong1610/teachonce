@@ -1333,7 +1333,8 @@ def run_preview_workflow(
         expected_sheets_credential_id=expected_sheets_credential_id,
         preview=True,
     )
-    with _draft_guard(draft_id):
+    # Its own key: a preview still reading must not fail a test (the container lock queues them).
+    with _draft_guard(f"preview:{draft_id}"):
         result = execute_workflow_in_container(
             workflow,
             container=container,
