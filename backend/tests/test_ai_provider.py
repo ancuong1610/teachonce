@@ -300,6 +300,7 @@ def test_drafting_error_mapped_without_model_text(
     from teachonce_ai import drafting
 
     _, _, client = ai_env
+    monkeypatch.setattr(ai_provider.settings, "spreadsheet", "excel")
     secret_model_text = "SECRET_MODEL_LEAK_workflowDraft_raw_output"
 
     def fail_create_draft(packet, *, draft_id, dependencies):
