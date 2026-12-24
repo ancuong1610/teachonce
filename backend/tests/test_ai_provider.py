@@ -281,7 +281,13 @@ def test_missing_package_gives_ai_not_configured(ai_env, monkeypatch):
 @pytest.mark.parametrize(
     ("ai_code", "expected_code", "expected_message"),
     [
-        ("UNKNOWN_TASK", "task_not_supported", "This task is not supported yet."),
+        (
+            "UNKNOWN_TASK",
+            "task_not_supported",
+            "TeachOnce can't build this yet. So far it builds one task: adding invoice "
+            "emails from Gmail to an Excel workbook. To try it, record yourself opening "
+            "such an email in Gmail and then your Excel workbook.",
+        ),
         ("PLAN_FAILED", "ai_unavailable", "The AI could not be reached. Please try again."),
         ("INVALID_PACKET", "record_again", "The recording could not be read. Please record again."),
         ("TOTALLY_NEW_ERROR", "provider_error", "Draft processing failed. Please try again."),
