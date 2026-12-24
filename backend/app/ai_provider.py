@@ -208,7 +208,7 @@ _TRIAL_SUCCESS_MESSAGE_SHEETS = (
 )
 _TRIAL_AUTH_EXPIRED_MESSAGE = "Sign-in expired. Reconnect your account and try again."
 _TRIAL_ALREADY_THERE_MESSAGE = (
-    "Every matching email is already in the test sheet. Nothing new was added."
+    "Every matching row is already in the test sheet. Nothing new was added."
 )
 _TRIAL_NOT_FOUND_MESSAGE = "The test workbook or worksheet could not be found."
 _TRIAL_NOT_FOUND_MESSAGE_SHEETS = "The test Google Sheet or tab could not be found."

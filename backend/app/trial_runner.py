@@ -93,7 +93,8 @@ def _skip_parameters(fields: list[str]) -> dict[str, Any]:
         "fieldsToMatchString": ", ".join(fields),
         "joinMode": "keepNonMatches",
         "outputDataFrom": "input1",
-        "options": {},
+        # A missing detail is null here and "" when read back from the sheet.
+        "options": {"fuzzyCompare": True},
     }
 
 
