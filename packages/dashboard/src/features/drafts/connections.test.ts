@@ -26,6 +26,9 @@ describe("account buttons", () => {
     expect(actionsFor(gmail({ grantStatus: "reconnect" }))).toEqual(["signin", "disconnect"]);
     expect(actionsFor(gmail({ grantStatus: "granted" }))).toEqual(["disconnect"]);
     expect(actionsFor(gmail({ grantStatus: "unavailable" }))).toEqual([]);
+    expect(actionsFor(gmail({ grantStatus: "unavailable", account: "a@example.com" }))).toEqual([
+      "disconnect",
+    ]);
     expect(actionsFor(gmail({}))).toEqual([]);
     expect(actionsFor(gmail({ app: "excel", grantStatus: "not_connected" }))).toEqual([]);
   });
@@ -35,7 +38,7 @@ describe("account buttons", () => {
     expect(granted.label).toBe("Access given");
     expect(granted.note).toMatch(/No run has worked/);
     expect(accountView(gmail({ grantStatus: "granted", status: "connected" })).note).toMatch(
-      /run has worked/,
+      /earlier run worked/,
     );
     const manual = accountView(gmail({ grantStatus: "not_connected", status: "connected" }));
     expect(manual.label).toBe("Set up by hand");

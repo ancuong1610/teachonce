@@ -11,11 +11,13 @@ export type ConnectionAction = "connect" | "signin" | "disconnect";
 const isGoogle = (app: string) => app === "gmail" || app === "sheets";
 
 /* Buttons only when the server says where access stands. Excel has no sign-in. */
-export function actionsFor({ app, grantStatus }: ConnectionEntry): ConnectionAction[] {
+export function actionsFor({ app, grantStatus, account }: ConnectionEntry): ConnectionAction[] {
   if (!isGoogle(app)) return [];
   if (grantStatus === "not_connected") return ["connect"];
   if (grantStatus === "reconnect") return ["signin", "disconnect"];
   if (grantStatus === "granted") return ["disconnect"];
+  /* Sign-in switched off but an account is still saved: it can still be removed. */
+  if (grantStatus === "unavailable" && account) return ["disconnect"];
   return [];
 }
 
@@ -60,7 +62,7 @@ export function accountView({ app, status, grantStatus }: ConnectionEntry): Acco
     return RUN_VIEW[status] ?? RUN_VIEW.not_checked;
   }
   if (grantStatus === "reconnect") {
-    return { tone: "warning", label: "Sign in again", note: "Press Sign in again." };
+    return { tone: "warning", label: "Sign in again", note: "TeachOnce's access has ended. Press Sign in again." };
   }
   if (grantStatus === "not_connected") {
     if (status === "not_connected") {
@@ -76,7 +78,7 @@ export function accountView({ app, status, grantStatus }: ConnectionEntry): Acco
   }
   const note =
     status === "connected"
-      ? "A run has worked with this account."
+      ? "An earlier run worked with this account."
       : status === "not_connected"
         ? "TeachOnce cannot use it yet. Ask the person who set up TeachOnce."
         : "No run has worked with it yet. Try one of your workflows.";
