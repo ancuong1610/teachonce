@@ -40,6 +40,19 @@ SHEETS_TASK = "gmail-invoices-to-sheets"
 def default_task() -> str:
     return SHEETS_TASK if settings.spreadsheet == "sheets" else DEFAULT_TASK
 
+
+_GENERIC_UNSUPPORTED = "This task is not supported yet."
+
+
+def _unsupported_message() -> str:
+    """Say what can be built, so a refused recording shows what is missing."""
+    sheet = "Google Sheet" if settings.spreadsheet == "sheets" else "Excel workbook"
+    return (
+        "TeachOnce can't build this yet. So far it builds one task: adding invoice "
+        f"emails from Gmail to {'a' if sheet[0] == 'G' else 'an'} {sheet}. To try it, "
+        f"record yourself opening such an email in Gmail and then your {sheet}."
+    )
+
 PROVIDER_ERROR_CODE = "provider_error"
 PROVIDER_ERROR_MESSAGE = "Draft processing failed. Please try again."
 
@@ -136,6 +149,8 @@ def _map_drafting_error(exc: Any) -> Exception:
         # These messages are fixed texts written for the user.
         mapped = (mapped[0], getattr(exc, "message", "") or mapped[1])
     if mapped is not None:
+        if mapped[1] == _GENERIC_UNSUPPORTED:
+            mapped = (mapped[0], _unsupported_message())
         return DraftProviderError(mapped[0], mapped[1])
     return DraftProviderError(PROVIDER_ERROR_CODE, PROVIDER_ERROR_MESSAGE)
 
