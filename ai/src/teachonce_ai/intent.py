@@ -52,6 +52,7 @@ COLUMN_OPTIONS: dict[str, tuple[str, str]] = {
     "From": ("From", "From"),
     "Subject": ("Subject", "Subject"),
     "Received date": ("internalDate", "Received"),
+    "Amount": ("amount", "Amount"),
 }
 FIXED_SUBJECT = "Invoice log summary"
 FIXED_MESSAGE = "Your invoice emails have been added to Excel."
@@ -125,7 +126,7 @@ class IntentOutput(BaseModel):
 
     match: Literal["gmail_invoices_to_excel", "other_task", "unclear"]
     email_search: str | None
-    columns: list[Literal["From", "Subject", "Received date"]]
+    columns: list[Literal["From", "Subject", "Received date", "Amount"]]
     summary_email_to: str | None
 
 

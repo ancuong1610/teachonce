@@ -83,7 +83,10 @@ def _picked_fields(node: Mapping[str, Any] | None) -> list[str]:
         return []
     names = [str(a["name"]) for a in assignments.get("assignments") or [] if a.get("name")]
     # An expression must never reach the Merge node's parameters.
-    return [] if any(n.startswith("=") for n in names) else names
+    if any(n.startswith("=") for n in names):
+        return []
+    # Amount does not identify a row: rows written without it must still match.
+    return [n for n in names if n != "Amount"]
 
 
 def _skip_parameters(fields: list[str]) -> dict[str, Any]:

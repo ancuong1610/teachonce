@@ -262,7 +262,7 @@ def test_multi_select_answer_flows_through_to_compiled_workflow():
     assert len(draft.questions) == 3
     col_q = next(q for q in draft.questions if q.id.endswith("_columns"))
     assert col_q.answer_type is AnswerType.MULTI_SELECT
-    assert col_q.options == ["From", "Subject", "Received date"]
+    assert col_q.options == ["From", "Subject", "Received date", "Amount"]
 
     ready = answer_questions(
         draft,

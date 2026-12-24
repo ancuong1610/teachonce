@@ -383,6 +383,7 @@ class ExcelReviewMcp:
             },
         ]
         gmail_properties = [
+            {"name": "simple", "type": "boolean", "default": True},
             {
                 "name": "resource",
                 "type": "options",
