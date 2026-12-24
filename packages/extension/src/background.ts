@@ -20,6 +20,7 @@ import {
   SEND_STATE_STORAGE_KEY,
   STATE_STORAGE_KEY,
   removedCapturesStorageKey,
+  PENDING_WORKFLOW_KEY,
   reviewDraftStorageKey,
 } from "./config";
 import { removeAllReviewLayers } from "./layer/controller";
@@ -276,7 +277,7 @@ chrome.storage.onChanged?.addListener((changes, area) => {
 
 /* A tab opened before the extension was loaded has no toolbar yet, and some
    pages never allow one: say so on the icon instead of doing nothing. */
-async function showToolbar(tabId: number): Promise<void> {
+async function showToolbar(tabId: number): Promise<boolean> {
   const show = () =>
     chrome.tabs.sendMessage(tabId, { type: "TEACHONCE_SHOW_TOOLBAR" }, { frameId: 0 });
   try {
@@ -287,24 +288,56 @@ async function showToolbar(tabId: number): Promise<void> {
       await show();
     });
     await chrome.action.setBadgeText({ tabId, text: "" });
+    return true;
   } catch {
     await chrome.action.setBadgeText({ tabId, text: "!" }).catch(() => undefined);
     await chrome.action
       .setTitle({ tabId, title: "TeachOnce cannot work on this page. Try another page." })
       .catch(() => undefined);
+    return false;
   }
 }
 
-/* The page where a new task starts, with the toolbar already showing. */
-async function openStartPage(url: string): Promise<void> {
-  const tab = await chrome.tabs.create({ url });
-  const loaded = (tabId: number, change: { status?: string }) => {
-    if (tabId !== tab.id || change.status !== "complete") return;
-    chrome.tabs.onUpdated.removeListener(loaded);
-    void showToolbar(tabId);
-  };
-  chrome.tabs.onUpdated.addListener(loaded);
+/* A workflow named in the library and not recorded yet. */
+interface PendingWorkflow {
+  name?: string;
+  goal?: string;
+  at: number;
+  /* The toolbar was already put on a page for it. */
+  shown?: boolean;
 }
+
+async function pendingWorkflow(): Promise<PendingWorkflow | null> {
+  const store = await chrome.storage.local.get(PENDING_WORKFLOW_KEY);
+  const pending = store[PENDING_WORKFLOW_KEY] as PendingWorkflow | undefined;
+  return pending && Date.now() - pending.at < 10 * 60_000 ? pending : null;
+}
+
+/* The next web page the person goes to gets the toolbar, once. */
+async function offerToolbar(tab: chrome.tabs.Tab): Promise<void> {
+  const url = tab.url ?? "";
+  if (tab.id === undefined || !/^https?:/.test(url) || url.startsWith(`${DASHBOARD_ORIGIN}/`)) return;
+  const pending = await pendingWorkflow();
+  if (!pending || pending.shown) return;
+  await chrome.storage.local.set({ [PENDING_WORKFLOW_KEY]: { ...pending, shown: true } });
+  if (!(await showToolbar(tab.id))) {
+    await chrome.storage.local.set({ [PENDING_WORKFLOW_KEY]: pending });
+  }
+}
+
+const offer = (tab: chrome.tabs.Tab) => void offerToolbar(tab).catch(() => undefined);
+chrome.tabs.onActivated?.addListener(({ tabId }) => {
+  void chrome.tabs.get(tabId).then(offer).catch(() => undefined);
+});
+chrome.tabs.onUpdated?.addListener((_tabId, change, tab) => {
+  if (change.status === "complete" && tab.active) offer(tab);
+});
+chrome.windows?.onFocusChanged?.addListener((windowId) => {
+  void chrome.tabs
+    .query({ active: true, windowId })
+    .then(([tab]) => tab && offer(tab))
+    .catch(() => undefined);
+});
 
 chrome.action?.onClicked.addListener((tab) => {
   const url = tab.url ?? "";
@@ -462,10 +495,23 @@ async function startRecording(
 
     const startedAt = Date.now();
     const recordingId = uid();
+    const pending = await pendingWorkflow().catch(() => null);
+    if (pending) {
+      await chrome.storage.local
+        .set({
+          [reviewDraftStorageKey(recordingId)]: {
+            redactions: {},
+            removedLabels: [],
+            taskDescription: pending.goal ?? "",
+          },
+        })
+        .catch(() => undefined);
+      await chrome.storage.local.remove(PENDING_WORKFLOW_KEY).catch(() => undefined);
+    }
     const rec: StoredRecording = {
       id: recordingId,
       version: "1.0",
-      workflowName: workflowName?.trim() || "Untitled task",
+      workflowName: workflowName?.trim() || pending?.name || "Untitled task",
       href: "",
       status: "recording",
       startedAt,
@@ -1070,15 +1116,6 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
         .then(() => startRecording((msg as { workflowName?: string }).workflowName))
         .then(sendResponse, (e: unknown) => sendResponse({ ok: false, error: errorMessage(e) }));
       return true;
-    }
-
-    case "TEACHONCE_OPEN_START": {
-      const { url } = msg as { url?: string };
-      /* Only our own library may ask, and only for a web page. */
-      if (sender.tab?.url?.startsWith(`${DASHBOARD_ORIGIN}/`) && /^https?:\/\//i.test(url ?? "")) {
-        void openStartPage(url!).catch(() => undefined);
-      }
-      return false;
     }
 
     case "TEACHONCE_OPEN_PANEL": {

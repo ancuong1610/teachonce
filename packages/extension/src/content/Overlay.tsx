@@ -394,16 +394,7 @@ export function Overlay() {
       }
       if (token !== preToken.current) return;
       setPreCount(null);
-      let name = workflowName;
-      try {
-        const v = await chrome.storage?.local?.get(PENDING_WORKFLOW_KEY);
-        const pending = v?.[PENDING_WORKFLOW_KEY] as { name?: string } | undefined;
-        if (!name && pending?.name) name = pending.name;
-        if (pending) await chrome.storage.local.remove(PENDING_WORKFLOW_KEY);
-      } catch {
-        /* no storage in the harness; record unnamed */
-      }
-      start(name);
+      start(workflowName);
     },
     [start, state.status],
   );
