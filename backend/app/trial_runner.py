@@ -79,7 +79,11 @@ TRIAL_SKIP_NODE = "TeachOnce: leave out rows already there"
 
 def _picked_fields(node: Mapping[str, Any] | None) -> list[str]:
     assignments = ((node or {}).get("parameters") or {}).get("assignments") or {}
-    return [str(a["name"]) for a in assignments.get("assignments") or [] if a.get("name")]
+    if (node or {}).get("type") != "n8n-nodes-base.set":
+        return []
+    names = [str(a["name"]) for a in assignments.get("assignments") or [] if a.get("name")]
+    # An expression must never reach the Merge node's parameters.
+    return [] if any(n.startswith("=") for n in names) else names
 
 
 def _skip_parameters(fields: list[str]) -> dict[str, Any]:
@@ -677,7 +681,12 @@ def validate_trial_workflow(
         if not isinstance(node, Mapping):
             raise TrialSafetyError("invalid_workflow")
         node_type = node.get("type")
-        is_skip_node = node_type == _MERGE_TYPE and node.get("name") == TRIAL_SKIP_NODE
+        is_skip_node = (
+            spreadsheet == "sheets"
+            and node_type == _MERGE_TYPE
+            and node.get("typeVersion") == 3
+            and node.get("name") == TRIAL_SKIP_NODE
+        )
         if is_skip_node:
             sources = _feeding_nodes(workflow, TRIAL_SKIP_NODE)
             picked = [f for n in nodes if n.get("name") in sources for f in _picked_fields(n)]
@@ -1025,6 +1034,7 @@ def _parse_execution_result(
         if isinstance(n, Mapping) and is_target_node(n) and n.get("name")
     }
 
+    read_names = {TRIAL_READ_NODE} if spreadsheet == "sheets" else set()
     payload = _extract_json_payload(stdout)
     gmail_count: int | None = None
     gmail_ran = False
@@ -1058,7 +1068,7 @@ def _parse_execution_result(
                             all_runs_succeeded = False
                             if name in gmail_names:
                                 failed_node_type = "gmail"
-                            elif name in target_names:
+                            elif name in target_names or name in read_names:
                                 failed_node_type = failed_node_type or target_node_kind
                             else:
                                 failed_node_type = failed_node_type or "other"
@@ -1085,7 +1095,8 @@ def _parse_execution_result(
                         continue
                     node_errs = _node_error_objects(run_data, name)
                     if node_errs:
-                        failed_node_type = failed_node_type or "other"
+                        kind = target_node_kind if name in read_names else "other"
+                        failed_node_type = failed_node_type or kind
                         structured_errors.extend(node_errs)
 
             result_error = result_data.get("error")
