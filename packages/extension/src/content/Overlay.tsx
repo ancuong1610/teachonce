@@ -458,7 +458,7 @@ export function Overlay() {
           setOpen(true);
           void chrome.storage.local.get(PENDING_WORKFLOW_KEY).then((v) => {
             const at = (v[PENDING_WORKFLOW_KEY] as { at?: number } | undefined)?.at ?? 0;
-            setWanted(Date.now() - at < 10 * 60_000);
+            setWanted(Date.now() - at < 60 * 60_000);
           });
           break;
         case "TEACHONCE_START":

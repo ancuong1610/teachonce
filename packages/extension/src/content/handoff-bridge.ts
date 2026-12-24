@@ -20,7 +20,7 @@ function listenForPrepare(): void {
     const data = e.data as { type?: string; name?: unknown; goal?: unknown } | null;
     if (data?.type !== PREPARE_MESSAGE) return;
     const name = typeof data.name === "string" ? data.name.slice(0, 200) : "";
-    const goal = typeof data.goal === "string" ? data.goal.slice(0, 500) : "";
+    const goal = typeof data.goal === "string" ? data.goal.slice(0, 1000) : "";
     if (!name) return;
     void chrome.storage.local
       .set({

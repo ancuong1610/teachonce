@@ -303,23 +303,24 @@ interface PendingWorkflow {
   name?: string;
   goal?: string;
   at: number;
-  /* The toolbar was already put on a page for it. */
-  shown?: boolean;
+  /* The tab the toolbar was put on for it. */
+  tabId?: number;
 }
 
 async function pendingWorkflow(): Promise<PendingWorkflow | null> {
   const store = await chrome.storage.local.get(PENDING_WORKFLOW_KEY);
   const pending = store[PENDING_WORKFLOW_KEY] as PendingWorkflow | undefined;
-  return pending && Date.now() - pending.at < 10 * 60_000 ? pending : null;
+  return pending && Date.now() - pending.at < 60 * 60_000 ? pending : null;
 }
 
-/* The next web page the person goes to gets the toolbar, once. */
+/* The next web page the person goes to gets the toolbar, and keeps it while
+   that tab moves on (a sign-in page first, say). Other tabs are left alone. */
 async function offerToolbar(tab: chrome.tabs.Tab): Promise<void> {
   const url = tab.url ?? "";
   if (tab.id === undefined || !/^https?:/.test(url) || url.startsWith(`${DASHBOARD_ORIGIN}/`)) return;
   const pending = await pendingWorkflow();
-  if (!pending || pending.shown) return;
-  await chrome.storage.local.set({ [PENDING_WORKFLOW_KEY]: { ...pending, shown: true } });
+  if (!pending || (pending.tabId !== undefined && pending.tabId !== tab.id)) return;
+  await chrome.storage.local.set({ [PENDING_WORKFLOW_KEY]: { ...pending, tabId: tab.id } });
   if (!(await showToolbar(tab.id))) {
     await chrome.storage.local.set({ [PENDING_WORKFLOW_KEY]: pending });
   }

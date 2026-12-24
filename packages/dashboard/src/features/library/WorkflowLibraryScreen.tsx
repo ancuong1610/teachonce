@@ -384,6 +384,8 @@ export function WorkflowLibraryScreen() {
   function openCreateModal() {
     clearPrepare();
     setPrepare("idle");
+    setNewName("");
+    setNewGoal("");
     setCreating(true);
   }
 
