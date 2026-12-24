@@ -1219,10 +1219,50 @@ def _parse_execution_result(
     )
 
 
-# What the user is shown of the email that the preview read.
-_PREVIEW_EMAIL_FIELDS = ("From", "Subject", "internalDate", "snippet")
+# Gmail names the same things differently in its short and its full message. Both are
+# shown under the short names. A column that reads the body (the amount) comes first.
+_PREVIEW_SOURCES = (
+    ("text", "snippet"),
+    ("headers", "From"),
+    ("from", "From"),
+    ("From", "From"),
+    ("subject", "Subject"),
+    ("Subject", "Subject"),
+    ("date", "internalDate"),
+    ("internalDate", "internalDate"),
+)
 _PREVIEW_TEXT_LIMIT = 500
 _JSON_FIELD_RE = re.compile(r"\$json\.([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def _preview_source(expression: str) -> str | None:
+    fields = _JSON_FIELD_RE.findall(expression)
+    return next(
+        (shown for field, shown in _PREVIEW_SOURCES if field in fields),
+        fields[0] if fields else None,
+    )
+
+
+def _preview_email(item: Mapping[str, Any], columns: list[dict[str, str | None]]) -> dict[str, str]:
+    sender = item.get("from")
+    values = {
+        "From": item.get("From", sender.get("text") if isinstance(sender, Mapping) else None),
+        "Subject": item.get("Subject", item.get("subject")),
+        "internalDate": item.get("internalDate", item.get("date")),
+        "snippet": item.get("snippet", item.get("text")),
+    }
+    # Show the line of the body that a cell was taken from, however far down it is.
+    body = item.get("text")
+    for column in columns:
+        if column["source"] == "snippet" and column["value"] and isinstance(body, str):
+            line = next((line for line in body.splitlines() if column["value"] in line), None)
+            if line is not None:
+                values["snippet"] = line.strip()
+                break
+    for column in columns:
+        if column["source"] and column["source"] not in values:
+            values[column["source"]] = item.get(column["source"])
+    return {name: _shown(value) for name, value in values.items() if value is not None}
 
 
 @dataclass(frozen=True)
@@ -1295,21 +1335,17 @@ def _parse_preview_result(
     columns: list[dict[str, str | None]] = []
     assignments = (set_node.get("parameters") or {}).get("assignments") or {}
     for assignment in assignments.get("assignments") or []:
-        found = _JSON_FIELD_RE.search(str(assignment.get("value") or ""))
         columns.append(
             {
                 "name": str(assignment.get("name")),
-                "source": found.group(1) if found else None,
+                "source": _preview_source(str(assignment.get("value") or "")),
                 "value": _shown(rows[0].get(assignment.get("name"))),
             }
         )
-    shown_fields = dict.fromkeys(
-        [*_PREVIEW_EMAIL_FIELDS, *(c["source"] for c in columns if c["source"])]
-    )
     return PreviewResult(
         status="succeeded",
         email_count=len(emails),
-        email={f: _shown(emails[0].get(f)) for f in shown_fields if f in emails[0]},
+        email=_preview_email(emails[0], columns),
         columns=columns,
     )
 

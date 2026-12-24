@@ -17,7 +17,7 @@ describe("toBlocks", () => {
     expect(fields.map((f) => [f.name, f.marks])).toEqual([
       ["From", [3]],
       ["Subject", [1]],
-      ["First lines", []],
+      ["In the text", []],
     ]);
   });
 });

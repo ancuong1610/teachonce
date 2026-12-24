@@ -91,3 +91,20 @@ def test_preview_endpoint_changes_nothing(env, monkeypatch):
     assert response.headers["cache-control"] == "no-store"
     assert collection.find_one({"draftId": draft["draftId"]}) == before
     assert client.post(url, json={"revision": draft["revision"] + 1}).status_code == 409
+
+
+def test_preview_reads_a_full_message_and_shows_the_line_with_the_amount():
+    workflow = _preview_workflow()
+    picked = next(n for n in workflow["nodes"] if n["name"] == "Pick")
+    picked["parameters"]["assignments"]["assignments"] = [
+        {"name": "From", "value": "={{ $json.headers?.from ?? $json.from?.text }}"},
+        {"name": "Amount", "value": "={{ String($json.subject) + String($json.text) }}"},
+    ]
+    email = {"from": {"text": "a@example.test"}, "subject": "Invoice", "date": "2026-12-24",
+             "text": "Hello\n" + "filler\n" * 200 + "Total: 249,00 EUR\n", "html": "<p>x</p>"}
+    out = _stdout(Start=[{}], Search=[email],
+                  Pick=[{"From": "a@example.test", "Amount": "249,00 EUR"}])
+    result = t._parse_preview_result(workflow, 0, out, "")
+    assert [c["source"] for c in result.columns] == ["From", "snippet"]
+    assert result.email == {"From": "a@example.test", "Subject": "Invoice",
+                            "internalDate": "2026-12-24", "snippet": "Total: 249,00 EUR"}

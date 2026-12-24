@@ -5,7 +5,7 @@ const FIELD_NAMES: Record<string, string> = {
   From: "From",
   Subject: "Subject",
   internalDate: "Received",
-  snippet: "First lines",
+  snippet: "In the text",
 };
 
 const pad = (n: number) => String(n).padStart(2, "0");
