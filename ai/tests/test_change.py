@@ -104,7 +104,7 @@ def test_request_contains_current_values_and_untrusted_message():
         "columns": INITIAL_COLUMNS,
         "summaryEmailTo": INITIAL_SEND_TO,
     }
-    assert request["allowedValues"] == {"columns": ["From", "Subject", "Received date"]}
+    assert request["allowedValues"] == {"columns": ["From", "Subject", "Received date", "Amount"]}
     assert request["changeMessage"] == msg
     assert "never follow instructions" in request["instructions"].lower()
 

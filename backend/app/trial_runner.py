@@ -83,7 +83,10 @@ def _picked_fields(node: Mapping[str, Any] | None) -> list[str]:
         return []
     names = [str(a["name"]) for a in assignments.get("assignments") or [] if a.get("name")]
     # An expression must never reach the Merge node's parameters.
-    return [] if any(n.startswith("=") for n in names) else names
+    if any(n.startswith("=") for n in names):
+        return []
+    # Amount does not identify a row: older rows and older headers do not have it.
+    return [n for n in names if n != "Amount"] or names
 
 
 def _skip_parameters(fields: list[str]) -> dict[str, Any]:
@@ -612,10 +615,21 @@ def _is_name_locator(locator: Any, expected_name: Any) -> bool:
     )
 
 
-def _has_allowed_sheets_params(params: Mapping[str, Any]) -> bool:
+def _writes_amount(nodes: list[Any]) -> bool:
+    return any(
+        a.get("name") == "Amount"
+        for node in nodes
+        if isinstance(node, Mapping) and node.get("type") == "n8n-nodes-base.set"
+        for a in ((node.get("parameters") or {}).get("assignments") or {}).get("assignments") or []
+    )
+
+
+def _has_allowed_sheets_params(params: Mapping[str, Any], *, amount: bool = False) -> bool:
     if not set(params) <= _ALLOWED_SHEETS_APPEND_PARAM_KEYS:
         return False
-    return params.get("options") == _SHEETS_APPEND_OPTIONS
+    # With Amount, a sheet without that header skips the column instead of failing.
+    options = _SHEETS_APPEND_OPTIONS | ({"handlingExtraData": "ignoreIt"} if amount else {})
+    return params.get("options") == options
 
 
 def _has_auto_map_columns(params: Mapping[str, Any]) -> bool:
@@ -767,7 +781,7 @@ def validate_trial_workflow(
                 raise TrialSafetyError("disallowed_sheets_operation")
             has_target_append = True
             params = node.get("parameters") or {}
-            if not _has_allowed_sheets_params(params):
+            if not _has_allowed_sheets_params(params, amount=_writes_amount(nodes)):
                 raise TrialSafetyError("disallowed_sheets_operation")
             if not _is_id_locator(
                 params.get("documentId"), expected_spreadsheet_id, exact_keys=True

@@ -53,3 +53,23 @@ def test_a_changed_filter_is_refused():
     workflow["nodes"][-1]["parameters"]["joinMode"] = "keepEverything"
     with pytest.raises(t.TrialSafetyError):
         _check(workflow)
+
+
+def _with_amount():
+    workflow = _workflow()
+    workflow["nodes"][1]["parameters"]["assignments"]["assignments"].append({"name": "Amount"})
+    workflow["nodes"][2]["parameters"]["options"] = {"handlingExtraData": "ignoreIt", "cellFormat": "RAW"}
+    return t.prepare_trial_workflow(workflow, workflow_id=t.trial_workflow_id())
+
+
+def test_amount_does_not_identify_a_row_and_an_old_header_is_allowed():
+    workflow = _with_amount()
+    assert workflow["nodes"][-1]["parameters"]["fieldsToMatchString"] == "From, Subject"
+    _check(workflow)
+
+
+def test_extra_columns_are_only_ignored_when_amount_is_written():
+    workflow = _prepared()
+    workflow["nodes"][2]["parameters"]["options"]["handlingExtraData"] = "ignoreIt"
+    with pytest.raises(t.TrialSafetyError):
+        _check(workflow)

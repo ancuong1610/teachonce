@@ -202,8 +202,9 @@ _QUESTION_SPECS: dict[tuple[str, str], _QuestionSpec] = {
         slug="columns",
         text="Which details should be added as columns?",
         reason=(
-            "These columns are written for each matching email. Only these three can be "
-            "written for now, so amounts and attached files are not copied."
+            "These columns are written for each matching email. Amount is filled only when "
+            "the email text shows one clear total, and attached files are not read. A sheet "
+            "that already has a header row needs an Amount header."
         ),
         answer_type=AnswerType.MULTI_SELECT,
         options=tuple(_COLUMN_OPTIONS),
@@ -1063,6 +1064,9 @@ def apply_trial_setup(workflow: Mapping[str, Any], setup: Mapping[str, Any]) -> 
                 }
                 # n8n's defaults would add columns to the header and evaluate email text as formulas.
                 params["options"] = {"handlingExtraData": "error", "cellFormat": "RAW"}
+                # A sheet made before Amount existed has no such header: leave it out there.
+                if _writes_amount(result):
+                    params["options"]["handlingExtraData"] = "ignoreIt"
 
     if not (matched_gmail and matched_target and matched_label):
         target_name = "Google Sheets" if is_sheets else "Excel"
@@ -1073,6 +1077,15 @@ def apply_trial_setup(workflow: Mapping[str, Any], setup: Mapping[str, Any]) -> 
 
     result["active"] = False
     return result
+
+
+def _writes_amount(workflow: Mapping[str, Any]) -> bool:
+    return any(
+        assignment.get("name") == "Amount"
+        for node in workflow["nodes"]
+        if node.get("type") == "n8n-nodes-base.set"
+        for assignment in (node.get("parameters", {}).get("assignments", {}).get("assignments", []))
+    )
 
 
 def build_run_workflow(

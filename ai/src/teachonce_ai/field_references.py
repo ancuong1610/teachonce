@@ -23,7 +23,53 @@ _COMPILER_FIELD_EXPRESSIONS: dict[str, str] = {
         for field in _FORMULA_SAFE_TEXT_FIELDS
     },
 }
-_COMPILER_EXPRESSION_VALUES = frozenset(_COMPILER_FIELD_EXPRESSIONS.values())
+# The amount of an invoice, read from the subject and body by a fixed rule: a total
+# label directly followed by money. No match, or two different ones, stays empty.
+_NUMBER = r"\d+(?:[.,']\d{3})*(?:[.,]\d{1,2})?(?![.,']?\d)"
+_CURRENCY = r"(?:€|\$|£|₫|EUR\b|USD\b|GBP\b|CHF\b|VND\b)"
+_MONEY = rf"(?:{_CURRENCY}\s?{_NUMBER}|{_NUMBER}\s?{_CURRENCY})"
+_TOTAL_LABEL = (
+    r"(?<![A-Za-zÀ-ỹ])(?<!sub[ -])(?<!net )(?<!netto )(?<!tax )(?<!vat )"
+    r"(?:grand total|total amount due|total amount|total due|amount due|amount paid"
+    r"|amount charged|balance due|invoice total|invoice amount|payment of|total"
+    r"|gesamtbetrag|rechnungsbetrag|gesamtsumme|endbetrag|zahlbetrag|zu zahlen|gesamt|betrag"
+    r"|tổng cộng|tổng tiền|số tiền)"
+    r"(?:\s*\((?:incl|inkl)[^()\n]{0,20}\))?"
+)
+_AMOUNT_EXPRESSION = (
+    "={{ ((found) => found.length && found.every((f) => f[0] === found[0][0]) "
+    "? found[0][1] : '')(Array.from("
+    "(String($json.subject ?? '') + '\\n' + String($json.text ?? ''))"
+    f".matchAll(/{_TOTAL_LABEL}\\s*(?:[:=]|is\\b)?\\s*({_MONEY})/gi), "
+    "(m) => [m[1].replace(/[^0-9.,]/g, '') + m[1].replace(/[0-9.,'\\s]/g, '').toUpperCase()"
+    ".replace('EUR', '€').replace('USD', '$').replace('GBP', '£'), m[1]])) }}"
+)
+
+
+def _text_expression(source: str) -> str:
+    return f'={{{{ String({source}).replace(/^[=+\\-@\\t\\r]/, "\'$&") }}}}'
+
+
+# Only the full message has the body. It names the fields differently, so a mapping
+# that asks for the amount reads the other columns from the full message too.
+_FULL_MESSAGE_EXPRESSIONS: dict[str, str] = {
+    # The raw header line is what the short form returns; use it unless it is encoded.
+    "From": _text_expression(
+        "/=\\?/.test($json.headers?.from ?? '=?') ? ($json.from?.text ?? '') "
+        ": $json.headers.from.replace(/^from:\\s*/i, '').replace(/\\r?\\n\\s+/g, ' ').trim()"
+    ),
+    "Subject": _text_expression("$json.subject ?? ''"),
+    "internalDate": (
+        "={{ $json.date ? DateTime.fromJSDate(new Date($json.date))"
+        ".toFormat('yyyy-MM-dd HH:mm') : '' }}"
+    ),
+    "amount": _AMOUNT_EXPRESSION,
+}
+# Columns worked out here rather than returned by Gmail.
+AMOUNT_FIELD = "amount"
+_COMPILER_EXPRESSION_VALUES = frozenset(_COMPILER_FIELD_EXPRESSIONS.values()) | frozenset(
+    _FULL_MESSAGE_EXPRESSIONS.values()
+)
 
 
 def is_field_name(value: Any) -> bool:
@@ -96,7 +142,9 @@ def render_field_reference(field_name: str) -> str:
     return f"={{{{ $json.{field_name} }}}}"
 
 
-def render_compiler_field_expression(field_name: str) -> str:
+def render_compiler_field_expression(field_name: str, *, full_message: bool = False) -> str:
     if not is_field_name(field_name):
         raise ValueError(f"Invalid field reference name: {field_name!r}")
+    if full_message and field_name in _FULL_MESSAGE_EXPRESSIONS:
+        return _FULL_MESSAGE_EXPRESSIONS[field_name]
     return _COMPILER_FIELD_EXPRESSIONS.get(field_name, render_field_reference(field_name))
