@@ -276,7 +276,13 @@ export function DraftScreen() {
   const { draftId = "" } = useParams();
   const navigate = useNavigate();
   /* What a row in the list was pressed for, and when. */
-  const asked = useLocation().state as { want?: "run" | "schedule"; at?: number } | null;
+  const { pathname, state } = useLocation();
+  const asked = state as { want?: "run" | "schedule"; at?: number } | null;
+  /* Used once: a reload or a tab switch must not ask again. */
+  const answeredAsk = useCallback(
+    () => navigate(pathname, { replace: true, state: null }),
+    [navigate, pathname],
+  );
   const runAsk = asked?.want === "run" ? asked.at : undefined;
   const scheduleAsk = asked?.want === "schedule" ? asked.at : undefined;
   const { view, lostContact, notice, busy, reload, run } = useDraft(draftId);
@@ -802,7 +808,8 @@ export function DraftScreen() {
           {!switchUnfinished && (
             <>
               <RunItSection
-                ask={runAsk}
+                ask={draft.draftId === draftId ? runAsk : undefined}
+                onAsked={answeredAsk}
                 draftId={draft.draftId}
                 revision={draft.revision}
                 spreadsheetApp={isSheets ? "sheets" : "excel"}
@@ -814,7 +821,8 @@ export function DraftScreen() {
                 onConflict={handleConflictReload}
               />
               <ScheduleSection
-                ask={scheduleAsk}
+                ask={draft.draftId === draftId ? scheduleAsk : undefined}
+                onAsked={answeredAsk}
                 draftId={draft.draftId}
                 revision={draft.revision}
                 onConflict={handleConflictReload}

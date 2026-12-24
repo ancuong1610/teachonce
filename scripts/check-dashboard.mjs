@@ -1260,6 +1260,11 @@ async function runAndScheduleFlow(browser, be) {
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await page.getByRole("button", { name: "Hide your workflows" }).click();
   await page.getByRole("button", { name: "Show your workflows" }).click();
+  /* New workflow asks where the task starts. */
+  await page.getByRole("button", { name: "New workflow", exact: true }).click();
+  await page.getByRole("heading", { name: "Where does the task start?" }).waitFor();
+  await shot(page, "start-picker");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
 
   // Schedule: off by default, toggle on, change time, save, shows Next run.
   const toggle = page.getByRole("switch");

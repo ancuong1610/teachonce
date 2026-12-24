@@ -12,7 +12,6 @@ import { Icon } from "@teachonce/shared";
 
 import {
   Button,
-  CreateWorkflowSetup,
   Making,
   SearchInput,
   StatusPill,
@@ -39,6 +38,7 @@ import {
 import { usePoll } from "@/features/drafts/usePoll";
 
 import { nextStep } from "./nextStep";
+import { StartPicker } from "./StartPicker";
 
 import styles from "./WorkflowLibraryScreen.module.css";
 
@@ -176,8 +176,6 @@ export function WorkflowLibraryScreen() {
 
   const [creating, setCreating] = useState(false);
   const [prepare, setPrepare] = useState<"idle" | "waiting" | "ready" | "missing">("idle");
-  const [newName, setNewName] = useState("");
-  const [newGoal, setNewGoal] = useState("");
   const modalRef = useRef<HTMLDivElement>(null);
   const preparedRef = useRef<HTMLDivElement>(null);
   const prepareListenerRef = useRef<((e: MessageEvent) => void) | null>(null);
@@ -301,6 +299,12 @@ export function WorkflowLibraryScreen() {
     card.scrollIntoView({ block: "nearest" });
   }, [arrivedId, items]);
 
+  /* Asking for the list brings it back if it was put away. */
+  const showList = list.setCollapsed;
+  useEffect(() => {
+    if (askedForList) showList(false);
+  }, [askedForList, showList]);
+
   /* The open workflow says when it changed, so its row stays true. */
   useEffect(() => {
     const refresh = () => {
@@ -387,7 +391,7 @@ export function WorkflowLibraryScreen() {
     setPrepare("idle");
   }
 
-  function startCreating() {
+  function startCreating(name: string, url: string) {
     clearPrepare();
     setPrepare("waiting");
     const onMessage = (e: MessageEvent) => {
@@ -401,8 +405,8 @@ export function WorkflowLibraryScreen() {
     window.postMessage(
       {
         type: "teachonce:prepare",
-        name: newName.trim(),
-        goal: newGoal.trim(),
+        name,
+        url,
       },
       window.location.origin,
     );
@@ -413,8 +417,8 @@ export function WorkflowLibraryScreen() {
   }
 
   /* A row's button opens the workflow and says what it was pressed for. */
-  function openFor(id: string, want: "run" | "schedule") {
-    navigate(`/drafts/${encodeURIComponent(id)}`, { state: { want, at: Date.now() } });
+  function openFor(id: string, want?: "run" | "schedule") {
+    navigate(`/drafts/${encodeURIComponent(id)}`, { state: want ? { want, at: Date.now() } : null });
   }
 
   async function confirmRemove(item: DraftListItem) {
@@ -736,7 +740,7 @@ export function WorkflowLibraryScreen() {
                             variant="secondary"
                             icon="play"
                             aria-label={item.status === "approved" ? `Run ${title}` : `Continue with ${title}`}
-                            onClick={() => openFor(item.draftId, "run")}
+                            onClick={() => openFor(item.draftId, item.status === "approved" ? "run" : undefined)}
                           >
                             {item.status === "approved" ? "Run" : "Continue"}
                           </Button>
@@ -874,7 +878,7 @@ export function WorkflowLibraryScreen() {
               </h2>
               <p className={styles.preparedText}>
                 {prepare === "ready"
-                  ? `“${newName.trim()}” is ready. Open the website where you do this task, open the recorder with the small tab at the bottom edge of the page, press Start, and do the task once. When you finish, TeachOnce will show the steps back to you here.`
+                  ? "The page is opening in a new tab. Press Record there and do the task once. After you send it, your new workflow shows up here."
                   : "Turn on or install the TeachOnce Recorder extension in Chrome, then press New workflow and try again."}
               </p>
               <div className={styles.preparedActions}>
@@ -884,11 +888,7 @@ export function WorkflowLibraryScreen() {
               </div>
             </div>
           ) : (
-            <CreateWorkflowSetup
-              name={newName}
-              goal={newGoal}
-              onNameChange={setNewName}
-              onGoalChange={setNewGoal}
+            <StartPicker
               onCancel={closeCreateModal}
               onStart={startCreating}
               busy={prepare === "waiting"}

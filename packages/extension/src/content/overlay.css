@@ -912,6 +912,10 @@
   left: auto;
 }
 
+.to-toggle[data-wanted] {
+  box-shadow: 0 0 0 3px rgba(255, 196, 0, 0.9);
+}
+
 .to-tour-ring {
   position: fixed;
   z-index: 2147483647;
