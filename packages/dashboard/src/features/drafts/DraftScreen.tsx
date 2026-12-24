@@ -638,7 +638,7 @@ export function DraftScreen() {
             ) : (
               <>
                 {/* Running the same recording again would be refused again. */}
-                {draft.error?.code === "task_not_supported" || draft.error?.code === "record_again" ? (
+                {["task_not_supported", "record_again", "recording_too_long"].includes(draft.error?.code ?? "") ? (
                   <Button variant="primary" size="lg" onClick={recordAgain}>
                     Record again
                   </Button>
