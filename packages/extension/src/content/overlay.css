@@ -908,6 +908,11 @@
   pointer-events: none;
 }
 
+/* The same frame as the "press me" one, so a button never gets two. */
+.to-toggle[data-tour-target] {
+  box-shadow: 0 0 0 3px rgba(255, 196, 0, 0.9);
+}
+
 .to-bar [data-tour-target]:disabled {
   opacity: 1;
 }
