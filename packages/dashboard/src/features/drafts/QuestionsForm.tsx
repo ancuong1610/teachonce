@@ -47,6 +47,9 @@ function present(q: DraftQuestion, v: string | string[] | undefined): boolean {
   return typeof v === "string" && v.trim() !== "";
 }
 
+/* The server refuses anything else here, without saying which answer it was. */
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 /** Returns one problem per question that cannot be sent yet, in plain words. */
 export function validate(questions: DraftQuestion[], values: FormValues): FormErrors {
   const errors: FormErrors = {};
@@ -63,6 +66,9 @@ export function validate(questions: DraftQuestion[], values: FormValues): FormEr
               ? "Choose one of the options."
               : "Please answer this question.";
       continue;
+    }
+    if (q.id.endsWith("summary_email") && !EMAIL.test(String(v).trim())) {
+      errors[q.id] = "Enter an email address, like name@example.com.";
     }
     if (q.answerType === "number") {
       const parsed = parseNumber(String(v));
