@@ -5,7 +5,6 @@ import { Icon, type IconName } from "@teachonce/shared";
 
 import { Button, Making, Surface } from "@/components/ui";
 import fieldStyles from "@/components/ui/Field.module.css";
-import { nextStep } from "@/features/library/nextStep";
 
 import {
   decide,
@@ -23,6 +22,7 @@ import {
 import { DraftPage, Spinner } from "./DraftPage";
 import styles from "./Drafts.module.css";
 import { ConnectionsSection } from "./ConnectionsSection";
+import { StepTabs } from "./StepTabs";
 import { LastRunsSection } from "./LastRunsSection";
 import {
   QuestionsForm,
@@ -50,6 +50,36 @@ const TRY_IT_SENTENCE_SHEETS =
   "This reads up to 5 emails and adds rows to your test Google Sheet. It does not send email or change your inbox.";
 
 const APP_NAME = { gmail: "Gmail", excel: "Excel", sheets: "Google Sheets" } as const;
+
+const REACHED: Partial<Record<Draft["status"], number>> = {
+  drafting: 0,
+  needs_answers: 1,
+  ready: 2,
+  testing: 2,
+  tested: 2,
+  approved: 3,
+};
+
+/* The server does not send answers back, so this browser tab keeps them. */
+const answersKey = (draftId: string) => `teachonce:answers:${draftId}`;
+
+function rememberAnswers(draftId: string, answers: [string, string][]): void {
+  sessionStorage.setItem(answersKey(draftId), JSON.stringify(answers));
+}
+
+function readAnswers(draftId: string): [string, string][] {
+  try {
+    return JSON.parse(sessionStorage.getItem(answersKey(draftId)) ?? "[]") as [string, string][];
+  } catch {
+    return [];
+  }
+}
+
+function shownAnswer(value: unknown): string {
+  if (value === true || value === "true") return "Yes";
+  if (value === false || value === "false") return "No";
+  return Array.isArray(value) ? value.join(", ") : String(value ?? "");
+}
 
 function appName(step: DraftStep): string {
   return step.app ? APP_NAME[step.app] : "";
@@ -254,6 +284,8 @@ export function DraftScreen() {
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [needsReviewRun, setNeedsReviewRun] = useState<RunRecord | null>(null);
   const [switchUnfinished, setSwitchUnfinished] = useState(false);
+  /* A tab the person opened; null follows the workflow. */
+  const [picked, setPicked] = useState<number | null>(null);
   const changeInputRef = useRef<HTMLTextAreaElement | null>(null);
   const checkedSwitchRef = useRef<string | null>(null);
 
@@ -330,6 +362,8 @@ export function DraftScreen() {
     if (changed) window.dispatchEvent(new Event("teachonce:drafts-changed"));
   }, [changed]);
 
+  useEffect(() => setPicked(null), [draftId, currentDraft?.status]);
+
   const recording = recordingOfDraft(draftId);
   const toLibrary = useCallback(() => navigate("/library"), [navigate]);
   const startAgain = useCallback(() => {
@@ -395,6 +429,11 @@ export function DraftScreen() {
     draft.status !== "replaced";
   const showReplaceNote =
     replacesDraftId !== null && draft.status !== "approved" && draft.status !== "replaced";
+  const reached = REACHED[draft.status] ?? null;
+  const shown = picked ?? reached;
+  /* A stopped or replaced workflow has no tabs and shows what it has. */
+  const on = (tab: number) => shown === null || shown === tab;
+  const answered = readAnswers(draft.draftId);
   const canRequestChange =
     draft.status === "ready" || draft.status === "tested" || draft.status === "approved";
 
@@ -449,6 +488,10 @@ export function DraftScreen() {
       );
       return;
     }
+    rememberAnswers(
+      draft.draftId,
+      questions.map((q) => [q.text, shownAnswer(values[q.id])]),
+    );
     const r = await run(() => sendAnswers(draft.draftId, draft.revision, toAnswers(questions, values)));
     if (r === "rejected") setFormProblem("TeachOnce could not use one of your answers. Please check them. Your answers are still here.");
   };
@@ -473,10 +516,10 @@ export function DraftScreen() {
   return (
     <DraftPage
       title={titleFor(draft)}
-      progress={
-        draft.status === "failed" || draft.status === "replaced" || draft.status === "rejected"
-          ? null
-          : nextStep(draft.status, draft.trialResult?.status).progress
+      tabs={
+        reached === null || shown === null ? null : (
+          <StepTabs reached={reached} shown={shown} onShow={setPicked} />
+        )
       }
       announce={announce}
       mark={markFor(draft)}
@@ -519,7 +562,7 @@ export function DraftScreen() {
         </Link>
       )}
 
-      {draft.status === "drafting" && (
+      {draft.status === "drafting" && on(0) && (
         <Surface padding="lg" className={styles.card}>
           <Making phase="working" stalled={lostContact} />
         </Surface>
@@ -582,23 +625,33 @@ export function DraftScreen() {
         </p>
       )}
 
-      {/* While questions wait, a wide screen shows them beside the steps. */}
-      <div className={draft.status === "needs_answers" ? styles.split : styles.stack}>
-      {draft.steps.length > 0 && (
+      {draft.steps.length > 0 && (on(0) || shown === 2) && (
         <section aria-labelledby="steps-h" className={styles.section}>
           <h2 id="steps-h" className={styles.h2}>
-            {draft.status === "tested" && draft.trialResult ? "What happened" : "Steps"}
+            {shown === 2 && draft.trialResult ? "What happened" : "Steps"}
           </h2>
           <Steps
             steps={draft.steps}
-            results={draft.status === "tested" ? draft.trialResult?.steps : undefined}
+            results={shown === 2 ? draft.trialResult?.steps : undefined}
           />
-          {draft.status === "tested" && <TrialNotes draft={draft} />}
+          {shown === 2 && draft.trialResult && <TrialNotes draft={draft} />}
         </section>
       )}
 
-      {draft.status === "needs_answers" && (
-        <section aria-labelledby="q-h" className={styles.section}>
+      {shown === 1 && draft.status === "needs_answers" && (
+        <>
+          {draft.steps.length > 0 && (
+            <section aria-labelledby="und-h" className={styles.section}>
+              <h2 id="und-h" className={styles.h2}>
+                What TeachOnce understood
+              </h2>
+              <Steps steps={draft.steps} />
+              <p className={styles.body}>
+                Something wrong or missing? Answer what you can. You can ask for a change at Try.
+              </p>
+            </section>
+          )}
+          <section aria-labelledby="q-h" className={styles.section}>
           <h2 id="q-h" className={styles.h2}>
             Your answers
           </h2>
@@ -630,12 +683,35 @@ export function DraftScreen() {
               }
             />
           </Surface>
+          </section>
+        </>
+      )}
+
+      {shown === 1 && draft.status !== "needs_answers" && (
+        <section aria-labelledby="a-h" className={styles.section}>
+          <h2 id="a-h" className={styles.h2}>
+            Your answers
+          </h2>
+          {answered.length > 0 ? (
+            <dl className={styles.answers}>
+              {answered.map(([question, answer]) => (
+                <div key={question}>
+                  <dt className={styles.goalLabel}>{question}</dt>
+                  <dd className={styles.body}>{answer}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : (
+            <p className={styles.body}>
+              {draft.status === "drafting"
+                ? "TeachOnce is working with your answers."
+                : "Your answers are part of the steps now. To change one, ask for a change at Try."}
+            </p>
+          )}
         </section>
       )}
 
-      </div>
-
-      {(draft.status === "ready" || draft.status === "tested") && (
+      {on(2) && (draft.status === "ready" || draft.status === "tested") && (
         <section aria-labelledby="try-h" className={styles.section}>
           {draft.error && (
             <p role="status" className={styles.note}>
@@ -688,7 +764,7 @@ export function DraftScreen() {
         </section>
       )}
 
-      {draft.status === "testing" && (
+      {on(2) && draft.status === "testing" && (
         <Surface padding="lg" className={styles.card}>
           <p className={styles.working}>
             <Spinner />
@@ -697,7 +773,7 @@ export function DraftScreen() {
         </Surface>
       )}
 
-      {draft.status === "approved" && (
+      {on(3) && draft.status === "approved" && (
         <>
           <Surface padding="lg" className={styles.card}>
             <p className={styles.body}>
@@ -774,7 +850,7 @@ export function DraftScreen() {
         </Surface>
       )}
 
-      {canRequestChange && (
+      {canRequestChange && (on(2) || on(3)) && (
         <ChangeSection
           message={changeMessage}
           error={changeError}

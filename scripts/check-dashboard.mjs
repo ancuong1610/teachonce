@@ -592,7 +592,7 @@ async function happy(browser, be) {
 
   await expectTitle(page, "Check these before you try it");
   await expectFocusOnTitle(page);
-  const items = await page.locator("ol li").allTextContents();
+  const items = await page.locator("section ol li").allTextContents();
   assert.equal(items.length, 3);
   assert.match(items[2], /Writes to Excel/);
   assert.match(items[0], /Gmail/);
@@ -714,6 +714,14 @@ async function happy(browser, be) {
   assert.equal(await page.locator('[data-pane=detail]').getByText(/until you switch it on/i).count(), 0);
   assert.equal(be.state.posts.filter((p) => p.path.endsWith("/decision")).length, 1);
   await shot(page, "happy-8-approved");
+  const tab = (name) => page.getByRole("button", { name, exact: false }).and(page.locator("nav button"));
+  await tab("Steps").click();
+  assert.equal(await page.locator("section ol li").count(), 3);
+  await tab("Questions").click();
+  await page.locator("[data-pane=detail]").getByText("Test invoices.xlsx").waitFor();
+  await tab("Ready").click();
+  await page.getByRole("heading", { name: "Run it" }).waitFor();
+  step("the four tabs go back and forth, and keep the answers that were sent");
   step("approve shows Approved title and updated schedule/manual text");
   assert.deepEqual(problems, []);
   await ctx.close();
@@ -772,7 +780,7 @@ async function failedTrial(browser, be) {
   const { ctx, page, problems } = await newPage(browser);
   await page.goto(`${WEB}/drafts/new?recording=rec-failtrial`);
   await expectTitle(page, "Your workflow is ready to try");
-  const marked = await page.locator("ol li").allTextContents();
+  const marked = await page.locator("section ol li").allTextContents();
   assert.match(marked[3], /Sends email/);
   await shot(page, "failtrial-1-ready-with-send");
   step("a step that sends email is marked in words");
@@ -1466,7 +1474,7 @@ async function replacedAndSwitchRecovery(browser, be) {
   assert.ok(await page.locator('[data-pane=detail]').getByText("This version no longer runs. Your newer version took over.").isVisible());
   const openBtn = page.getByRole("button", { name: "Open the newer version" });
   assert.ok(await openBtn.isVisible());
-  assert.equal((await page.locator("ol li").allTextContents()).length, 3, "steps must stay readable");
+  assert.equal((await page.locator("section ol li").allTextContents()).length, 3, "steps must stay readable");
   assert.equal(await page.getByRole("heading", { name: "Run it" }).count(), 0);
   assert.equal(await page.getByRole("heading", { name: "Every day at" }).count(), 0);
   assert.equal(await page.getByRole("heading", { name: "Change something" }).count(), 0);
@@ -1654,7 +1662,7 @@ async function replacedAndSwitchRecovery(browser, be) {
     await page.getByRole("alert").first().textContent(),
     /Another change was approved in the meantime\. This one was not switched on\./,
   );
-  assert.equal((await page.locator("ol li").allTextContents()).length, 3, "draft must stay open for reading");
+  assert.equal((await page.locator("section ol li").allTextContents()).length, 3, "draft must stay open for reading");
   assert.ok(await page.locator('[data-pane=detail]').getByText("Competing change workflow.").isVisible());
   await noJargon(page);
   await shot(page, "switch-2-409-other-approved");
