@@ -85,7 +85,7 @@ def _picked_fields(node: Mapping[str, Any] | None) -> list[str]:
     # An expression must never reach the Merge node's parameters.
     if any(n.startswith("=") for n in names):
         return []
-    # Amount does not identify a row: older rows and older headers do not have it.
+    # Amount does not identify a row: rows written without it must still match.
     return [n for n in names if n != "Amount"]
 
 
@@ -615,21 +615,10 @@ def _is_name_locator(locator: Any, expected_name: Any) -> bool:
     )
 
 
-def _writes_amount(nodes: list[Any]) -> bool:
-    return any(
-        a.get("name") == "Amount"
-        for node in nodes
-        if isinstance(node, Mapping) and node.get("type") == "n8n-nodes-base.set"
-        for a in ((node.get("parameters") or {}).get("assignments") or {}).get("assignments") or []
-    )
-
-
-def _has_allowed_sheets_params(params: Mapping[str, Any], *, amount: bool = False) -> bool:
+def _has_allowed_sheets_params(params: Mapping[str, Any]) -> bool:
     if not set(params) <= _ALLOWED_SHEETS_APPEND_PARAM_KEYS:
         return False
-    # With Amount, an older sheet gets the new header instead of the run failing.
-    options = _SHEETS_APPEND_OPTIONS | ({"handlingExtraData": "insertInNewColumn"} if amount else {})
-    return params.get("options") == options
+    return params.get("options") == _SHEETS_APPEND_OPTIONS
 
 
 def _has_auto_map_columns(params: Mapping[str, Any]) -> bool:
@@ -781,7 +770,7 @@ def validate_trial_workflow(
                 raise TrialSafetyError("disallowed_sheets_operation")
             has_target_append = True
             params = node.get("parameters") or {}
-            if not _has_allowed_sheets_params(params, amount=_writes_amount(nodes)):
+            if not _has_allowed_sheets_params(params):
                 raise TrialSafetyError("disallowed_sheets_operation")
             if not _is_id_locator(
                 params.get("documentId"), expected_spreadsheet_id, exact_keys=True

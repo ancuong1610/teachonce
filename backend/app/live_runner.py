@@ -30,7 +30,6 @@ from app.trial_runner import (
     _extract_json_payload,
     _has_allowed_sheets_params,
     _has_auto_map_columns,
-    _writes_amount,
     _has_execute_failure_marker,
     _is_excel_append_node,
     _is_gmail_mark_node,
@@ -361,7 +360,12 @@ def validate_live_workflow(
                 expected_id=expected_gmail_credential_id,
             )
             _validate_param_keys(params, _ALLOWED_SEARCH_PARAM_KEYS, "disallowed_search_parameter")
-            if params.get("simple", True) is not True and not _writes_amount(nodes):
+            if params.get("simple", True) is not True and not any(
+                a.get("name") == "Amount"
+                for n in nodes
+                if n.get("type") == _SET_TYPE
+                for a in n["parameters"]["assignments"]["assignments"]
+            ):
                 raise LiveSafetyError("disallowed_search_parameter")
             if params.get("returnAll", False) is not False:
                 raise LiveSafetyError("gmail_return_all_enabled")
@@ -406,7 +410,7 @@ def validate_live_workflow(
             _validate_param_keys(
                 params, _ALLOWED_SHEETS_APPEND_PARAM_KEYS, "disallowed_sheets_parameter"
             )
-            if not _has_allowed_sheets_params(params, amount=_writes_amount(nodes)):
+            if not _has_allowed_sheets_params(params):
                 raise LiveSafetyError("disallowed_sheets_parameter")
             if not _is_id_locator(
                 params.get("documentId"), expected_spreadsheet_id, exact_keys=True

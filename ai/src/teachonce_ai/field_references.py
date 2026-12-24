@@ -38,9 +38,18 @@ _TOTAL_LABEL = (
     r"|zahlbetrag|zu zahlen|gesamt"
     r"|tổng thanh toán|tổng cộng|tổng tiền)"
 )
-_BEFORE_TAX = r"zzgl|\bexcl|\bexkl|chưa (?:bao gồm )?(?:thuế|vat)"
+_BEFORE_TAX = r"zzgl|\bexcl|\bexkl|(?:plus|\+) ?(?:vat|tax|mwst)|chưa (?:bao gồm )?(?:thuế|vat)"
+# Every figure with a currency, spaced thousands included. A larger one than the total
+# line means that line may be a net or a unit figure, so the cell stays empty.
+_FIGURE = r"\d+(?:[.,'’ \u00a0]\d{3})*(?:[.,]\d{1,2})?"
+_ANY_MONEY = rf"{_CURRENCY}[ \t\u00a0]?{_FIGURE}|{_FIGURE}[ \t\u00a0]?{_CURRENCY}"
+_VALUE = (
+    "((s) => Number(s.replace(/[^0-9.,]/g, '').replace(/[.,](?=\\d{3}(?!\\d))/g, '')"
+    ".replace(',', '.')))"
+)
 _AMOUNT_EXPRESSION = (
     "={{ ((text) => ((found) => found.length && found.every((f) => f[0] === found[0][0]) "
+    f"&& Array.from(text.matchAll(/{_ANY_MONEY}/gi)).every((m) => {_VALUE}(m[0]) <= {_VALUE}(found[0][1])) "
     "? found[0][1] : '')("
     f"/{_BEFORE_TAX}/i.test(text) ? [] : Array.from(text.matchAll("
     f"/^{_GAP}{_TOTAL_LABEL}{_GAP}{_TAX_NOTE}{_GAP}[:=]?\\s*({_MONEY})"
