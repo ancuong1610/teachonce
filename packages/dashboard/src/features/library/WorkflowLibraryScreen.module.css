@@ -547,8 +547,59 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(300px, 360px) minmax(0, 1fr);
+  grid-template-columns: var(--list-width, 340px) 0 minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
+}
+
+.split[data-collapsed] {
+  grid-template-columns: 40px minmax(0, 1fr);
+}
+
+.split[data-collapsed] > .page {
+  display: none;
+}
+
+.divider {
+  position: relative;
+  z-index: 2;
+}
+
+.dragger {
+  position: absolute;
+  inset: 0 -5px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.dragger:hover,
+.dragger:focus-visible {
+  background: linear-gradient(to right, transparent 4px, var(--color-action-primary) 4px 6px, transparent 6px);
+  outline: none;
+}
+
+.openList,
+.closeList {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 44px;
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-subtle);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.openList {
+  align-self: center;
+  justify-self: center;
+}
+
+.closeList {
+  position: absolute;
+  top: 50%;
+  left: -14px;
+  transform: translateY(-50%);
 }
 
 .split > .page {
@@ -601,8 +652,18 @@
 
 /* One column on a narrow screen: the list, or the open workflow. */
 @media (max-width: 899px) {
-  .split {
+  .split,
+  .split[data-collapsed] {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .split[data-collapsed] > .page {
+    display: block;
+  }
+
+  .divider,
+  .openList {
+    display: none;
   }
 
   .split > .page {
@@ -610,6 +671,7 @@
   }
 
   .split[data-detail] > .page,
+  .split[data-collapsed][data-detail] > .page,
   .split:not([data-detail]) > .detail {
     display: none;
   }

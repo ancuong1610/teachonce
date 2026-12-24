@@ -25,6 +25,8 @@ function formatCounts(run: RunRecord): string {
 }
 
 export interface RunItSectionProps {
+  /** Set when Run was pressed elsewhere: ask to confirm right away. */
+  ask?: number;
   draftId: string;
   revision: number;
   spreadsheetApp?: "excel" | "sheets";
@@ -46,6 +48,7 @@ export function RunItSection({
   onRunFinished,
   onRunAcknowledged,
   onConflict,
+  ask,
 }: RunItSectionProps) {
   const [hidden, setHidden] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -149,6 +152,14 @@ export function RunItSection({
   }, [pollRun]);
 
   usePoll(running && runId !== null, pollTick);
+
+  /* The confirmation still stands between the click and a real run. */
+  useEffect(() => {
+    if (!ask || running) return;
+    setConfirming(true);
+    actionsRef.current?.scrollIntoView?.({ block: "center" });
+    confirmRef.current?.scrollIntoView?.({ block: "center" });
+  }, [ask]);
 
   if (hidden) return null;
 
