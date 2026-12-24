@@ -53,4 +53,4 @@ export const ACTIVE_LAYER_SESSION_KEY = "teachonce:active-layer";
 export const REVIEW_LAYER_IFRAME_ID = "teachonce-review-layer";
 
 /** Set once the first-time tour has been finished or skipped. */
-export const TOUR_SEEN_STORAGE_KEY = "teachonce:tour-seen";
+export const TOUR_SEEN_STORAGE_KEY = "teachonce:tour-done";
