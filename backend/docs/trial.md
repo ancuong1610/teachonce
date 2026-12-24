@@ -9,6 +9,14 @@ changes no labels, sends no email and saves no run data; it writes real rows
 only to the configured test spreadsheet.
 TeachOnce never starts, stops or removes your n8n.
 
+The Sheets flow now starts with a **preview**, before confirming this test.
+Preview runs only the manual trigger, Gmail search and field mapping; it does
+not read or write the sheet. It returns one email and its mapped row, stores
+neither, and does not send their content to a model. A successful preview is
+not proof that the sheet exists or can be written. The subsequent Sheets test
+skips rows already present using the selected non-Amount fields; preview does
+not perform this duplicate check.
+
 > The back end runs on the host and calls `docker exec` on your container. Do
 > not put real credentials in any repository file.
 
@@ -201,6 +209,7 @@ Online (default is `excel`).
    and copy its ID.
 2. Create a test Google Sheet with a tab named `Invoices` (or your chosen name)
    and exact headers in row 1: `From`, `Subject`, `Received`.
+   If the workflow also selects `Amount`, add that exact header manually.
    TeachOnce never adds or changes headers: if one of the chosen columns is
    missing, nothing is appended. Values are written as plain text (`Received`
    looks like `2026-12-23 14:05`, so it still sorts in time order).

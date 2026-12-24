@@ -73,8 +73,11 @@ After the owner supplies test accounts, a dedicated test sheet and approval
 for the exact external actions:
 
 1. Connect the Google credentials and confirm the intended resources.
-2. Try a newly recorded workflow: it can append up to five real test emails
-   to the test sheet, but does not mark emails or send summary mail.
+2. Preview a newly recorded Sheets workflow: it reads Gmail and shows a row
+   without accessing or writing the sheet. This does not prove sheet permissions.
+   After confirming the preview, the real test can append up to five matching
+   emails to the test sheet, skipping rows already there; it does not mark
+   emails or send summary mail.
 3. Before any later live run, inspect/reset the trial rows in the test sheet
    as needed: trial emails were not marked, so a live run may append them again.
 4. Only with separate approval/configuration for live actions, run once,
