@@ -4,42 +4,26 @@ import { useSearchParams } from "react-router-dom";
 
 import { Icon } from "@teachonce/shared";
 
-import { Button, StatusPill, Surface, type BadgeTone } from "@/components/ui";
+import { Button, StatusPill, Surface } from "@/components/ui";
 
 import { ApiError } from "./api";
-import { actionsFor, APP_LABEL, isSafeAuthorizeUrl, returnMessage } from "./connections";
+import {
+  accountHint,
+  accountView,
+  actionsFor,
+  APP_LABEL,
+  isSafeAuthorizeUrl,
+  returnMessage,
+} from "./connections";
 import { Spinner } from "./DraftPage";
 import styles from "./Drafts.module.css";
 import {
-  canStartConnection,
   getConnections,
   removeConnection,
   startConnection,
   type ConnectionApp,
   type ConnectionEntry,
-  type ConnectionStatus,
 } from "./runsApi";
-
-const STATUS_META: Record<ConnectionStatus, { tone: BadgeTone; text: string }> = {
-  connected: { tone: "neutral", text: "Worked in an earlier run" },
-  not_checked: { tone: "neutral", text: "Set up, not tried yet" },
-  not_connected: { tone: "stopped", text: "Not set up" },
-  reconnect: { tone: "warning", text: "Sign in again" },
-};
-
-/* The server only knows what happened in past runs, so no text here says an
-   account works now. */
-const ASK_NOTE = "Ask the person who set up TeachOnce to connect this account.";
-const NEXT_STEP: Record<ConnectionStatus, string> = {
-  connected: "Nothing to do. Your next run will show if it still works.",
-  not_checked: "Try one of your workflows to check it.",
-  not_connected: ASK_NOTE,
-  reconnect: ASK_NOTE,
-};
-const NEXT_STEP_WITH_BUTTON: Partial<Record<ConnectionStatus, string>> = {
-  not_connected: "Press Connect to sign in.",
-  reconnect: "Press Sign in again.",
-};
 
 type ViewState = "loading" | "ready" | "error" | "hidden";
 
@@ -47,7 +31,6 @@ export function ConnectionsSection() {
   const [view, setView] = useState<ViewState>("loading");
   const [connections, setConnections] = useState<ConnectionEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [canConnect, setCanConnect] = useState(false);
   const [busy, setBusy] = useState<ConnectionApp | null>(null);
   const [confirming, setConfirming] = useState<ConnectionApp | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -84,7 +67,6 @@ export function ConnectionsSection() {
       const data = await getConnections();
       setConnections(Array.isArray(data) ? data : []);
       setView("ready");
-      setCanConnect(await canStartConnection());
     } catch (e) {
       if (e instanceof ApiError && e.kind === "http" && e.status === 404) {
         setView("hidden");
@@ -104,15 +86,11 @@ export function ConnectionsSection() {
     setNotice(null);
     setActionError(null);
     try {
-      const { authorizeUrl } = await startConnection(app);
+      const { authorizeUrl } = await startConnection(app, accountHint(app, connections));
       if (!isSafeAuthorizeUrl(authorizeUrl)) throw new Error("unsafe sign-in address");
       window.location.assign(authorizeUrl);
-    } catch (e) {
+    } catch {
       setBusy(null);
-      if (e instanceof ApiError && (e.status === 404 || e.status === 405)) {
-        setCanConnect(false);
-        return;
-      }
       setActionError(`Could not open the ${APP_LABEL[app]} sign-in. Please try again.`);
     }
   }
@@ -180,25 +158,30 @@ export function ConnectionsSection() {
         {view === "ready" && connections.length > 0 && (
           <ul className={styles.results} role="list">
             {connections.map((conn) => {
-              const meta = STATUS_META[conn.status] ?? STATUS_META.not_checked;
-              const actions = canConnect ? actionsFor(conn) : [];
-              const nextStep =
-                (actions.length > 0 && NEXT_STEP_WITH_BUTTON[conn.status]) ||
-                (NEXT_STEP[conn.status] ?? NEXT_STEP.not_checked);
+              const meta = accountView(conn);
+              const actions = actionsFor(conn);
+              const hint = actions.includes("connect") ? accountHint(conn.app, connections) : null;
               const name = APP_LABEL[conn.app] ?? conn.app;
               return (
                 <li key={conn.app} className={styles.accountRow}>
                   <div className={styles.accountMain}>
                     <span className={styles.stepLabel}>{name}</span>
-                    <StatusPill tone={meta.tone}>{meta.text}</StatusPill>
+                    <StatusPill tone={meta.tone}>{meta.label}</StatusPill>
                   </div>
-                  {conn.account && <p className={styles.reason}>{conn.account}</p>}
-                  <p className={styles.reason}>{nextStep}</p>
+                  {conn.account && <p className={styles.reason}>Account: {conn.account}</p>}
+                  <p className={styles.reason}>{meta.note}</p>
+                  {hint && (
+                    <p className={styles.reason}>
+                      Google will suggest {hint}. You can pick another account.
+                    </p>
+                  )}
                   {confirming === conn.app ? (
                     <>
-                      <p className={styles.confirmText}>
-                        Disconnect {name}? Scheduled workflows that use this account may stop
-                        working.
+                      <p className={styles.confirmText}>Disconnect {name}?</p>
+                      <p className={styles.reason}>
+                        TeachOnce stops using it for {name} only. Scheduled workflows that need it
+                        may stop working. Your Google account still lists TeachOnce until you
+                        remove it there.
                       </p>
                       <div className={styles.actions}>
                         <Button

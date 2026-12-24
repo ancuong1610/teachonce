@@ -1,4 +1,4 @@
-import type { ConnectionApp, ConnectionEntry } from "./runsApi";
+import type { ConnectionApp, ConnectionEntry, ConnectionStatus } from "./runsApi";
 
 export const APP_LABEL: Record<ConnectionApp, string> = {
   gmail: "Gmail",
@@ -8,12 +8,77 @@ export const APP_LABEL: Record<ConnectionApp, string> = {
 
 export type ConnectionAction = "connect" | "signin" | "disconnect";
 
-/* Excel has no sign-in here, so it gets no buttons. */
-export function actionsFor({ app, status }: ConnectionEntry): ConnectionAction[] {
-  if (app !== "gmail" && app !== "sheets") return [];
-  if (status === "not_connected") return ["connect"];
-  if (status === "reconnect") return ["signin", "disconnect"];
-  return ["disconnect"];
+const isGoogle = (app: string) => app === "gmail" || app === "sheets";
+
+/* Buttons only when the server says where access stands. Excel has no sign-in. */
+export function actionsFor({ app, grantStatus }: ConnectionEntry): ConnectionAction[] {
+  if (!isGoogle(app)) return [];
+  if (grantStatus === "not_connected") return ["connect"];
+  if (grantStatus === "reconnect") return ["signin", "disconnect"];
+  if (grantStatus === "granted") return ["disconnect"];
+  return [];
+}
+
+/* Which account to suggest at sign-in: this app's last one, else the other app's. */
+export function accountHint(app: ConnectionApp, list: ConnectionEntry[]): string | undefined {
+  const own = list.find((c) => c.app === app)?.account;
+  return own ?? list.find((c) => c.app !== app && isGoogle(c.app))?.account;
+}
+
+export interface AccountView {
+  tone: "neutral" | "stopped" | "warning";
+  label: string;
+  /** What runs have shown, kept apart from whether access was given. */
+  note: string;
+}
+
+const RUN_VIEW: Record<ConnectionStatus, AccountView> = {
+  connected: {
+    tone: "neutral",
+    label: "Worked in an earlier run",
+    note: "Nothing to do. Your next run will show if it still works.",
+  },
+  not_checked: {
+    tone: "neutral",
+    label: "Set up, not tried yet",
+    note: "Try one of your workflows to check it.",
+  },
+  not_connected: {
+    tone: "stopped",
+    label: "Not set up",
+    note: "Ask the person who set up TeachOnce to connect this account.",
+  },
+  reconnect: {
+    tone: "warning",
+    label: "Sign in again",
+    note: "Ask the person who set up TeachOnce to connect this account.",
+  },
+};
+
+export function accountView({ app, status, grantStatus }: ConnectionEntry): AccountView {
+  if (!isGoogle(app) || !grantStatus || grantStatus === "unavailable") {
+    return RUN_VIEW[status] ?? RUN_VIEW.not_checked;
+  }
+  if (grantStatus === "reconnect") {
+    return { tone: "warning", label: "Sign in again", note: "Press Sign in again." };
+  }
+  if (grantStatus === "not_connected") {
+    return {
+      tone: "stopped",
+      label: "Not connected",
+      note:
+        status === "not_connected"
+          ? "Press Connect to sign in."
+          : "It was set up by hand. Connect to use your own sign-in instead.",
+    };
+  }
+  const note =
+    status === "connected"
+      ? "A run has worked with this account."
+      : status === "not_connected"
+        ? "TeachOnce cannot use it yet. Ask the person who set up TeachOnce."
+        : "No run has used it yet. Try one of your workflows.";
+  return { tone: "neutral", label: "Access given", note };
 }
 
 /* What to say after coming back from the sign-in page. A "connected" result

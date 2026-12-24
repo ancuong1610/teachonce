@@ -3,7 +3,7 @@
  * endpoints (/api/v1). Screens map every status and error to plain words.
  */
 
-import { ApiError, call } from "./api";
+import { call } from "./api";
 
 export type RunTrigger = "manual" | "schedule";
 export type RunStatus = "running" | "succeeded" | "failed";
@@ -46,9 +46,13 @@ export interface ScheduleState {
 export type ConnectionApp = "gmail" | "excel" | "sheets";
 export type ConnectionStatus = "connected" | "not_checked" | "not_connected" | "reconnect";
 
+/* Whether access was given. `status` above is what earlier runs showed. */
+export type GrantStatus = "unavailable" | "not_connected" | "granted" | "reconnect";
+
 export interface ConnectionEntry {
   app: ConnectionApp;
   status: ConnectionStatus;
+  grantStatus?: GrantStatus;
   account?: string;
 }
 
@@ -86,18 +90,13 @@ export const saveSchedule = (
 export const getConnections = () =>
   call<ConnectionEntry[]>("/connections");
 
-/*
- * Whether the server can start a sign-in at all. A GET on the POST-only start
- * address starts nothing: it answers 405 when the address exists, 404 when not.
- */
-export const canStartConnection = () =>
-  call<unknown>("/connections/gmail/start").then(
-    () => false,
-    (e: unknown) => e instanceof ApiError && e.status === 405,
-  );
-
-export const startConnection = (app: ConnectionApp) =>
-  call<{ authorizeUrl: string }>(`/connections/${app}/start`, { method: "POST" });
+/* The server ties a sign-in to a cookie, so both changes send it along. */
+export const startConnection = (app: ConnectionApp, accountHint?: string) =>
+  call<{ authorizeUrl: string }>(`/connections/${app}/start`, {
+    method: "POST",
+    credentials: "include",
+    ...(accountHint ? { body: JSON.stringify({ accountHint }) } : {}),
+  });
 
 export const removeConnection = (app: ConnectionApp) =>
-  call<void>(`/connections/${app}`, { method: "DELETE" });
+  call<void>(`/connections/${app}`, { method: "DELETE", credentials: "include" });

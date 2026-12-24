@@ -1,26 +1,64 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { actionsFor, isSafeAuthorizeUrl, returnMessage } from "./connections";
-import { canStartConnection, removeConnection } from "./runsApi";
+import {
+  accountHint,
+  accountView,
+  actionsFor,
+  isSafeAuthorizeUrl,
+  returnMessage,
+} from "./connections";
+import { removeConnection, startConnection, type ConnectionEntry } from "./runsApi";
 
 const answer = (status: number) =>
   vi.stubGlobal("fetch", vi.fn(async () => new Response(status === 204 ? null : "{}", { status })));
 
 afterEach(() => vi.unstubAllGlobals());
 
+const gmail = (over: Partial<ConnectionEntry>): ConnectionEntry => ({
+  app: "gmail",
+  status: "not_checked",
+  ...over,
+});
+
 describe("account buttons", () => {
-  it("match the status, and Excel gets none", () => {
-    expect(actionsFor({ app: "gmail", status: "not_connected" })).toEqual(["connect"]);
-    expect(actionsFor({ app: "sheets", status: "reconnect" })).toEqual(["signin", "disconnect"]);
-    expect(actionsFor({ app: "gmail", status: "connected" })).toEqual(["disconnect"]);
-    expect(actionsFor({ app: "excel", status: "not_connected" })).toEqual([]);
+  it("follow the access state, and only that", () => {
+    expect(actionsFor(gmail({ grantStatus: "not_connected" }))).toEqual(["connect"]);
+    expect(actionsFor(gmail({ grantStatus: "reconnect" }))).toEqual(["signin", "disconnect"]);
+    expect(actionsFor(gmail({ grantStatus: "granted" }))).toEqual(["disconnect"]);
+    expect(actionsFor(gmail({ grantStatus: "unavailable" }))).toEqual([]);
+    expect(actionsFor(gmail({}))).toEqual([]);
+    expect(actionsFor(gmail({ app: "excel", grantStatus: "not_connected" }))).toEqual([]);
   });
 
-  it("appear only when the server has the sign-in address", async () => {
-    answer(405);
-    expect(await canStartConnection()).toBe(true);
-    answer(404);
-    expect(await canStartConnection()).toBe(false);
+  it("keeps access given apart from a run that worked", () => {
+    const granted = accountView(gmail({ grantStatus: "granted" }));
+    expect(granted.label).toBe("Access given");
+    expect(granted.note).toMatch(/No run has used it/);
+    expect(accountView(gmail({ grantStatus: "granted", status: "connected" })).note).toMatch(
+      /run has worked/,
+    );
+    expect(accountView(gmail({ grantStatus: "unavailable" })).label).toBe("Set up, not tried yet");
+  });
+
+  it("suggests the same account for the other app", () => {
+    const list = [
+      gmail({ account: "a@example.com" }),
+      gmail({ app: "sheets", grantStatus: "not_connected" }),
+    ];
+    expect(accountHint("sheets", list)).toBe("a@example.com");
+    expect(accountHint("gmail", [gmail({})])).toBeUndefined();
+  });
+
+  it("sends the cookie and the suggestion", async () => {
+    const fetched = vi.fn(async (_url: string, _init?: RequestInit) => new Response("{}"));
+    vi.stubGlobal("fetch", fetched);
+    await startConnection("sheets", "a@example.com");
+    await startConnection("gmail");
+    expect(fetched.mock.calls[0][1]).toMatchObject({
+      credentials: "include",
+      body: '{"accountHint":"a@example.com"}',
+    });
+    expect(fetched.mock.calls[1][1]?.body).toBeUndefined();
   });
 
   it("treats an empty 204 as a successful disconnect", async () => {
