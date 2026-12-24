@@ -298,7 +298,7 @@ export function SidePanel() {
         <Header
           phaseCount={0}
           title="Nothing to check"
-          description="Open the page where you do the task, then press the TeachOnce icon. The toolbar appears there."
+          description="Open the page where you do the task and press Record on the toolbar. Your recording shows up here when you stop."
         />
 
         <div className="sp__body sp__body--form">

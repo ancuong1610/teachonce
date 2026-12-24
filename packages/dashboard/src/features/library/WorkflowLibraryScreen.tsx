@@ -12,6 +12,7 @@ import { Icon } from "@teachonce/shared";
 
 import {
   Button,
+  CreateWorkflowSetup,
   Making,
   SearchInput,
   StatusPill,
@@ -38,7 +39,6 @@ import {
 import { usePoll } from "@/features/drafts/usePoll";
 
 import { nextStep } from "./nextStep";
-import { StartPicker } from "./StartPicker";
 
 import styles from "./WorkflowLibraryScreen.module.css";
 
@@ -176,6 +176,8 @@ export function WorkflowLibraryScreen() {
 
   const [creating, setCreating] = useState(false);
   const [prepare, setPrepare] = useState<"idle" | "waiting" | "ready" | "missing">("idle");
+  const [newName, setNewName] = useState("");
+  const [newGoal, setNewGoal] = useState("");
   const modalRef = useRef<HTMLDivElement>(null);
   const preparedRef = useRef<HTMLDivElement>(null);
   const prepareListenerRef = useRef<((e: MessageEvent) => void) | null>(null);
@@ -382,8 +384,17 @@ export function WorkflowLibraryScreen() {
   function openCreateModal() {
     clearPrepare();
     setPrepare("idle");
+    setNewName("");
+    setNewGoal("");
     setCreating(true);
   }
+
+  const openNew = Boolean((state as { openNew?: boolean } | null)?.openNew);
+  useEffect(() => {
+    if (!openNew) return;
+    openCreateModal();
+    navigate(pathname, { replace: true, state: { list: true } });
+  }, [openNew]);
 
   function closeCreateModal() {
     clearPrepare();
@@ -391,7 +402,7 @@ export function WorkflowLibraryScreen() {
     setPrepare("idle");
   }
 
-  function startCreating(name: string, url: string) {
+  function startCreating() {
     clearPrepare();
     setPrepare("waiting");
     const onMessage = (e: MessageEvent) => {
@@ -405,8 +416,8 @@ export function WorkflowLibraryScreen() {
     window.postMessage(
       {
         type: "teachonce:prepare",
-        name,
-        url,
+        name: newName.trim(),
+        goal: newGoal.trim(),
       },
       window.location.origin,
     );
@@ -627,10 +638,8 @@ export function WorkflowLibraryScreen() {
             <ol className={styles.onboardSteps}>
               <li>Press New workflow above.</li>
               <li>Name it and describe what it should do.</li>
-              <li>
-                Open the website where you do the task, open the recorder with the small tab at
-                its bottom edge, press Start, and do the task once. TeachOnce shows the steps back to you.
-              </li>
+              <li>Open the page where you do the task. The TeachOnce toolbar is there.</li>
+              <li>Press Record, do the task once, then check and send.</li>
             </ol>
             <div className={styles.stateActions}>
               <Button variant="primary" icon="plus" onClick={openCreateModal}>
@@ -873,12 +882,12 @@ export function WorkflowLibraryScreen() {
             <div ref={preparedRef} tabIndex={-1} className={styles.prepared} role="status">
               <h2 className={styles.preparedTitle}>
                 {prepare === "ready"
-                  ? "Ready to record"
+                  ? "All set"
                   : "Recorder extension isn't turned on"}
               </h2>
               <p className={styles.preparedText}>
                 {prepare === "ready"
-                  ? "The page is opening in a new tab. Press Record there and do the task once. After you send it, your new workflow shows up here."
+                  ? "All set. Open the page where you do the task: the TeachOnce toolbar is there. Press Record and do the task once."
                   : "Turn on or install the TeachOnce Recorder extension in Chrome, then press New workflow and try again."}
               </p>
               <div className={styles.preparedActions}>
@@ -888,7 +897,11 @@ export function WorkflowLibraryScreen() {
               </div>
             </div>
           ) : (
-            <StartPicker
+            <CreateWorkflowSetup
+              name={newName}
+              goal={newGoal}
+              onNameChange={setNewName}
+              onGoalChange={setNewGoal}
               onCancel={closeCreateModal}
               onStart={startCreating}
               busy={prepare === "waiting"}

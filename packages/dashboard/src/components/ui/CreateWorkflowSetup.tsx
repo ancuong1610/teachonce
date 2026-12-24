@@ -79,7 +79,7 @@ export function CreateWorkflowSetup({
           reasonably get wrong. */}
       <p className={styles.note}>
         <span className={styles.noteDot} aria-hidden="true" />
-        You'll choose the website next. Recording starts only after you press Start.
+        Recording starts only after you press Record.
       </p>
 
       {/* Actions 170:496 */}

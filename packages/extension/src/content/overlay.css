@@ -875,8 +875,8 @@
 
 .to-tour {
   position: fixed;
-  top: 88px;
-  left: calc(50% - 150px);
+  right: 24px;
+  bottom: 24px;
   z-index: 2147483647;
   box-sizing: border-box;
   width: 300px;
@@ -888,28 +888,6 @@
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.16);
   font: 14px/1.45 var(--font);
   pointer-events: auto;
-}
-
-/* The panel step sits by the top right corner, where the browser keeps the icon. */
-.to-tour[data-corner] {
-  top: 104px;
-  right: 20px;
-  left: auto;
-}
-
-.to-tour::before {
-  content: "";
-  position: absolute;
-  top: -10px;
-  left: calc(var(--arrow, 150px) - 9px);
-  border: 9px solid transparent;
-  border-top: 0;
-  border-bottom-color: var(--ink);
-}
-
-.to-tour[data-corner]::before {
-  right: 24px;
-  left: auto;
 }
 
 .to-toggle[data-wanted] {

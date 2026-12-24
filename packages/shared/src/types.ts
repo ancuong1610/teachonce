@@ -278,8 +278,8 @@ export type ExtensionMessage =
   | { type: "TEACHONCE_START"; workflowName?: string }
   | { type: "TEACHONCE_SHOW_TOOLBAR" }
   /* The tour shows where the panel lives, then puts it away. */
-  /* The library asks for the page where a new task starts. */
-  | { type: "TEACHONCE_OPEN_START"; url: string }
+  /* A page whose toolbar just mounted asks whether it should show. */
+  | { type: "TEACHONCE_TOOLBAR_READY" }
   | { type: "TEACHONCE_OPEN_PANEL" }
   | { type: "TEACHONCE_CLOSE_PANEL" }
   | { type: "TEACHONCE_STOP" }

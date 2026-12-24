@@ -655,7 +655,7 @@ describe("automatic screenshots and password guard", () => {
     expect(env.addCapture).not.toHaveBeenCalled();
   });
 
-  it("finding 1: overlay hiding races requestAnimationFrame with a 100ms timer", async () => {
+  it("finding 1: overlay hiding gives up waiting for a frame after 600ms", async () => {
     vi.useFakeTimers();
     const rec = makeActiveRec("rec-overlay-raf");
     const env = await setupBackground({ activeRec: rec });
@@ -680,14 +680,14 @@ describe("automatic screenshots and password guard", () => {
     // Simulate a stuck rAF that never fires, and a minimal document stub.
     const prevDoc = (globalThis as { document?: unknown }).document;
     const prevRaf = (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame;
-    (globalThis as { document?: unknown }).document = { getElementById: () => null };
+    (globalThis as { document?: unknown }).document = { getElementById: () => null, querySelectorAll: () => [] };
     (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame = () => 1;
     try {
       let resolved = false;
       const p = capturedHideFn!(false).then(() => {
         resolved = true;
       });
-      await vi.advanceTimersByTimeAsync(99);
+      await vi.advanceTimersByTimeAsync(599);
       expect(resolved).toBe(false);
       await vi.advanceTimersByTimeAsync(2);
       await p;
@@ -696,6 +696,23 @@ describe("automatic screenshots and password guard", () => {
       (globalThis as { document?: unknown }).document = prevDoc;
       (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame = prevRaf;
     }
+  });
+
+  it("takes no screenshot when the toolbar cannot be hidden", async () => {
+    const env = await setupBackground({ activeRec: makeActiveRec("rec-no-hide") });
+    env.executeScript.mockImplementation(async (opts: { args?: unknown[] }) => {
+      if (Array.isArray(opts.args) && opts.args[0] === false) throw new Error("cannot reach the page");
+      return [{ result: { hasPassword: false, opaqueVisibleIframes: 0 } }];
+    });
+
+    const res = (await sendRuntime(
+      env,
+      { type: "TEACHONCE_CAPTURE" },
+      { tab: { id: 1, windowId: 1, url: "https://app.test/" } as chrome.tabs.Tab },
+    )) as { ok: boolean };
+
+    expect(res.ok).toBe(false);
+    expect(env.captureVisibleTab).not.toHaveBeenCalled();
   });
 
   it("finding 2: password check fails closed on missing frame result or empty results", async () => {
