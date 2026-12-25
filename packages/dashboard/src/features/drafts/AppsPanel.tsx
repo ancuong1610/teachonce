@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { useSearchParams } from "react-router-dom";
 
@@ -94,6 +95,12 @@ export function AppsPanel() {
     if (open) void load();
   }, [open, load]);
 
+  /* A view change can remove the focused button: keep focus inside the panel. */
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (open && !dialog?.contains(document.activeElement)) dialog?.focus();
+  }, [open, view, picked, confirming, busy]);
+
   function show(app: ConnectionApp | null) {
     setPicked(app);
     setConfirming(null);
@@ -106,6 +113,8 @@ export function AppsPanel() {
     setActionError(null);
     try {
       const { authorizeUrl } = await startConnection(app, accountHint(app, connections));
+      /* Closed while waiting: the person changed their mind, so stay here. */
+      if (!dialogRef.current?.open) return setBusy(null);
       if (!isSafeAuthorizeUrl(authorizeUrl)) throw new Error("unsafe sign-in address");
       window.location.assign(authorizeUrl);
     } catch {
@@ -122,6 +131,7 @@ export function AppsPanel() {
       await removeConnection(app);
       setConfirming(null);
       await load();
+      setNotice(`${APP_LABEL[app]} disconnected.`);
     } catch {
       setActionError(`Could not disconnect ${APP_LABEL[app]}. Please try again.`);
       /* It may have gone through anyway: ask the server what is true now. */
@@ -254,7 +264,9 @@ export function AppsPanel() {
                   setConfirming(conn.app);
                 }}
               >
-                {action === "connect"
+                {busy === conn.app && action !== "disconnect"
+                  ? "Opening…"
+                  : action === "connect"
                   ? "Connect"
                   : action === "signin"
                     ? "Sign in again"
@@ -280,8 +292,11 @@ export function AppsPanel() {
       >
         Apps
       </Button>
+      {/* On the body: the library column is hidden on narrow screens, the panel must not be. */}
+      {createPortal(
       <dialog
         ref={dialogRef}
+        tabIndex={-1}
         className={styles.panel}
         aria-labelledby="apps-h"
         onClose={() => setOpen(false)}
@@ -291,9 +306,7 @@ export function AppsPanel() {
             <button type="button" className={styles.back} onClick={() => show(null)}>
               <Icon name="chevron-left" size={16} /> Apps
             </button>
-          ) : (
-            <span />
-          )}
+          ) : null}
           <h2 id="apps-h" className={current ? styles.srOnly : styles.title}>
             Apps
           </h2>
@@ -351,7 +364,9 @@ export function AppsPanel() {
               )}
             </>
           ))}
-      </dialog>
+      </dialog>,
+        document.body,
+      )}
     </>
   );
 }
