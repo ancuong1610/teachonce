@@ -21,6 +21,7 @@ import {
 } from "./api";
 import { DraftPage, Spinner } from "./DraftPage";
 import styles from "./Drafts.module.css";
+import { ActivationGate, type Refusal } from "./ActivationGate";
 import { StepTabs } from "./StepTabs";
 import { LastRunsSection } from "./LastRunsSection";
 import {
@@ -321,6 +322,12 @@ export function DraftScreen() {
     setNeedsReviewRun(null);
     setRunsRefreshKey((k) => k + 1);
   }, []);
+  const [refusal, setRefusal] = useState<Refusal | null>(null);
+  useEffect(() => setRefusal(null), [draftId]);
+  const refuse = useCallback(
+    (code: string, app: string | null) => setRefusal({ code, app, at: Date.now() }),
+    [],
+  );
   const handleConflictReload = useCallback(() => {
     void reload();
   }, [reload]);
@@ -833,30 +840,62 @@ export function DraftScreen() {
               </Button>
             </div>
           </Surface>
-          {!switchUnfinished && (
-            <>
-              <RunItSection
-                ask={draft.draftId === draftId ? runAsk : undefined}
-                onAsked={answeredAsk}
-                draftId={draft.draftId}
-                revision={draft.revision}
-                spreadsheetApp={isSheets ? "sheets" : "excel"}
-                activeRunId={activeRunId}
-                needsReviewRun={needsReviewRun}
-                onRunStarted={bumpRuns}
-                onRunFinished={bumpRuns}
-                onRunAcknowledged={handleRunAcknowledged}
-                onConflict={handleConflictReload}
-              />
-              <ScheduleSection
-                ask={draft.draftId === draftId ? scheduleAsk : undefined}
-                onAsked={answeredAsk}
-                draftId={draft.draftId}
-                revision={draft.revision}
-                onConflict={handleConflictReload}
-              />
-            </>
-          )}
+          {!switchUnfinished &&
+            (() => {
+              const run = (
+                <RunItSection
+                  ask={draft.draftId === draftId ? runAsk : undefined}
+                  onAsked={answeredAsk}
+                  draftId={draft.draftId}
+                  revision={draft.revision}
+                  spreadsheetApp={isSheets ? "sheets" : "excel"}
+                  activeRunId={activeRunId}
+                  needsReviewRun={needsReviewRun}
+                  onRunStarted={bumpRuns}
+                  onRunFinished={bumpRuns}
+                  onRunAcknowledged={handleRunAcknowledged}
+                  onConflict={handleConflictReload}
+                  onRefused={refuse}
+                />
+              );
+              const schedule = (onlyIfOn: boolean) => (
+                <ScheduleSection
+                  ask={draft.draftId === draftId ? scheduleAsk : undefined}
+                  onAsked={answeredAsk}
+                  draftId={draft.draftId}
+                  revision={draft.revision}
+                  onConflict={handleConflictReload}
+                  onRefused={refuse}
+                  onlyIfOn={onlyIfOn}
+                />
+              );
+              if (!isSheets) {
+                return (
+                  <>
+                    {run}
+                    {schedule(false)}
+                  </>
+                );
+              }
+              return (
+                <ActivationGate
+                  key={`${draft.draftId}:${draft.revision}`}
+                  draftId={draft.draftId}
+                  revision={draft.revision}
+                  refusal={refusal}
+                  ask={draft.draftId === draftId ? (runAsk ?? scheduleAsk) : undefined}
+                  onAsked={answeredAsk}
+                >
+                  {(on) => (
+                    <>
+                      {/* A run that is going or needs a check stays reachable either way. */}
+                      {(on || activeRunId || needsReviewRun) && run}
+                      {schedule(!on)}
+                    </>
+                  )}
+                </ActivationGate>
+              );
+            })()}
           <LastRunsSection
             draftId={draft.draftId}
             refreshKey={runsRefreshKey}
