@@ -16,6 +16,8 @@ from app.packet import build_packet
 from app.recordings import RecordedSession, recordings, save_recording
 from app.runs import router as runs_router
 from app.schedules import router as schedules_router, scheduler_lifespan
+from app.google_connections import router as google_router, OAuthAccessFilter, require_local_connection_access
+from app.core.config import settings
 
 # Parser warnings can include bytes from a malformed upload.
 logging.getLogger("python_multipart.multipart").setLevel(logging.ERROR)
@@ -36,13 +38,38 @@ async def request_validation_exception_handler(request: Request, exc: RequestVal
 app.include_router(drafts_router)
 app.include_router(runs_router)
 app.include_router(schedules_router)
+app.include_router(google_router)
+logging.getLogger("uvicorn.access").addFilter(OAuthAccessFilter())
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=[settings.google_dashboard_origin],
     allow_origin_regex=r"chrome-extension://[a-p]{32}",
-    allow_methods=["GET", "POST", "PUT"],
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
+    allow_credentials=True,
     allow_headers=["Content-Type"],
 )
+
+
+@app.middleware("http")
+async def connection_privacy_headers(request: Request, call_next):
+    path = request.scope.get("path", "")
+    is_connection = path == "/api/v1/connections" or path.startswith("/api/v1/connections/")
+    if is_connection:
+        try:
+            require_local_connection_access(request)
+        except HTTPException as error:
+            response = JSONResponse(status_code=error.status_code, content={"detail": error.detail})
+            if request.headers.get("origin") == settings.google_dashboard_origin:
+                response.headers["access-control-allow-origin"] = settings.google_dashboard_origin
+                response.headers["access-control-allow-credentials"] = "true"
+                response.headers["vary"] = "Origin"
+        else:
+            response = await call_next(request)
+        response.headers["cache-control"] = "no-store"
+        response.headers["referrer-policy"] = "no-referrer"
+    else:
+        response = await call_next(request)
+    return response
 
 
 @app.get("/")

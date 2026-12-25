@@ -72,7 +72,7 @@ cd backend
 Start the FastAPI development server:
 
 ```bash
-poetry run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+poetry run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000 --no-access-log
 ```
 
 The backend is available at `http://localhost:8000`.
