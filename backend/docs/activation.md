@@ -68,19 +68,39 @@ must never switch to Excel settings or a new account. Disabled schedules stay
 disabled. Already uncertain executions
 retain the existing review/lease rules; activation cannot make them retryable.
 
-## Remaining real-run work
+## One email at a time, never twice
 
-Activation is a safety gate, not the live duplicate ledger. The existing trial
-row comparison does not protect live runs. The proposed ledger identity is
-Gmail account + message ID + spreadsheet/tab, shared across workflow versions.
-Two distinct email IDs may legitimately produce identical rows.
+A Sheets real run searches first, then runs one n8n job per message: get, map,
+append, label. Each job is derived from the approved workflow; only the message
+id differs. A record keyed by sheet + tab + verified Google account + message id
+is taken just before the job, so a repeat run or a new workflow version does not
+append the same email again. Two emails with identical rows are both written.
 
-Unknown write results must never be treated as unwritten merely because a run
-was acknowledged. Matching spreadsheet row values or counts cannot identify
-which email wrote them. Until an attributable or explicitly audited per-entry
-resolution is implemented, such entries must stay blocked for review. No extra
-spreadsheet column, automatic test-copy creation or one-item-only mode is
-provided by this activation change.
+- Append confirmed, label failed: only the label is retried next time.
+- Failure before the append: nothing recorded, tried again next run.
+- Append unconfirmed (error, timeout, crash): the email is held. Nothing retries
+  it, and acknowledging the run does not release it.
+- One bad email does not stop the others. An expired sign-in, a refused or
+  missing sheet, a quota, changed consent, the run deadline or two unconfirmed
+  appends in a row stop the run; the rest counts as not done.
+- A missing tab or a changed column header is raised before the write, so it
+  records nothing.
 
-Keep actual execution off while the ledger/runtime integration and the approved
-test-account check remain pending. Test this API with synthetic bindings first.
+The summary mail is sent only while consent holds and enough run time is left.
+`summaryEmail` is `sent` or `not_sent` (not confirmed sent) when emails were
+found; a failed or unconfirmed run without a summary sends the failure notice.
+
+A run of this kind adds `held: [{sender, subject}]` and `notDone` to the run
+response, and keeps its `counts` even when `needsReview` is true. Sender and
+subject of held emails are the only email content stored, on that run record.
+
+A real run needs a Gmail connection made in Apps. A manually configured
+credential has no verified account, so the run is refused with
+`connection_needed`.
+
+Limits: a trial records nothing, so a row a trial wrote into the same sheet is
+written once more by the first real run. Held emails still count toward the
+search cap. There is no screen yet to release a held email.
+
+Keep actual execution off until a proof on n8n 2.38.7 and the approved
+test-account check are done.
