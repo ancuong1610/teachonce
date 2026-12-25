@@ -22,16 +22,20 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _local_google_setup(self) -> "Settings":
+        from urllib.parse import urlsplit
+        dashboard = urlsplit(self.google_dashboard_origin)
+        _ = dashboard.port
+        if (dashboard.scheme != "http" or dashboard.hostname != "localhost" or dashboard.username
+                or dashboard.password or dashboard.query or dashboard.fragment or dashboard.path not in ("", "/")):
+            raise ValueError("Google dashboard CORS origin must be an exact http://localhost origin")
+        self.google_dashboard_origin = self.google_dashboard_origin.rstrip("/")
         if self.google_connections_enabled:
-            from urllib.parse import urlsplit
-            dashboard = urlsplit(self.google_dashboard_origin)
             callback = urlsplit(self.google_callback_url)
-            for url in (dashboard, callback):
+            for url in (callback,):
                 if url.scheme != "http" or url.hostname != "localhost" or url.username or url.password or url.query or url.fragment:
                     raise ValueError("Google connections currently support only local http://localhost URLs")
-            if dashboard.path not in ("", "/") or callback.path != "/api/v1/connections/google/callback":
+            if callback.path != "/api/v1/connections/google/callback":
                 raise ValueError("Invalid Google dashboard or callback path")
-            self.google_dashboard_origin = self.google_dashboard_origin.rstrip("/")
         return self
 
     spreadsheet: Literal["excel", "sheets"] = Field(

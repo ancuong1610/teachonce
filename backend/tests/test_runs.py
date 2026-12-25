@@ -106,7 +106,7 @@ def env(monkeypatch):
         "trial_workbook_id": "isolated-trial-workbook",
     }.items():
         monkeypatch.setattr(settings, name, value)
-    return TestClient(app), draft, history
+    return TestClient(app, base_url="http://localhost:8000", client=("127.0.0.1", 50000)), draft, history
 
 
 @pytest.mark.parametrize("body", [

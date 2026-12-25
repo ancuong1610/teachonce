@@ -35,7 +35,12 @@ Use the same `localhost` hostname for both app and backend so the HttpOnly
 SameSite cookie returns on the Google callback. Other dashboard ports are
 allowed when configured explicitly; the callback path must stay as shown.
 Only local HTTP URLs are supported by this first implementation. Bind the
-backend to loopback. Do not copy client secrets or OAuth responses into issues,
+backend to loopback; connection routes additionally require a loopback peer and
+Host and reject forwarded/proxy headers. A forged Origin from another machine
+is not sufficient. Connection data cannot be read from extension or other
+browser origins; the exact dashboard origin is validated even when OAuth is off.
+Do not proxy or expose these routes through a LAN host or tunnel.
+Do not copy client secrets or OAuth responses into issues,
 recordings, AI prompts, screenshots or committed files.
 
 The trial container must match the Google binding's container. Live runs, if
@@ -56,6 +61,11 @@ Credentialed CORS permits that exact origin, with DELETE included.
 | `POST /api/v1/connections/{gmail\|sheets}/start` | Optional JSON `{accountHint}` or no body; returns `{authorizeUrl}` and an HttpOnly pending-flow cookie. GET on this path is still 405. |
 | `GET /api/v1/connections/google/callback` | Validates and consumes cookie-bound state, exchanges the code using PKCE, verifies required granted scopes and Google userinfo, provisions an n8n credential, then redirects to `/library?connect=<app>&result=connected\|cancelled\|failed`. No tokens or codes are forwarded. |
 | `DELETE /api/v1/connections/{gmail\|sheets}` | 204; removes only the app binding and invalidates its current evidence. It does not revoke the Google-wide grant or delete the stored n8n credential. |
+
+Turning OAuth enrollment off does not disable Disconnect or remove saved
+bindings. When a saved account exists, `grantStatus: unavailable` retains its
+`account` so the Apps panel can offer Disconnect. Stored managed bindings still
+take precedence over legacy env IDs; a tombstone prevents fallback.
 
 `granted` means access was given and an encrypted credential was provisioned.
 It does not prove a workflow currently works. A run still needs the selected

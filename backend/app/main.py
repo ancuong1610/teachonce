@@ -16,7 +16,7 @@ from app.packet import build_packet
 from app.recordings import RecordedSession, recordings, save_recording
 from app.runs import router as runs_router
 from app.schedules import router as schedules_router, scheduler_lifespan
-from app.google_connections import router as google_router, OAuthAccessFilter
+from app.google_connections import router as google_router, OAuthAccessFilter, require_local_connection_access
 from app.core.config import settings
 
 # Parser warnings can include bytes from a malformed upload.
@@ -52,10 +52,18 @@ app.add_middleware(
 
 @app.middleware("http")
 async def connection_privacy_headers(request: Request, call_next):
-    response = await call_next(request)
-    if request.url.path.startswith("/api/v1/connections"):
+    is_connection = request.url.path == "/api/v1/connections" or request.url.path.startswith("/api/v1/connections/")
+    if is_connection:
+        try:
+            require_local_connection_access(request)
+        except HTTPException as error:
+            response = JSONResponse(status_code=error.status_code, content={"detail": error.detail})
+        else:
+            response = await call_next(request)
         response.headers["cache-control"] = "no-store"
         response.headers["referrer-policy"] = "no-referrer"
+    else:
+        response = await call_next(request)
     return response
 
 

@@ -48,7 +48,7 @@ def env(monkeypatch):
     monkeypatch.setattr(g, "save_binding", save)
     monkeypatch.setattr(g, "disconnect_binding", disconnect)
     monkeypatch.setattr(g, "_exchange", lambda *a: ({"access_token": "SENSITIVE-ACCESS", "refresh_token": "SENSITIVE-REFRESH"}, "actual@example.test", "stable-subject"))
-    return TestClient(app, base_url="http://localhost:8000"), states, provision, save, disconnect
+    return TestClient(app, base_url="http://localhost:8000", client=("127.0.0.1", 50000)), states, provision, save, disconnect
 
 
 def begin(client, app="gmail", **kwargs):
@@ -157,6 +157,45 @@ def test_disconnect_and_cors_contract(env):
     response = client.delete("/api/v1/connections/gmail", headers={"origin": ORIGIN})
     assert response.status_code == 204 and response.content == b""
     disconnect.assert_called_once_with("gmail")
+
+
+@pytest.mark.parametrize("peer,host,extra", [
+    ("192.0.2.10", "localhost:8000", {}),
+    ("127.0.0.1", "192.0.2.10:8000", {}),
+    ("127.0.0.1", "attacker.example", {}),
+    ("127.0.0.1", "localhost:8000", {"x-forwarded-for": "127.0.0.1"}),
+])
+def test_nonlocal_or_forwarded_requests_cannot_read_or_change_connections(env, peer, host, extra):
+    _, states, provision, save, disconnect = env
+    client = TestClient(app, base_url="http://localhost:8000", client=(peer, 50000))
+    headers = {"origin": ORIGIN, "host": host, **extra}
+    for method, path in [(client.get, ""), (client.post, "/gmail/start"), (client.delete, "/gmail"), (client.get, "/google/callback?state=guess")]:
+        assert method("/api/v1/connections" + path, headers=headers).status_code == 403
+    assert not states.docs
+    provision.assert_not_called()
+    save.assert_not_called()
+    disconnect.assert_not_called()
+
+
+def test_extension_origin_cannot_read_account_metadata(env):
+    client, _, _, _, _ = env
+    response = client.get("/api/v1/connections", headers={"origin": "chrome-extension://" + "a" * 32})
+    assert response.status_code == 403
+
+
+def test_disconnect_stays_available_when_enrollment_is_disabled(env, monkeypatch):
+    client, _, _, _, disconnect = env
+    monkeypatch.setattr(settings, "google_connections_enabled", False)
+    monkeypatch.setattr(settings, "google_client_secret", SecretStr(""))
+    response = client.delete("/api/v1/connections/gmail", headers={"origin": ORIGIN})
+    assert response.status_code == 204
+    disconnect.assert_called_once_with("gmail")
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_wildcard_dashboard_cors_is_rejected_even_when_oauth_is_off(enabled):
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, TEACHONCE_GOOGLE_CONNECTIONS_ENABLED=enabled, TEACHONCE_GOOGLE_DASHBOARD_ORIGIN="*")
 
 
 @pytest.mark.parametrize("invalid", ["scope", "refresh", "identity"])

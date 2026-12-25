@@ -1,11 +1,12 @@
 """Local-owner service authorization; never a TeachOnce account login."""
 import hashlib
+from ipaddress import ip_address
 import logging
 import secrets
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from typing import Literal
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from authlib.integrations.requests_client import OAuth2Session
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -76,11 +77,31 @@ def _client(app: str, *, token=None):
     )
 
 
-def _mutation(request: Request) -> None:
+def require_local_connection_access(request: Request) -> None:
+    """Origin is not authentication: this first implementation is loopback-only."""
+    try:
+        peer = ip_address(request.client.host) if request.client else None
+        host = urlsplit("http://" + request.headers.get("host", ""))
+        _ = host.port  # Reject malformed authority/port values, not just the hostname.
+        hostname = host.hostname
+        local_host = hostname == "localhost" or bool(hostname and ip_address(hostname).is_loopback)
+        local_peer = bool(peer and (peer.is_loopback or getattr(peer, "ipv4_mapped", None) and peer.ipv4_mapped.is_loopback))
+        forwarded = any(name.lower() == "forwarded" or name.lower().startswith("x-forwarded-") for name in request.headers)
+        valid = local_host and local_peer and not host.username and not host.password and not host.path and not host.query and not host.fragment and not forwarded
+    except ValueError:
+        valid = False
+    if not valid:
+        raise HTTPException(403, {"code": "connections_local_only"})
+    origin = request.headers.get("origin")
+    if origin is not None and origin != settings.google_dashboard_origin:
+        raise HTTPException(403, {"code": "connection_origin_denied"})
+
+
+def _mutation(request: Request, *, require_configuration: bool = True) -> None:
     # This is a local trusted-owner API, not a hosted multi-user service.
     if request.headers.get("origin") != settings.google_dashboard_origin:
         raise HTTPException(403, {"code": "connection_origin_denied"})
-    if not configured():
+    if require_configuration and not configured():
         raise HTTPException(503, {"code": "connections_unavailable"})
 
 
@@ -183,7 +204,7 @@ def callback(request: Request):
 
 @router.delete("/{app}", status_code=204)
 def disconnect(app: GoogleApp, request: Request, response: Response):
-    _mutation(request)
+    _mutation(request, require_configuration=False)
     try:
         disconnect_binding(app)
     except PyMongoError:
