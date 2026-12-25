@@ -777,6 +777,23 @@ describe("automatic screenshots and password guard", () => {
     expect((env.storage["teachonce:recorder-state"] as { status: string }).status).toBe("recording");
   });
 
+  it("open tabs are told to record at once, even when injecting one never answers", async () => {
+    vi.useFakeTimers();
+    const env = await setupBackground();
+    await vi.advanceTimersByTimeAsync(10);
+    env.executeScript.mockImplementation((opts: { files?: string[] }) =>
+      opts.files ? new Promise(() => undefined) : Promise.resolve([{ result: false }]),
+    );
+
+    void sendRuntime(env, { type: "TEACHONCE_START", workflowName: "w" });
+    await vi.advanceTimersByTimeAsync(100);
+
+    const told = env.sendMessageToTab.mock.calls.filter(
+      (c) => (c as unknown as [number, { type: string }])[1].type === "TEACHONCE_RECORDING_STARTED",
+    );
+    expect(told.length).toBeGreaterThan(0);
+  });
+
   it("finding 2: password check fails closed on missing frame result or empty results", async () => {
     const rec = makeActiveRec("rec-pw-missing");
     const env = await setupBackground({ activeRec: rec });

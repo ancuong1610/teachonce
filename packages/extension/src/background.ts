@@ -551,14 +551,17 @@ async function startRecording(
       [STATE_STORAGE_KEY]: await buildStateFromRecording(rec),
     });
 
-    // Ensure open tabs have the content script in all frames, then notify them.
-    await injectIntoOpenTabs();
-    await broadcastToAllTabs({
+    /* Tell the open tabs at once, so one slow tab costs no one their first
+       clicks; then add the content script where it is missing and tell again. */
+    const startedMessage: ExtensionMessage = {
       type: "TEACHONCE_RECORDING_STARTED",
       recordingId,
       workflowName: rec.workflowName,
       startedAt,
-    });
+    };
+    await broadcastToAllTabs(startedMessage);
+    await injectIntoOpenTabs();
+    await broadcastToAllTabs(startedMessage);
 
     void takeAutoCapture(recordingId);
 
@@ -1145,6 +1148,22 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
       startupReady
         .then(() => startRecording((msg as { workflowName?: string }).workflowName))
         .then(sendResponse, (e: unknown) => sendResponse({ ok: false, error: errorMessage(e) }));
+      return true;
+    }
+
+    case "TEACHONCE_CHECK_CAPTURE": {
+      /* Has anything the person did on this tab reached the recording? */
+      void startupReady
+        .then(async () => {
+          const rec = await getActiveRecording();
+          if (!rec || sender.tab?.id == null) return true;
+          const metas = await listStreamMetas(rec.id);
+          return metas.some((m) => m.tabId === sender.tab!.id && m.interacted);
+        })
+        .then(
+          (captured) => sendResponse({ captured }),
+          () => sendResponse({ captured: true }),
+        );
       return true;
     }
 
