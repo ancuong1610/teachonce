@@ -201,8 +201,8 @@ def test_a_crash_during_a_job_holds_that_email(source, ledger):
             raise OSError("docker went away")
         return n8n(job)
 
-    with pytest.raises(OSError):
-        _run(source, ledger, crashing)
+    result = _run(source, ledger, crashing)
+    assert (result.status, [e.id for e in result.held]) == ("unknown", [A])
     assert ledger.claim(A, "run-2") == "held"
 
 
@@ -217,6 +217,29 @@ def test_a_job_refused_before_execution_leaves_the_email_unrecorded(source, ledg
     result = _run(source, ledger, refuse_writes)
     assert (result.status, result.not_done, result.held) == ("failed", 2, [])
     assert ledger.claim(A, "run-2") == "new"
+
+
+@pytest.mark.parametrize("message", ["Sheet with name Tab not found", "Unexpected fields in node input"])
+def test_a_missing_tab_or_column_holds_nothing(source, ledger, message):
+    n8n = FakeN8n(A, B, C, failures={("write", A): ("Append row", {"message": message})})
+    result = _run(source, ledger, n8n)
+    assert (result.status, result.held, result.not_done) == ("failed", [], 3)
+    assert _run(source, ledger, FakeN8n(A, B, C), "run-2").written == 3
+
+
+def test_two_unconfirmed_appends_in_a_row_stop_the_run(source, ledger):
+    n8n = FakeN8n(A, B, C, failures={("write", A): "timeout", ("write", B): "timeout"})
+    result = _run(source, ledger, n8n)
+    assert (len(result.held), result.not_done, n8n.appended) == (2, 1, [])
+
+
+def test_an_expired_sign_in_at_the_search_asks_to_reconnect(source, ledger):
+    def refused(job):
+        names = [n["name"] for n in job["nodes"]]
+        return _execution({names[0]: _ran({}), names[1]: _broke(httpCode="401")}, ok=False)
+
+    result = _run(source, ledger, refused)
+    assert (result.status, result.reconnect) == ("failed", "gmail")
 
 
 def test_an_unreadable_search_writes_nothing(source, ledger):

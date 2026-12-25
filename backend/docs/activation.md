@@ -81,8 +81,10 @@ append the same email again. Two emails with identical rows are both written.
 - Append unconfirmed (error, timeout, crash): the email is held. Nothing retries
   it, and acknowledging the run does not release it.
 - One bad email does not stop the others. An expired sign-in, a refused or
-  missing sheet, a quota, changed consent or the run deadline stops the run; the
-  rest counts as not done.
+  missing sheet, a quota, changed consent, the run deadline or two unconfirmed
+  appends in a row stop the run; the rest counts as not done.
+- A missing tab or a changed column header is raised before the write, so it
+  records nothing.
 
 A run of this kind adds `held: [{sender, subject}]` and `notDone` to the run
 response, and keeps its `counts` even when `needsReview` is true. Sender and

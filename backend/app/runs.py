@@ -387,14 +387,17 @@ def _run_sheets_per_email(
             logger.warning("Summary email could not be confirmed: run_id=%s", run_id)
     if result.reconnect:
         app = result.reconnect
-        mark_reconnect(
-            app, container=setup.container,
-            credential_id=setup.gmail_credential_id if app == "gmail" else setup.sheets_credential_id,
-        )
+        try:
+            mark_reconnect(
+                app, container=setup.container,
+                credential_id=setup.gmail_credential_id if app == "gmail" else setup.sheets_credential_id,
+            )
+        except PyMongoError:
+            logger.warning("Reconnect state not saved: run_id=%s", run_id)
 
     status, error_code = result.status, None
     if status == "failed":
-        error_code = "run_failed" if consent_holds else "activation_drift"
+        error_code = "run_busy" if result.busy else "run_failed" if consent_holds else "activation_drift"
     elif status == "unknown":
         error_code = "run_outcome_unknown"
     verified = []
@@ -853,6 +856,10 @@ def _execute_run(
             verified_connections=verified,
             per_email=None if outcome.held is None else {
                 "held": [email.model_dump() for email in outcome.held], "notDone": outcome.not_done,
+                # Every job has returned, so review need not wait for the whole run budget.
+                "deadlineAt": min(claimed["deadlineAt"], _now_ms() + 1000 * max_live_duration_seconds(
+                    setup.timeout_seconds, lock_wait_seconds=LIVE_LOCK_WAIT_SECONDS,
+                )),
             },
         )
         if finished:

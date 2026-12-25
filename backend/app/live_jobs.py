@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import logging
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -27,6 +28,10 @@ from app.trial_runner import (
     _node_error_objects,
 )
 
+logger = logging.getLogger(__name__)
+
+# Two unconfirmed appends in a row look like the sheet, not the email.
+MAX_UNCONFIRMED_IN_A_ROW = 2
 MESSAGE_ID_PATTERN = re.compile(r"[0-9a-f]{10,32}")
 GET_NODE_NAME = "Get email"
 NOTHING_NEW = "Nothing new to add. Every matching email was already written."
@@ -60,6 +65,7 @@ class PerEmailResult:
     held: list[Email] = field(default_factory=list)
     not_done: int = 0
     reconnect: Literal["gmail", "sheets"] | None = None
+    busy: bool = False  # the executor was taken before anything ran
 
 
 def job_workflow_id(lineage: str, kind: JobKind) -> str:
@@ -176,7 +182,7 @@ def _run_data(docker: DockerExecutionResult) -> tuple[Mapping[str, Any], bool] |
         return None
     ok = (
         docker.returncode == 0
-        and not _has_execute_failure_marker(docker.stdout, docker.stderr)
+        and not _has_execute_failure_marker("", docker.stderr)
         and payload.get("finished") is True
         and payload.get("status") == "success"
         and not payload.get("error")
@@ -201,6 +207,18 @@ def _refused(run_data: Mapping[str, Any], name: str, codes: set[str]) -> tuple[b
     return expired, expired or shared
 
 
+def _sheet_unusable(run_data: Mapping[str, Any], name: str) -> bool:
+    """Errors the Sheets node raises before it writes: the tab or a column is gone."""
+    for error in _node_error_objects(run_data, name):
+        message = error.get("message") if isinstance(error, Mapping) else None
+        if isinstance(message, str) and (
+            message == "Unexpected fields in node input"
+            or (message.startswith("Sheet with name ") and message.endswith(" not found"))
+        ):
+            return True
+    return False
+
+
 def parse_write_job(job: Mapping[str, Any], docker: DockerExecutionResult) -> JobOutcome:
     trigger, get, mapped, append, label = (node["name"] for node in job["nodes"])
     if docker.stage != "execute":  # nothing was executed
@@ -212,6 +230,8 @@ def parse_write_job(job: Mapping[str, Any], docker: DockerExecutionResult) -> Jo
 
     if append in run_data:
         if not _node_succeeded(run_data, append):
+            if _sheet_unusable(run_data, append):
+                return JobOutcome("not_appended", stop=True)
             expired, stop = _refused(run_data, append, {"401", "403", "404", "429"})
             return JobOutcome("unknown", stop=stop, reconnect="sheets" if expired else None)
         if ok and label in run_data and _node_succeeded(run_data, label):
@@ -296,12 +316,26 @@ def run_per_email(
     if not may_continue():
         return PerEmailResult(status="failed")
     discover = discover_workflow(source, lineage=lineage)
-    emails = parse_discover_job(discover, execute(discover))
+    docker = execute(discover)
+    emails = parse_discover_job(discover, docker)
     if emails is None:
-        return PerEmailResult(status="failed")
+        read = _run_data(docker)
+        expired = read is not None and _refused(read[0], discover["nodes"][-1]["name"], set())[0]
+        return PerEmailResult(
+            status="failed", reconnect="gmail" if expired else None,
+            busy=docker.status == "lock_busy",
+        )
 
     result = PerEmailResult(found=len(emails))
-    unconfirmed = False
+    unconfirmed = in_a_row = 0
+
+    def run_job(job, parse, crashed: str) -> JobOutcome:
+        try:
+            return parse(job, execute(job))
+        except Exception as error:  # keep what the earlier jobs did
+            logger.warning("Live job crashed: run_id=%s error_type=%s", run_id, type(error).__name__)
+            return JobOutcome(crashed, stop=True)
+
     for index, email in enumerate(emails):
         if not may_continue():
             result.not_done += len(emails) - index
@@ -313,24 +347,25 @@ def run_per_email(
         if claim == "written":
             result.already_written += 1
             job = label_workflow(source, lineage=lineage, message_id=email.id)
-            outcome = parse_label_job(job, execute(job))
+            outcome = run_job(job, parse_label_job, "written")
             if outcome.result == "handled":
                 ledger.mark(email.id, "handled")
         else:
             job = write_workflow(source, lineage=lineage, message_id=email.id)
-            outcome = parse_write_job(job, execute(job))
+            outcome = run_job(job, parse_write_job, "unknown")
+            in_a_row = in_a_row + 1 if outcome.result == "unknown" else 0
             if outcome.result == "not_appended":
                 ledger.release(email.id, run_id)
                 result.not_done += 1
             elif outcome.result == "unknown":
                 ledger.mark(email.id, "unknown")
                 result.held.append(email)
-                unconfirmed = True
+                unconfirmed += 1
             else:
                 result.written += 1
                 ledger.mark(email.id, outcome.result)
         result.reconnect = result.reconnect or outcome.reconnect
-        if outcome.stop:
+        if outcome.stop or in_a_row >= MAX_UNCONFIRMED_IN_A_ROW:
             result.not_done += len(emails) - index - 1
             break
 
