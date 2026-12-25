@@ -12,6 +12,12 @@ sessions only. There is no account authentication. Chrome extension origins
 and the development dashboard at http://localhost:5173 are allowed for GET
 and POST requests. CORS does not authenticate a caller.
 
+Google connections require the backend running directly on the host as described
+in [Google connections](docs/google-connections.md). The Compose API is not
+supported for `/connections`: Docker forwards a gateway peer, which the local
+connection guard refuses even while OAuth is off. Other development endpoints
+can still use Compose. Do not allow arbitrary private networks to bypass this.
+
 ## Upload a RecordedSession
 
 Send the JSON from SessionRecorder.stop() with its default privacy settings.

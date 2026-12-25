@@ -40,6 +40,10 @@ Host and reject forwarded/proxy headers. A forged Origin from another machine
 is not sufficient. Connection data cannot be read from extension or other
 browser origins; the exact dashboard origin is validated even when OAuth is off.
 Do not proxy or expose these routes through a LAN host or tunnel.
+Run the backend directly on the host. The API container from `docker-compose.yaml`
+is not supported for connections: its Docker gateway is not a loopback peer, so
+the connection routes return 403 even with enrollment disabled. This restriction
+does not affect the separate n8n container used by the host backend.
 Do not copy client secrets or OAuth responses into issues,
 recordings, AI prompts, screenshots or committed files.
 
@@ -93,6 +97,8 @@ credential snapshot; Disconnect is not an emergency stop or Google revocation.
 - A failed exchange/import or stale callback returns `failed`; it never marks
   the app as granted. A late race can leave an unused encrypted credential in
   n8n; review those manually after confirming that no run uses it.
+  An auth-expiry update during sign-in also invalidates that pending binding
+  version; retry sign-in rather than reusing the failed callback.
 - Uvicorn callback access logs have their query removed. For real tests start
   Uvicorn with `--no-access-log` as well; do not enable HTTP debug tracing or
   proxy callback query logging. Connection responses use no-store/no-referrer.

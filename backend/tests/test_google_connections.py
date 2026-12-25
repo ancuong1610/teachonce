@@ -161,6 +161,7 @@ def test_disconnect_and_cors_contract(env):
 
 @pytest.mark.parametrize("peer,host,extra", [
     ("192.0.2.10", "localhost:8000", {}),
+    ("172.18.0.1", "localhost:8000", {}),
     ("127.0.0.1", "192.0.2.10:8000", {}),
     ("127.0.0.1", "attacker.example", {}),
     ("127.0.0.1", "localhost:8000", {"x-forwarded-for": "127.0.0.1"}),
@@ -177,6 +178,15 @@ def test_nonlocal_or_forwarded_requests_cannot_read_or_change_connections(env, p
     disconnect.assert_not_called()
 
 
+def test_dashboard_can_read_local_guard_error_without_trusting_gateway(env):
+    client = TestClient(app, base_url="http://localhost:8000", client=("172.18.0.1", 50000))
+    response = client.get("/api/v1/connections", headers={"origin": ORIGIN})
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "connections_local_only"
+    assert response.headers["access-control-allow-origin"] == ORIGIN
+    assert response.headers["access-control-allow-credentials"] == "true"
+
+
 def test_extension_origin_cannot_read_account_metadata(env):
     client, _, _, _, _ = env
     response = client.get("/api/v1/connections", headers={"origin": "chrome-extension://" + "a" * 32})
@@ -187,6 +197,8 @@ def test_disconnect_stays_available_when_enrollment_is_disabled(env, monkeypatch
     client, _, _, _, disconnect = env
     monkeypatch.setattr(settings, "google_connections_enabled", False)
     monkeypatch.setattr(settings, "google_client_secret", SecretStr(""))
+    assert client.delete("/api/v1/connections/gmail", headers={"origin": "https://evil.example"}).status_code == 403
+    disconnect.assert_not_called()
     response = client.delete("/api/v1/connections/gmail", headers={"origin": ORIGIN})
     assert response.status_code == 204
     disconnect.assert_called_once_with("gmail")

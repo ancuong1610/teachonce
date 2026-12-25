@@ -52,12 +52,17 @@ app.add_middleware(
 
 @app.middleware("http")
 async def connection_privacy_headers(request: Request, call_next):
-    is_connection = request.url.path == "/api/v1/connections" or request.url.path.startswith("/api/v1/connections/")
+    path = request.scope.get("path", "")
+    is_connection = path == "/api/v1/connections" or path.startswith("/api/v1/connections/")
     if is_connection:
         try:
             require_local_connection_access(request)
         except HTTPException as error:
             response = JSONResponse(status_code=error.status_code, content={"detail": error.detail})
+            if request.headers.get("origin") == settings.google_dashboard_origin:
+                response.headers["access-control-allow-origin"] = settings.google_dashboard_origin
+                response.headers["access-control-allow-credentials"] = "true"
+                response.headers["vary"] = "Origin"
         else:
             response = await call_next(request)
         response.headers["cache-control"] = "no-store"
