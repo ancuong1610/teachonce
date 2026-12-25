@@ -75,7 +75,16 @@ only required when `TEACHONCE_MODEL_PROVIDER=codex_cli`. Each call runs
 `codex exec` in a private temporary directory outside the repo with `shell=False`,
 UTF-8 JSON on stdin, ephemeral mode, `--ignore-user-config`, read-only sandbox,
 web search disabled, subagents/memories/tools disabled, and stdout/stderr
-suppressed. Auth files and tokens are never read, copied, exported, or logged.
+suppressed. The backend never reads, copies, exports or logs auth files or tokens;
+the CLI uses its own normal saved sign-in. Its environment contains only allowed
+OS/profile/temp/proxy/certificate variables and `CODEX_HOME`, excluding backend
+secrets. On Windows, configure the native `Codex.exe`; npm `.cmd`/`.bat` shims
+are refused. Other platforms should use a native binary when relying on the
+process timeout, because a wrapper may spawn a child that survives its parent.
+
+`--ignore-user-config` skips `config.toml`; trusted personal instructions in
+`~/.codex/AGENTS.md` may still apply. The adapter does not change that file or
+claim to disable all personal instructions. Its temporary cwd has no repo docs.
 
 Codex CLI does not provide a hard `max_output_tokens` flag. The backend validates
 `max_output_tokens > 0` for interface compatibility and bounds final JSON output

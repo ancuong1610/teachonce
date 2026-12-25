@@ -15,7 +15,9 @@ from app.codex_model import (
     MAX_OUTPUT_BYTES,
     CodexCliStructuredModel,
     CodexModelError,
+    build_codex_subprocess_env,
     is_strict_output_schema,
+    resolve_codex_executable,
 )
 from app.core.config import Settings, settings
 from app.draft_provider import ProviderNotConfiguredError
@@ -473,3 +475,169 @@ def test_ai_provider_default_openrouter_keeps_existing_call_shape(monkeypatch):
 
     assert deps is sentinel
     fake_drafting.load_drafting_dependencies.assert_called_once_with(task="gmail-to-excel")
+
+
+def test_subprocess_env_allowlist_strips_secrets_and_preserves_required_vars(monkeypatch):
+    fake_env = {
+        # Required runtime/login/temp/locale/proxy/cert vars (mixed Windows casing)
+        "Path": r"C:\Windows\System32",
+        "SystemRoot": r"C:\Windows",
+        "UserProfile": r"C:\Users\example",
+        "LocalAppData": r"C:\Users\example\AppData\Local",
+        "Temp": r"C:\Temp",
+        "TMP": r"C:\Temp",
+        "LANG": "en_US.UTF-8",
+        "https_proxy": "http://proxy.local:8080",
+        "SSL_CERT_FILE": r"C:\certs\ca.pem",
+        "CODEX_HOME": r"C:\Users\example\.codex",
+        # Synthetic backend secrets that must NEVER be forwarded
+        "OPENROUTER_API_KEY": "SENTINEL_OPENROUTER_SECRET",
+        "OPENAI_API_KEY": "SENTINEL_OPENAI_SECRET",
+        "GOOGLE_CLIENT_SECRET": "SENTINEL_GOOGLE_SECRET",
+        "MONGO_URI": "mongodb://user:SENTINEL_MONGO@localhost/db",
+        "MINIO_SECRET_KEY": "SENTINEL_MINIO_SECRET",
+        "TEACHONCE_CUSTOM_SECRET": "SENTINEL_CUSTOM_SECRET",
+    }
+
+    win_env = build_codex_subprocess_env(fake_env, is_windows=True)
+    # Windows matching is case-insensitive and preserves original key casing.
+    assert win_env["Path"] == r"C:\Windows\System32"
+    assert win_env["SystemRoot"] == r"C:\Windows"
+    assert win_env["UserProfile"] == r"C:\Users\example"
+    assert win_env["LocalAppData"] == r"C:\Users\example\AppData\Local"
+    assert win_env["Temp"] == r"C:\Temp"
+    assert win_env["TMP"] == r"C:\Temp"
+    assert win_env["LANG"] == "en_US.UTF-8"
+    assert win_env["https_proxy"] == "http://proxy.local:8080"
+    assert win_env["SSL_CERT_FILE"] == r"C:\certs\ca.pem"
+    assert win_env["CODEX_HOME"] == r"C:\Users\example\.codex"
+    for secret_key in (
+        "OPENROUTER_API_KEY",
+        "OPENAI_API_KEY",
+        "GOOGLE_CLIENT_SECRET",
+        "MONGO_URI",
+        "MINIO_SECRET_KEY",
+        "TEACHONCE_CUSTOM_SECRET",
+    ):
+        assert secret_key not in win_env
+
+    posix_env = build_codex_subprocess_env(fake_env, is_windows=False)
+    assert posix_env["CODEX_HOME"] == r"C:\Users\example\.codex"
+    assert posix_env["https_proxy"] == "http://proxy.local:8080"
+    assert posix_env["SSL_CERT_FILE"] == r"C:\certs\ca.pem"
+    assert "OPENROUTER_API_KEY" not in posix_env
+    assert "GOOGLE_CLIENT_SECRET" not in posix_env
+    assert "MONGO_URI" not in posix_env
+
+    # Verify generate() passes the filtered env dict to runner.
+    monkeypatch.setenv("OPENROUTER_API_KEY", "SENTINEL_OPENROUTER_SECRET")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "SENTINEL_GOOGLE_SECRET")
+    monkeypatch.setenv("MONGO_URI", "mongodb://SENTINEL_MONGO")
+    monkeypatch.setenv("CODEX_HOME", r"C:\fake\codex-home")
+    captured_env: dict[str, str] = {}
+
+    def fake_runner(argv, **kwargs):
+        captured_env.update(kwargs["env"])
+        Path(_flag_value(argv, "--output-last-message")).write_text(
+            json.dumps({"ok": True}), encoding="utf-8"
+        )
+        return subprocess.CompletedProcess(argv, returncode=0, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(codex_model, "resolve_codex_executable", lambda _exe: "C:/fake/codex.exe")
+    model = CodexCliStructuredModel(runner=fake_runner)
+    model.generate({"ok": True}, max_output_tokens=64)
+
+    assert captured_env["CODEX_HOME"] == r"C:\fake\codex-home"
+    assert "OPENROUTER_API_KEY" not in captured_env
+    assert "GOOGLE_CLIENT_SECRET" not in captured_env
+    assert "MONGO_URI" not in captured_env
+
+
+def test_resolve_codex_executable_rejects_windows_shims(monkeypatch, tmp_path):
+    cmd_shim = tmp_path / "codex.cmd"
+    bat_shim = tmp_path / "codex.bat"
+    ps1_shim = tmp_path / "codex.ps1"
+    native_exe = tmp_path / "codex.exe"
+    for p in (cmd_shim, bat_shim, ps1_shim, native_exe):
+        p.write_text("", encoding="utf-8")
+
+    # Explicit non-.exe paths are rejected on Windows.
+    for shim in (cmd_shim, bat_shim, ps1_shim):
+        with pytest.raises(CodexModelError) as exc_info:
+            resolve_codex_executable(str(shim), is_windows=True)
+        assert exc_info.value.code == "codex_missing"
+
+    # Explicit .exe path is accepted on Windows.
+    assert resolve_codex_executable(str(native_exe), is_windows=True) == str(native_exe.resolve())
+
+    # Bare shim name or shim resolved from PATH is rejected on Windows.
+    monkeypatch.setattr(codex_model.shutil, "which", lambda _name: str(cmd_shim))
+    with pytest.raises(CodexModelError) as exc_info:
+        resolve_codex_executable("codex", is_windows=True)
+    assert exc_info.value.code == "codex_missing"
+
+    with pytest.raises(CodexModelError) as exc_info:
+        resolve_codex_executable("codex.cmd", is_windows=True)
+    assert exc_info.value.code == "codex_missing"
+
+    # Native .exe resolved from PATH is accepted on Windows.
+    monkeypatch.setattr(codex_model.shutil, "which", lambda _name: str(native_exe))
+    assert resolve_codex_executable("codex", is_windows=True) == str(native_exe.resolve())
+
+    # Non-Windows (Linux) allows extensionless executables resolved by path or PATH.
+    linux_bin = tmp_path / "codex"
+    linux_bin.write_text("", encoding="utf-8")
+    assert resolve_codex_executable(str(linux_bin), is_windows=False) == str(linux_bin.resolve())
+    monkeypatch.setattr(codex_model.shutil, "which", lambda _name: str(linux_bin))
+    assert resolve_codex_executable("codex", is_windows=False) == str(linux_bin.resolve())
+
+
+@pytest.mark.parametrize(
+    ("stdout", "stderr", "expected_code"),
+    [
+        # Echoed user JSON containing quota/401/429 in stdout or stderr -> generic codex_failed
+        (
+            b'{"taskDescription": "Review quota 401 and 429 invoice"}',
+            b"",
+            "codex_failed",
+        ),
+        (
+            b"",
+            b'{"error": "usage limit reached", "code": 429, "status": 401}',
+            "codex_failed",
+        ),
+        (
+            b"",
+            b'  "note": "please log in, quota exceeded 401 429",',
+            "codex_failed",
+        ),
+        (
+            b"",
+            b'Error: {"message": "quota exceeded 401 429"}',
+            "codex_failed",
+        ),
+        (
+            b"",
+            b"Error: failed processing invoice 401 from batch 429",
+            "codex_failed",
+        ),
+        # Recognizable CLI error lines still classify properly without leaking raw text
+        (b"", b"Error: HTTP 429 Too Many Requests SECRET_RAW", "codex_quota_exceeded"),
+        (b"", b"Error: HTTP 401 Unauthorized SECRET_RAW", "codex_auth_required"),
+    ],
+)
+def test_error_classification_ignores_echoed_json_and_ambiguous_numbers(
+    monkeypatch, stdout, stderr, expected_code
+):
+    def fake_runner(argv, **kwargs):
+        return subprocess.CompletedProcess(argv, returncode=1, stdout=stdout, stderr=stderr)
+
+    monkeypatch.setattr(codex_model, "resolve_codex_executable", lambda _exe: "C:/fake/codex.exe")
+    model = CodexCliStructuredModel(runner=fake_runner)
+
+    with pytest.raises(CodexModelError) as exc_info:
+        model.generate({"taskDescription": "quota 401 429"}, max_output_tokens=100)
+
+    assert exc_info.value.code == expected_code
+    assert "SECRET_RAW" not in str(exc_info.value)
+    assert "invoice" not in str(exc_info.value)

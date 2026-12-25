@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -81,25 +82,141 @@ _GENERIC_MESSAGES: dict[str, str] = {
     "codex_secret_rejected": "Model request was rejected because it contains secret-shaped data.",
 }
 
-_AUTH_MARKERS = (
-    "not logged in",
-    "please log in",
-    "please login",
-    "codex login",
-    "unauthorized",
-    "authentication",
-    "sign in required",
-    "401",
+# Explicit allowlist of environment variables forwarded to the Codex CLI subprocess.
+# Any backend secret (API keys, Google/OAuth credentials, Mongo URI, MinIO keys,
+# TEACHONCE_* settings, etc.) is excluded by default.
+_ENV_ALLOWLIST_WINDOWS: frozenset[str] = frozenset(
+    {
+        # Codex CLI login state directory (never inspected by the backend)
+        "CODEX_HOME",
+        # OS and runtime
+        "PATH",
+        "PATHEXT",
+        "SYSTEMROOT",
+        "WINDIR",
+        "SYSTEMDRIVE",
+        "COMSPEC",
+        "OS",
+        "PROGRAMFILES",
+        "PROGRAMFILES(X86)",
+        "PROGRAMW6432",
+        "PROGRAMDATA",
+        "COMMONPROGRAMFILES",
+        "COMMONPROGRAMFILES(X86)",
+        "COMMONPROGRAMW6432",
+        "NUMBER_OF_PROCESSORS",
+        "PROCESSOR_ARCHITECTURE",
+        "PROCESSOR_IDENTIFIER",
+        # User profile
+        "HOME",
+        "USERPROFILE",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "USERNAME",
+        "USER",
+        "LOGNAME",
+        # Temp directories
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+        # Locale / terminal / encoding / timezone
+        "LANG",
+        "LANGUAGE",
+        "LC_ALL",
+        "LC_CTYPE",
+        "LC_MESSAGES",
+        "TERM",
+        "COLORTERM",
+        "NO_COLOR",
+        "TZ",
+        "PYTHONUTF8",
+        "PYTHONIOENCODING",
+        # Proxy
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "ALL_PROXY",
+        # TLS / CA certificates
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "REQUESTS_CA_BUNDLE",
+        "CURL_CA_BUNDLE",
+        "NODE_EXTRA_CA_CERTS",
+    }
 )
-_QUOTA_MARKERS = (
-    "quota",
-    "rate limit",
-    "rate_limit",
-    "usage limit",
-    "limit reached",
-    "too many requests",
-    "insufficient_quota",
-    "429",
+
+_ENV_ALLOWLIST_POSIX: frozenset[str] = frozenset(
+    {
+        # Codex CLI login state directory (never inspected by the backend)
+        "CODEX_HOME",
+        # OS and runtime
+        "PATH",
+        # User profile / XDG directories
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        "XDG_CONFIG_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_DATA_HOME",
+        "XDG_STATE_HOME",
+        "XDG_RUNTIME_DIR",
+        # Temp directories
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        # Locale / terminal / encoding / timezone
+        "LANG",
+        "LANGUAGE",
+        "LC_ALL",
+        "LC_CTYPE",
+        "LC_MESSAGES",
+        "TERM",
+        "COLORTERM",
+        "NO_COLOR",
+        "TZ",
+        "PYTHONUTF8",
+        "PYTHONIOENCODING",
+        # Proxy (both upper and lower case are standard on POSIX)
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "no_proxy",
+        "all_proxy",
+        # TLS / CA certificates
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "REQUESTS_CA_BUNDLE",
+        "CURL_CA_BUNDLE",
+        "NODE_EXTRA_CA_CERTS",
+    }
+)
+
+_CLI_ERROR_PREFIX_RE = re.compile(
+    r"^(?:error|fatal|api\s+error|http\s+error|codex(?:\s+cli)?\s+error)\s*:\s*(.+)$",
+    re.IGNORECASE,
+)
+
+# Anchored patterns matched only against recognizable CLI error lines in stderr
+# (never against stdout or echoed JSON payloads).
+_AUTH_LINE_RE = re.compile(
+    r"^(?:not logged in\b|please log\s?in\b|run\s+`?codex login`?\b|"
+    r"sign in required\b|authentication\s+(?:failed|required|error)\b|"
+    r"unauthorized\b|(?:http|status|code)\s*[:=]?\s*401\b|401\s+unauthorized\b)",
+    re.IGNORECASE,
+)
+_QUOTA_LINE_RE = re.compile(
+    r"^(?:usage limit(?:\s+reached|\s+exceeded)?\b|"
+    r"rate[ _]limit(?:\s+exceeded|\s+reached)?\b|"
+    r"too many requests\b|quota(?:\s+exceeded|\s+reached)?\b|"
+    r"insufficient_quota\b|(?:http|status|code)\s*[:=]?\s*429\b|"
+    r"429\s+too many requests\b)",
+    re.IGNORECASE,
 )
 
 Runner = Callable[..., subprocess.CompletedProcess[bytes]]
@@ -118,19 +235,64 @@ class CodexModelError(RuntimeError):
         super().__init__(message)
 
 
-def resolve_codex_executable(executable: str = DEFAULT_CODEX_EXECUTABLE) -> str:
-    """Resolve the operator-configured Codex CLI executable without invoking it."""
+def build_codex_subprocess_env(
+    environ: Mapping[str, str] | None = None,
+    *,
+    is_windows: bool | None = None,
+) -> dict[str, str]:
+    """Build a minimal subprocess environment from an explicit allowlist.
+
+    On Windows, variable names are matched case-insensitively while preserving
+    the original key casing from `environ`. On POSIX, exact names are matched.
+    Never reads or inspects auth files.
+    """
+    source = os.environ if environ is None else environ
+    windows = (os.name == "nt") if is_windows is None else is_windows
+    if windows:
+        return {
+            key: value
+            for key, value in source.items()
+            if key.upper() in _ENV_ALLOWLIST_WINDOWS
+        }
+    return {
+        key: value
+        for key, value in source.items()
+        if key in _ENV_ALLOWLIST_POSIX
+    }
+
+
+def resolve_codex_executable(
+    executable: str = DEFAULT_CODEX_EXECUTABLE,
+    *,
+    is_windows: bool | None = None,
+) -> str:
+    """Resolve the operator-configured Codex CLI executable without invoking it.
+
+    On Windows, only native `.exe` executables are accepted; `.cmd`, `.bat`,
+    `.ps1`, and other non-native shims are rejected with `codex_missing`.
+    On non-Windows platforms (such as Linux), any executable resolved by path
+    or `PATH` is accepted without requiring a `.exe` suffix.
+    """
     name = (executable or "").strip()
     if not name or any(ord(ch) < 32 or ord(ch) == 127 for ch in name):
         raise CodexModelError("codex_missing")
+    windows = (os.name == "nt") if is_windows is None else is_windows
     # If the operator configured an explicit path, require it to exist as a file.
     if os.sep in name or (os.altsep and os.altsep in name):
         candidate = Path(name)
+        if windows and candidate.suffix.lower() != ".exe":
+            raise CodexModelError("codex_missing")
         if candidate.is_file():
             return str(candidate.resolve())
         raise CodexModelError("codex_missing")
+    if windows:
+        suffix = Path(name).suffix.lower()
+        if suffix and suffix != ".exe":
+            raise CodexModelError("codex_missing")
     resolved = shutil.which(name)
     if not resolved:
+        raise CodexModelError("codex_missing")
+    if windows and Path(resolved).suffix.lower() != ".exe":
         raise CodexModelError("codex_missing")
     return resolved
 
@@ -243,15 +405,30 @@ def build_codex_exec_argv(
 
 
 def _classify_nonzero_exit(stdout: bytes | None, stderr: bytes | None) -> str:
-    """Classify a failed CLI invocation without ever exposing raw output."""
-    parts: list[str] = []
-    for raw in (stderr, stdout):
-        if raw:
-            parts.append(raw[:4096].decode("utf-8", errors="ignore").lower())
-    haystack = "\n".join(parts)
-    if any(marker in haystack for marker in _QUOTA_MARKERS):
-        return "codex_quota_exceeded"
-    if any(marker in haystack for marker in _AUTH_MARKERS):
+    """Classify a failed CLI invocation without ever exposing raw output.
+
+    Only inspects recognizable CLI error lines from `stderr` and ignores
+    `stdout` and JSON/structured lines so echoed user data containing words
+    like `quota`, `401`, or `429` is never misclassified.
+    """
+    del stdout
+    if not stderr:
+        return "codex_failed"
+    text = stderr[:4096].decode("utf-8", errors="ignore")
+    saw_auth = False
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line[0] in ("{", "[", '"', "'"):
+            continue
+        prefix_match = _CLI_ERROR_PREFIX_RE.match(line)
+        candidate = prefix_match.group(1).strip() if prefix_match else line
+        if not candidate or candidate[0] in ("{", "[", '"', "'"):
+            continue
+        if _QUOTA_LINE_RE.match(candidate):
+            return "codex_quota_exceeded"
+        if _AUTH_LINE_RE.match(candidate):
+            saw_auth = True
+    if saw_auth:
         return "codex_auth_required"
     return "codex_failed"
 
@@ -383,6 +560,7 @@ class CodexCliStructuredModel:
                     shell=False,
                     timeout=self._timeout_seconds,
                     cwd=str(work_dir),
+                    env=build_codex_subprocess_env(),
                     check=False,
                 )
             except FileNotFoundError:
