@@ -18,7 +18,7 @@ from pydantic import Field
 from pymongo import DESCENDING, ReturnDocument, WriteConcern
 from pymongo.errors import DuplicateKeyError, PyMongoError
 
-from app.activation import ACTIVATION_DRIFT, ensure_activation
+from app.activation import ACTIVATION_DRIFT, ensure_activation, ledger_account
 from app.ai_provider import (
     _get_dependencies,
     _import_drafting,
@@ -26,7 +26,7 @@ from app.ai_provider import (
     extract_confirmed_send_to,
     restore_ai_draft,
 )
-from app.connection_bindings import connection_snapshot, credential_id
+from app.connection_bindings import connection_snapshot, credential_id, mark_reconnect
 from app.connection_evidence import ConnectionApp, connection_evidence
 from app.core.config import settings
 from app.draft_provider import DraftProviderError, ProviderNotConfiguredError, ProviderStrictModel
@@ -39,6 +39,8 @@ from app.drafts import (
     drafts_collection,
 )
 from app.lineage import lineage_id
+from app.live_jobs import run_per_email, summary_sent, summary_workflow
+from app.live_ledger import LiveLedger, ledger_collection
 from app.live_runner import (
     LIVE_LOCK_WAIT_SECONDS,
     MAX_NOTIFICATION_EMAIL_TIMEOUT_SECONDS,
@@ -47,11 +49,13 @@ from app.live_runner import (
     run_live_workflow,
     send_failure_email,
     send_no_new_invoices_email,
+    validate_live_workflow,
 )
 from app.trial_runner import (
     CONTAINER_KILL_GRACE_SECONDS,
     MIN_TRIAL_TIMEOUT_SECONDS,
     TrialSafetyError,
+    execute_workflow_in_container,
     max_live_duration_seconds,
     validate_container_name,
 )
@@ -92,6 +96,11 @@ def _run_error_message(code: str | None) -> str | None:
     return table.get(code)
 ACKNOWLEDGE_MARGIN_MS = CONTAINER_KILL_GRACE_SECONDS * 1000
 COMPILE_BUDGET_SECONDS = 120
+PER_EMAIL_BUDGET_SECONDS = 1800  # one job per email; what does not fit waits for the next run
+ACCOUNT_NEEDED = {
+    "code": "connection_needed", "app": "gmail",
+    "message": "Connect gmail in Apps before a real run, so TeachOnce knows which emails it already wrote.",
+}
 _RUN_DEADLINE_AT_MS: ContextVar[int | None] = ContextVar("_RUN_DEADLINE_AT_MS", default=None)
 _RUN_BEFORE_EXECUTE: ContextVar[Callable[[], bool] | None] = ContextVar("_RUN_BEFORE_EXECUTE", default=None)
 
@@ -124,6 +133,13 @@ class RunCounts(ProviderStrictModel):
     skipped: int = Field(default=0, ge=0, le=2**63 - 1)
 
 
+class HeldEmail(ProviderStrictModel):
+    """An email not written again because an earlier append could not be confirmed."""
+
+    sender: str
+    subject: str
+
+
 class RunOutcome(ProviderStrictModel):
     """The executor must prove it has stopped before returning a terminal result."""
 
@@ -131,6 +147,9 @@ class RunOutcome(ProviderStrictModel):
     counts: RunCounts = Field(default_factory=RunCounts)
     verified_apps: list[ConnectionApp] = Field(default_factory=list)
     error_code: Literal["run_busy", "run_failed", "run_outcome_unknown", "activation_drift"] | None = None
+    held: list[HeldEmail] | None = None  # set only by the one-email-at-a-time path
+    not_done: int = 0
+    summary_sent: bool = False
 
 
 @dataclass(frozen=True)
@@ -279,19 +298,9 @@ def _build_run_executor(
             if effective_deadline_ms is not None and effective_deadline_ms - _now_ms() < required_ms:
                 return RunOutcome(status="failed", error_code="run_failed")
             if setup.spreadsheet == "sheets":
-                result = run_live_workflow(
-                    prepared,
-                    container=setup.container,
-                    spreadsheet="sheets",
-                    expected_spreadsheet_id=setup.spreadsheet_id,
-                    expected_sheet_name=setup.sheet_name,
-                    expected_gmail_credential_id=setup.gmail_credential_id,
-                    expected_sheets_credential_id=setup.sheets_credential_id,
-                    expected_label_id=setup.label_id,
-                    expected_send_to=send_to,
-                    timeout_seconds=setup.timeout_seconds,
-                    lock_timeout_seconds=LIVE_LOCK_WAIT_SECONDS,
-                    before_execute=_RUN_BEFORE_EXECUTE.get(),
+                return _run_sheets_per_email(
+                    setup, prepared, send_to=send_to, run_id=run_id, draft_id=draft_id,
+                    deadline_ms=effective_deadline_ms, required_ms=required_ms,
                 )
             else:
                 result = run_live_workflow(
@@ -319,6 +328,89 @@ def _build_run_executor(
         )
 
     return execute
+
+
+def _run_sheets_per_email(
+    setup: LiveRunSettings,
+    prepared: dict[str, Any],
+    *,
+    send_to: str,
+    run_id: str,
+    draft_id: str,
+    deadline_ms: int | None,
+    required_ms: int,
+) -> RunOutcome:
+    guard = _RUN_BEFORE_EXECUTE.get()
+    account = ledger_account(setup)
+    if guard is None or account is None:
+        return RunOutcome(status="failed", error_code="run_failed")
+    validate_live_workflow(
+        prepared,
+        spreadsheet="sheets",
+        expected_spreadsheet_id=setup.spreadsheet_id,
+        expected_sheet_name=setup.sheet_name,
+        expected_gmail_credential_id=setup.gmail_credential_id,
+        expected_sheets_credential_id=setup.sheets_credential_id,
+        expected_label_id=setup.label_id,
+        expected_send_to=send_to,
+    )
+    drafts = drafts_collection()
+    lineage = lineage_id(drafts, _get_draft_or_404(drafts, draft_id))
+
+    def execute(job):
+        return execute_workflow_in_container(
+            job, container=setup.container, workflow_id=job["id"],
+            timeout_seconds=setup.timeout_seconds, lock_timeout_seconds=LIVE_LOCK_WAIT_SECONDS,
+            temp_prefix="teachonce-live", before_execute=guard,
+        )
+
+    result = run_per_email(
+        prepared,
+        lineage=lineage,
+        run_id=run_id,
+        ledger=LiveLedger(
+            ledger_collection(), spreadsheet_id=setup.spreadsheet_id,
+            sheet_name=setup.sheet_name, account_subject=account,
+        ),
+        execute=execute,
+        may_continue=lambda: guard() and (deadline_ms is None or deadline_ms - _now_ms() >= required_ms),
+    )
+    consent_holds = guard()
+
+    sent = False
+    if result.found and consent_holds:
+        # The rows are already recorded, so a failed summary can never write again.
+        try:
+            summary = summary_workflow(prepared, lineage=lineage, result=result)
+            sent = summary_sent(summary, execute(summary))
+        except Exception:
+            logger.warning("Summary email could not be confirmed: run_id=%s", run_id)
+    if result.reconnect:
+        app = result.reconnect
+        mark_reconnect(
+            app, container=setup.container,
+            credential_id=setup.gmail_credential_id if app == "gmail" else setup.sheets_credential_id,
+        )
+
+    status, error_code = result.status, None
+    if status == "failed":
+        error_code = "run_failed" if consent_holds else "activation_drift"
+    elif status == "unknown":
+        error_code = "run_outcome_unknown"
+    verified = []
+    if status == "succeeded":
+        verified = ["gmail", "sheets"] if result.written else ["gmail"]
+    return RunOutcome(
+        status=status,
+        error_code=error_code,
+        counts=RunCounts(
+            found=result.found, written=result.written, skipped=result.found - result.written,
+        ),
+        verified_apps=verified,
+        held=[HeldEmail(sender=e.sender, subject=e.subject) for e in result.held],
+        not_done=result.not_done,
+        summary_sent=sent,
+    )
 
 
 def get_run_runner(setup: LiveRunSettings) -> RunRunner:
@@ -374,7 +466,11 @@ def _validate_id(value: str, kind: str) -> None:
 
 def _serialize_run(run: dict) -> dict:
     code = run.get("errorCode")
-    hide_counts = code in ("run_outcome_unknown", "run_skipped") or run["status"] == "running"
+    per_email = isinstance(run.get("held"), list)  # its counts are known job by job
+    hide_counts = (
+        code == "run_skipped" or run["status"] == "running"
+        or (code == "run_outcome_unknown" and not per_email)
+    )
     raw_counts = run.get("counts")
     counts = (
         None
@@ -397,6 +493,9 @@ def _serialize_run(run: dict) -> dict:
         "error": {"code": code, "message": error_message} if code in RUN_ERRORS else None,
         "needsReview": code == "run_outcome_unknown" and bool(run.get("leaseHeld")),
     }
+    if per_email:
+        payload["held"] = run["held"]
+        payload["notDone"] = run.get("notDone", 0)
     failure_email = run.get("failureEmail")
     if failure_email in ("sent", "not_sent"):
         payload["failureEmail"] = failure_email
@@ -628,6 +727,7 @@ def _finish_run(
     error_code: str | None,
     counts: RunCounts,
     verified_connections: dict | None = None,
+    per_email: dict | None = None,
 ) -> bool:
     # A worker may still be writing after the deadline, so only a proved terminal
     # outcome recorded before expiry can release the lease.
@@ -640,6 +740,7 @@ def _finish_run(
             "errorCode": error_code,
             "leaseHeld": error_code == "run_outcome_unknown",
             "verifiedConnections": verified_connections or {},
+            **(per_email or {}),
         }},
         return_document=ReturnDocument.AFTER,
     )
@@ -735,10 +836,13 @@ def _execute_run(
         finished = _finish_run(
             collection, run_id, error_code=error_code, counts=outcome.counts,
             verified_connections=verified,
+            per_email=None if outcome.held is None else {
+                "held": [email.model_dump() for email in outcome.held], "notDone": outcome.not_done,
+            },
         )
         if finished:
             if error_code is not None:
-                if error_code != "activation_drift":
+                if error_code != "activation_drift" and not outcome.summary_sent:
                     _maybe_send_failure_email(collection, run_id, draft_id, setup)
             elif outcome.counts == RunCounts() and outcome.verified_apps == ["gmail"]:
                 _maybe_send_no_new_invoices_email(collection, run_id, draft["state"], setup)
@@ -814,6 +918,8 @@ def reserve_run(
         activation_fingerprint = None
         if settings.spreadsheet == "sheets":
             setup, activation_fingerprint = ensure_activation(draft)
+            if ledger_account(setup) is None:
+                raise HTTPException(409, ACCOUNT_NEEDED)
             try:
                 runner = get_run_runner(setup)
             except LiveRunNotConfiguredError:
@@ -824,6 +930,8 @@ def reserve_run(
         deadline_seconds = COMPILE_BUDGET_SECONDS + max_live_duration_seconds(
             setup.timeout_seconds, lock_wait_seconds=LIVE_LOCK_WAIT_SECONDS,
         )
+        if setup.spreadsheet == "sheets":
+            deadline_seconds += PER_EMAIL_BUDGET_SECONDS
         collection.insert_one({
             "_id": run_id,
             "draftId": draft_id,
