@@ -102,17 +102,21 @@ export class ApiError extends Error {
   readonly status: number;
   readonly code: string | null;
   readonly detail: string | null;
+  /** Set when a refusal is about one app, e.g. it is not connected. */
+  readonly app: string | null;
   constructor(
     kind: "network" | "http",
     status: number,
     code: string | null = null,
     detail: string | null = null,
+    app: string | null = null,
   ) {
     super(kind === "network" ? "network" : `http ${status}`);
     this.kind = kind;
     this.status = status;
     this.code = code;
     this.detail = detail;
+    this.app = app;
   }
 }
 
@@ -135,6 +139,7 @@ export async function call<T>(path: string, init?: RequestInit): Promise<T> {
   if (!res.ok) {
     let code: string | null = null;
     let detail: string | null = null;
+    let app: string | null = null;
     try {
       const body = (await res.json()) as { detail?: unknown };
       if (body && typeof body === "object") {
@@ -146,12 +151,14 @@ export async function call<T>(path: string, init?: RequestInit): Promise<T> {
           typeof (body.detail as { code?: unknown }).code === "string"
         ) {
           code = (body.detail as { code: string }).code;
+          const named = (body.detail as { app?: unknown }).app;
+          if (typeof named === "string") app = named;
         }
       }
     } catch {
       /* Body may be empty or not JSON. */
     }
-    throw new ApiError("http", res.status, code, detail);
+    throw new ApiError("http", res.status, code, detail, app);
   }
   if (res.status === 204) return undefined as T;
   try {
