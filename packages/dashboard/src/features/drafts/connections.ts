@@ -8,12 +8,53 @@ export const APP_LABEL: Record<ConnectionApp, string> = {
 
 export type ConnectionAction = "connect" | "signin" | "disconnect";
 
-/* Excel has no sign-in here, so it gets no buttons. */
-export function actionsFor({ app, status }: ConnectionEntry): ConnectionAction[] {
-  if (app !== "gmail" && app !== "sheets") return [];
-  if (status === "not_connected") return ["connect"];
-  if (status === "reconnect") return ["signin", "disconnect"];
-  return ["disconnect"];
+const isGoogle = (app: string) => app === "gmail" || app === "sheets";
+
+/* Buttons only when the server says where access stands. Excel has no sign-in. */
+export function actionsFor({ app, grantStatus, account }: ConnectionEntry): ConnectionAction[] {
+  if (!isGoogle(app)) return [];
+  if (grantStatus === "not_connected") return ["connect"];
+  if (grantStatus === "reconnect") return ["signin", "disconnect"];
+  if (grantStatus === "granted") return ["disconnect"];
+  /* Sign-in switched off but an account is still saved: it can still be removed. */
+  if (grantStatus === "unavailable" && account) return ["disconnect"];
+  return [];
+}
+
+/* Which account to suggest at sign-in: this app's last one, else the other app's. */
+export function accountHint(app: ConnectionApp, list: ConnectionEntry[]): string | undefined {
+  const own = list.find((c) => c.app === app)?.account;
+  return own ?? list.find((c) => c.app !== app && isGoogle(c.app))?.account;
+}
+
+/* The mark on an app's row. "connected" says access, never that a run worked. */
+export type AppMark = "connected" | "signin" | "not_ready" | "not_connected";
+
+export function appMark({ app, status, grantStatus }: ConnectionEntry): AppMark {
+  if (isGoogle(app) && grantStatus === "reconnect") return "signin";
+  if (isGoogle(app) && grantStatus === "granted") {
+    return status === "not_connected" ? "not_ready" : "connected";
+  }
+  /* No in-app sign-in: a manual setup still runs, so it must not look missing. */
+  return status === "not_connected" ? "not_connected" : "connected";
+}
+
+/* The one line in an app's details, about what runs have shown. */
+export function accountNote(conn: ConnectionEntry): string {
+  const { app, status, grantStatus } = conn;
+  const mark = appMark(conn);
+  if (mark === "signin") return "TeachOnce's access has ended. Press Sign in again.";
+  if (mark === "not_ready") {
+    return "TeachOnce cannot use it yet. Ask the person who set up TeachOnce.";
+  }
+  if (mark === "not_connected") {
+    return actionsFor(conn).includes("connect")
+      ? "Press Connect to sign in."
+      : "Ask the person who set up TeachOnce to connect this account.";
+  }
+  const byHand = isGoogle(app) && grantStatus === "not_connected";
+  const worked = status === "connected" ? "An earlier run worked with it." : "No run has worked with it yet.";
+  return byHand ? `${worked} It was set up by hand; connect to use your own sign-in instead.` : worked;
 }
 
 /* What to say after coming back from the sign-in page. A "connected" result
