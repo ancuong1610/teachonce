@@ -67,6 +67,11 @@ bindings. When a saved account exists, `grantStatus: unavailable` retains its
 `account` so the Apps panel can offer Disconnect. Stored managed bindings still
 take precedence over legacy env IDs; a tombstone prevents fallback.
 
+A proven expired Gmail grant from preview, or an app-specific auth failure from
+the trial, marks only that captured credential as `reconnect`. Unknown failures
+do not guess which account expired. The update checks the credential ID and
+container, so a late failure cannot downgrade a newly connected account.
+
 `granted` means access was given and an encrypted credential was provisioned.
 It does not prove a workflow currently works. A run still needs the selected
 resource, approval and its own execution evidence. Reconnecting requests a new
