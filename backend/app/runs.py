@@ -18,6 +18,7 @@ from pydantic import Field
 from pymongo import DESCENDING, ReturnDocument, WriteConcern
 from pymongo.errors import DuplicateKeyError, PyMongoError
 
+from app.activation import ACTIVATION_DRIFT, ensure_activation
 from app.ai_provider import (
     _get_dependencies,
     _import_drafting,
@@ -59,7 +60,7 @@ logger = logging.getLogger(__name__)
 
 ID_PATTERN = re.compile(r"[0-9a-f]{32}")
 STORAGE_ERROR = "Run storage unavailable"
-ACTIVE_RUN = "This draft already has a run that is active or needs review"
+ACTIVE_RUN = {"code": "run_active", "message": "This draft already has a run that is active or needs review"}
 SETUP_ERROR = "Live runs are not set up yet"
 SETUP_ERROR_DETAIL = {"code": "run_not_configured", "message": SETUP_ERROR}
 RUN_ERRORS = {
@@ -72,6 +73,7 @@ RUN_ERRORS = {
     "run_skipped": "This run was skipped because it could not start.",
     "draft_changed": "The draft approval changed before the run could start.",
     "schedule_changed": "The schedule changed before the run could start.",
+    "activation_drift": ACTIVATION_DRIFT["message"],
 }
 _RUN_ERRORS_SHEETS = {
     **RUN_ERRORS,
@@ -418,11 +420,22 @@ def _maybe_send_failure_email(
         )
         if claimed is None:
             return
-        if setup is None:
-            setup = _live_settings()
         draft = drafts_collection().find_one({"draftId": draft_id})
         if draft is None or not isinstance(draft.get("state"), dict):
             return
+        if settings.spreadsheet == "sheets" or (setup is not None and setup.spreadsheet == "sheets"):
+            if not settings.live_run_enabled or draft.get("status") != "approved":
+                return
+            if not claimed.get("activationFingerprint"):
+                return
+            current_setup, _ = ensure_activation(
+                draft, expected_fingerprint=claimed["activationFingerprint"],
+            )
+            if setup is not None and current_setup != setup:
+                return
+            setup = current_setup
+        elif setup is None:
+            setup = _live_settings()
         send_to = _draft_notice_recipient(draft["state"])
         if not send_to:
             return
@@ -463,6 +476,13 @@ def _maybe_send_no_new_invoices_email(
         )
         if claimed is None:
             return
+        if setup.spreadsheet == "sheets":
+            draft = drafts_collection().find_one({"draftId": claimed["draftId"], "status": "approved"})
+            if not settings.live_run_enabled or draft is None or not claimed.get("activationFingerprint"):
+                return
+            current_setup, _ = ensure_activation(draft, expected_fingerprint=claimed["activationFingerprint"])
+            if current_setup != setup:
+                return
         send_to = _draft_notice_recipient(state)
         if not send_to:
             return
@@ -547,6 +567,7 @@ def _execute_run(
     runner: RunRunner,
     *,
     schedule_current: Callable[[], bool] | None = None,
+    activation_fingerprint: str | None = None,
 ) -> None:
     try:
         # Even an accidental second dispatch of the same record must never start it twice.
@@ -566,6 +587,9 @@ def _execute_run(
             "draftId": draft_id, "revision": revision, "status": "approved",
         })
         if draft is None or not isinstance(draft.get("state"), dict):
+            if setup.spreadsheet == "sheets":
+                _finish_run(collection, run_id, error_code="activation_drift", counts=RunCounts())
+                return
             finished = _finish_run(collection, run_id, error_code="draft_changed", counts=RunCounts())
             if finished:
                 latest_draft = drafts_collection().find_one({"draftId": draft_id}, {"status": 1})
@@ -575,6 +599,14 @@ def _execute_run(
         if schedule_current is not None and not schedule_current():
             _finish_run(collection, run_id, error_code="schedule_changed", counts=RunCounts())
             return
+        if setup.spreadsheet == "sheets":
+            try:
+                current_setup, _ = ensure_activation(draft, expected_fingerprint=activation_fingerprint)
+                if current_setup != setup or not settings.live_run_enabled:
+                    raise HTTPException(409, ACTIVATION_DRIFT)
+            except (HTTPException, PyMongoError):
+                _finish_run(collection, run_id, error_code="activation_drift", counts=RunCounts())
+                return
         if claimed["deadlineAt"] <= _now_ms():
             return
 
@@ -612,7 +644,10 @@ def _execute_run(
         logger.error("Run storage unavailable: run_id=%s", run_id)
 
 
-def record_skipped_run(draft_id: str, revision: int, *, reason: str) -> str | None:
+def record_skipped_run(
+    draft_id: str, revision: int, *, reason: str, notify: bool = True,
+    error_code: str = "run_skipped",
+) -> str | None:
     """Persist a scheduled firing that could not start, without acquiring a lease."""
     try:
         collection = runs_collection()
@@ -637,10 +672,11 @@ def record_skipped_run(draft_id: str, revision: int, *, reason: str) -> str | No
             "executionStarted": False,
             "leaseHeld": False,
             "counts": None,
-            "errorCode": "run_skipped",
+            "errorCode": error_code,
             "errorMessage": f"This run was skipped because {reason}.",
         })
-        _maybe_send_failure_email(collection, run_id, draft_id)
+        if notify:
+            _maybe_send_failure_email(collection, run_id, draft_id)
         return run_id
     except PyMongoError:
         logger.warning("Run storage unavailable: draft_id=%s", draft_id)
@@ -661,10 +697,11 @@ def reserve_run(
     drafts = drafts_collection()
     draft = _get_draft_or_404(drafts, draft_id)
     _require_approved(draft, revision)
-    if settings.live_run_enabled:
-        reason = _outdated_reason(draft["state"])
-        if reason:
-            raise HTTPException(409, {"code": OUTDATED_CODE, "message": reason})
+    if not settings.live_run_enabled:
+        raise HTTPException(503, SETUP_ERROR_DETAIL)
+    reason = _outdated_reason(draft["state"])
+    if reason:
+        raise HTTPException(409, {"code": OUTDATED_CODE, "message": reason})
     try:
         draft_lineage_id = lineage_id(drafts, draft)
         collection = runs_collection()
@@ -672,7 +709,15 @@ def reserve_run(
         if active is not None:
             _expire_run(collection, active)
             raise HTTPException(409, ACTIVE_RUN)
-        setup, runner = prepare_run()
+        activation_fingerprint = None
+        if settings.spreadsheet == "sheets":
+            setup, activation_fingerprint = ensure_activation(draft)
+            try:
+                runner = get_run_runner(setup)
+            except LiveRunNotConfiguredError:
+                raise HTTPException(503, SETUP_ERROR_DETAIL) from None
+        else:
+            setup, runner = prepare_run()
         run_id = uuid4().hex
         deadline_seconds = COMPILE_BUDGET_SECONDS + max_live_duration_seconds(
             setup.timeout_seconds, lock_wait_seconds=LIVE_LOCK_WAIT_SECONDS,
@@ -691,12 +736,16 @@ def reserve_run(
             "leaseHeld": True,
             "counts": RunCounts().model_dump(),
             "errorCode": None,
+            **({"activationFingerprint": activation_fingerprint} if activation_fingerprint else {}),
         })
     except DuplicateKeyError:
         raise HTTPException(409, ACTIVE_RUN) from None
     except PyMongoError:
         raise HTTPException(503, STORAGE_ERROR) from None
-    return run_id, partial(_execute_run, collection, run_id, draft_id, revision, setup, runner)
+    return run_id, partial(
+        _execute_run, collection, run_id, draft_id, revision, setup, runner,
+        activation_fingerprint=activation_fingerprint,
+    )
 
 
 @router.post("/drafts/{draft_id}/runs", status_code=202)
