@@ -2,8 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   accountHint,
-  accountView,
+  accountNote,
   actionsFor,
+  appMark,
   isSafeAuthorizeUrl,
   returnMessage,
 } from "./connections";
@@ -34,16 +35,22 @@ describe("account buttons", () => {
   });
 
   it("keeps access given apart from a run that worked", () => {
-    const granted = accountView(gmail({ grantStatus: "granted" }));
-    expect(granted.label).toBe("Access given");
-    expect(granted.note).toMatch(/No run has worked/);
-    expect(accountView(gmail({ grantStatus: "granted", status: "connected" })).note).toMatch(
+    expect(appMark(gmail({ grantStatus: "granted" }))).toBe("connected");
+    expect(accountNote(gmail({ grantStatus: "granted" }))).toMatch(/No run has worked/);
+    expect(accountNote(gmail({ grantStatus: "granted", status: "connected" }))).toMatch(
       /earlier run worked/,
     );
-    const manual = accountView(gmail({ grantStatus: "not_connected", status: "connected" }));
-    expect(manual.label).toBe("Set up by hand");
-    expect(manual.note).toMatch(/run has worked/);
-    expect(accountView(gmail({ grantStatus: "unavailable" })).label).toBe("Set up, not tried yet");
+  });
+
+  it("marks a row by what can be used", () => {
+    expect(appMark(gmail({ grantStatus: "reconnect", status: "not_connected" }))).toBe("signin");
+    expect(appMark(gmail({ grantStatus: "granted", status: "not_connected" }))).toBe("not_ready");
+    expect(appMark(gmail({ grantStatus: "not_connected", status: "not_connected" }))).toBe(
+      "not_connected",
+    );
+    const manual = gmail({ grantStatus: "not_connected", status: "connected" });
+    expect(appMark(manual)).toBe("connected");
+    expect(accountNote(manual)).toMatch(/set up by hand/);
   });
 
   it("suggests the same account for the other app", () => {

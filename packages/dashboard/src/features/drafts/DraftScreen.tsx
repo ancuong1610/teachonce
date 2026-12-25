@@ -21,7 +21,6 @@ import {
 } from "./api";
 import { DraftPage, Spinner } from "./DraftPage";
 import styles from "./Drafts.module.css";
-import { ConnectionsSection } from "./ConnectionsSection";
 import { StepTabs } from "./StepTabs";
 import { LastRunsSection } from "./LastRunsSection";
 import {
@@ -864,7 +863,6 @@ export function DraftScreen() {
             onActiveRun={handleActiveRun}
             onNeedsReview={handleNeedsReview}
           />
-          <ConnectionsSection />
         </>
       )}
 

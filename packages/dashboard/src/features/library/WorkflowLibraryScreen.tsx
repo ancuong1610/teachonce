@@ -28,7 +28,7 @@ import {
   type DraftListItem,
   type DraftStatus,
 } from "@/features/drafts/api";
-import { ConnectionsSection } from "@/features/drafts/ConnectionsSection";
+import { AppsPanel } from "@/features/drafts/AppsPanel";
 import { classify, COPY, type Problem } from "@/features/drafts/recordingProblem";
 import {
   getSchedule,
@@ -478,7 +478,6 @@ export function WorkflowLibraryScreen() {
     navigate(`/drafts/${encodeURIComponent(firstId)}`, { replace: true });
   }, [onIndex, askedForList, draftParam, recordingParam, view, firstId, navigate]);
 
-  const openStatus = items.find((i) => i.draftId === openId)?.status;
   /* One title per page: the open workflow owns it when there is one. */
   const Title = onIndex ? "h1" : "h2";
 
@@ -499,9 +498,12 @@ export function WorkflowLibraryScreen() {
               Tasks you taught TeachOnce, ready to finish, try, or run.
             </p>
           </div>
-          <Button variant="primary" icon="plus" onClick={openCreateModal}>
-            New workflow
-          </Button>
+          <div className={styles.headerActions}>
+            <AppsPanel />
+            <Button variant="primary" icon="plus" onClick={openCreateModal}>
+              New workflow
+            </Button>
+          </div>
         </header>
 
         {view === "ready" && showSearch && (
@@ -813,9 +815,6 @@ export function WorkflowLibraryScreen() {
             </ul>
           </section>
         )}
-
-        {/* An approved workflow shows the accounts in its own details. */}
-        {view === "ready" && openStatus !== "approved" && <ConnectionsSection />}
       </div>
       </div>
 

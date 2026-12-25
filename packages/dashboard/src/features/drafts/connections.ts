@@ -1,4 +1,4 @@
-import type { ConnectionApp, ConnectionEntry, ConnectionStatus } from "./runsApi";
+import type { ConnectionApp, ConnectionEntry } from "./runsApi";
 
 export const APP_LABEL: Record<ConnectionApp, string> = {
   gmail: "Gmail",
@@ -27,62 +27,34 @@ export function accountHint(app: ConnectionApp, list: ConnectionEntry[]): string
   return own ?? list.find((c) => c.app !== app && isGoogle(c.app))?.account;
 }
 
-export interface AccountView {
-  tone: "neutral" | "stopped" | "warning";
-  label: string;
-  /** What runs have shown, kept apart from whether access was given. */
-  note: string;
+/* The mark on an app's row. "connected" says access, never that a run worked. */
+export type AppMark = "connected" | "signin" | "not_ready" | "not_connected";
+
+export function appMark({ app, status, grantStatus }: ConnectionEntry): AppMark {
+  if (isGoogle(app) && grantStatus === "reconnect") return "signin";
+  if (isGoogle(app) && grantStatus === "granted") {
+    return status === "not_connected" ? "not_ready" : "connected";
+  }
+  /* No in-app sign-in: a manual setup still runs, so it must not look missing. */
+  return status === "not_connected" ? "not_connected" : "connected";
 }
 
-const RUN_VIEW: Record<ConnectionStatus, AccountView> = {
-  connected: {
-    tone: "neutral",
-    label: "Worked in an earlier run",
-    note: "Nothing to do. Your next run will show if it still works.",
-  },
-  not_checked: {
-    tone: "neutral",
-    label: "Set up, not tried yet",
-    note: "Try one of your workflows to check it.",
-  },
-  not_connected: {
-    tone: "stopped",
-    label: "Not set up",
-    note: "Ask the person who set up TeachOnce to connect this account.",
-  },
-  reconnect: {
-    tone: "warning",
-    label: "Sign in again",
-    note: "Ask the person who set up TeachOnce to connect this account.",
-  },
-};
-
-export function accountView({ app, status, grantStatus }: ConnectionEntry): AccountView {
-  if (!isGoogle(app) || !grantStatus || grantStatus === "unavailable") {
-    return RUN_VIEW[status] ?? RUN_VIEW.not_checked;
+/* The one line in an app's details, about what runs have shown. */
+export function accountNote(conn: ConnectionEntry): string {
+  const { app, status, grantStatus } = conn;
+  const mark = appMark(conn);
+  if (mark === "signin") return "TeachOnce's access has ended. Press Sign in again.";
+  if (mark === "not_ready") {
+    return "TeachOnce cannot use it yet. Ask the person who set up TeachOnce.";
   }
-  if (grantStatus === "reconnect") {
-    return { tone: "warning", label: "Sign in again", note: "TeachOnce's access has ended. Press Sign in again." };
+  if (mark === "not_connected") {
+    return actionsFor(conn).includes("connect")
+      ? "Press Connect to sign in."
+      : "Ask the person who set up TeachOnce to connect this account.";
   }
-  if (grantStatus === "not_connected") {
-    if (status === "not_connected") {
-      return { tone: "stopped", label: "Not connected", note: "Press Connect to sign in." };
-    }
-    /* A manual setup still runs, so it must not look missing. */
-    const worked = status === "connected" ? "A run has worked with it. " : "";
-    return {
-      tone: "neutral",
-      label: "Set up by hand",
-      note: `${worked}Connect to use your own sign-in instead.`,
-    };
-  }
-  const note =
-    status === "connected"
-      ? "An earlier run worked with this account."
-      : status === "not_connected"
-        ? "TeachOnce cannot use it yet. Ask the person who set up TeachOnce."
-        : "No run has worked with it yet. Try one of your workflows.";
-  return { tone: "neutral", label: "Access given", note };
+  const byHand = isGoogle(app) && grantStatus === "not_connected";
+  const worked = status === "connected" ? "An earlier run worked with it." : "No run has worked with it yet.";
+  return byHand ? `${worked} It was set up by hand; connect to use your own sign-in instead.` : worked;
 }
 
 /* What to say after coming back from the sign-in page. A "connected" result
