@@ -753,6 +753,30 @@ describe("automatic screenshots and password guard", () => {
     expect(shown.length).toBe(2);
   });
 
+  it("a slow discard is never overtaken by the next Start", async () => {
+    vi.useFakeTimers();
+    const env = await setupBackground({ initialStorage: { "teachonce:saved-session-id": "old" } });
+    await vi.advanceTimersByTimeAsync(10);
+    const remove = (chrome.storage.local.remove as unknown as ReturnType<typeof vi.fn>);
+    const plain = remove.getMockImplementation() as (keys: string | string[]) => Promise<void>;
+    let slow = true;
+    remove.mockImplementation(async (keys: string | string[]) => {
+      if (slow && Array.isArray(keys) && keys.includes("teachonce:saved-session-id")) {
+        slow = false;
+        await new Promise((done) => setTimeout(done, 40_000));
+      }
+      return plain(keys);
+    });
+
+    const discarded = sendRuntime(env, { type: "TEACHONCE_DISCARD_RECORDING", sessionId: "old" });
+    await vi.advanceTimersByTimeAsync(10);
+    const started = sendRuntime(env, { type: "TEACHONCE_START", workflowName: "new" });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await Promise.all([discarded, started]);
+
+    expect((env.storage["teachonce:recorder-state"] as { status: string }).status).toBe("recording");
+  });
+
   it("finding 2: password check fails closed on missing frame result or empty results", async () => {
     const rec = makeActiveRec("rec-pw-missing");
     const env = await setupBackground({ activeRec: rec });

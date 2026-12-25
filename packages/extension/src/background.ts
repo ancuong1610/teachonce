@@ -99,13 +99,12 @@ let lifecycleQueue: Promise<unknown> = Promise.resolve();
 let stopPendingCount = 0;
 let sendInFlight: Promise<SendState> | null = null;
 
-/* A call into a page can stay unsettled for ever (a sleeping or frozen tab).
-   Nothing waits on one without a limit, and no queued task may hold its queue
-   for longer than this, or Stop would never get its turn. */
+/* A call into a page can stay unsettled for ever (a sleeping or frozen tab), and
+   a queued task that waits on one keeps Stop from ever getting its turn. So each
+   such call has its own limit. The queues have none: a task given up on would
+   keep running and could overwrite what the next one wrote. */
 const TAB_CALL_TIMEOUT_MS = 2_000;
 const SHOT_TIMEOUT_MS = 5_000;
-const LIFECYCLE_TIMEOUT_MS = 15_000;
-const CAPTURE_TIMEOUT_MS = 15_000;
 
 function within<T>(work: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -114,10 +113,8 @@ function within<T>(work: Promise<T>, ms: number): Promise<T> {
   });
 }
 
-/* Stop passes no limit: every page call in it has its own, and letting the next
-   task in while it still writes could delete that task's recording. */
-function withLifecycleLock<T>(fn: () => Promise<T>, limit = true): Promise<T> {
-  const run = lifecycleQueue.then(() => (limit ? within(fn(), LIFECYCLE_TIMEOUT_MS) : fn()));
+function withLifecycleLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = lifecycleQueue.then(fn, fn);
   lifecycleQueue = run.then(
     () => undefined,
     () => undefined,
@@ -129,7 +126,7 @@ function withLifecycleLock<T>(fn: () => Promise<T>, limit = true): Promise<T> {
 let captureQueue: Promise<unknown> = Promise.resolve();
 
 function withCaptureLock<T>(fn: () => Promise<T>): Promise<T> {
-  const run = captureQueue.then(() => within(fn(), CAPTURE_TIMEOUT_MS));
+  const run = captureQueue.then(fn, fn);
   captureQueue = run.then(
     () => undefined,
     () => undefined,
@@ -668,7 +665,7 @@ async function stopRecording(
 
       await chrome.storage.local.set(updates);
       return { ok: true, recordingId: finalRec.id };
-    }, false);
+    });
   } finally {
     stopPendingCount -= 1;
   }
