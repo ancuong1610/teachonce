@@ -68,6 +68,9 @@ def test_feature_disabled_preserves_legacy_fallback_only_for_absent_binding(conf
     assert _save(0)
     assert bindings.credential_id("gmail", "trial") == "managed-gmail"
     assert bindings.credential_id("gmail", "live") == ""
+    unavailable = {"grantStatus": "unavailable", "account": "account@example.net"}
+    assert bindings.connection_metadata("gmail") == unavailable
+    assert bindings.connection_snapshot("gmail", "trial") == ("managed-gmail", unavailable)
     bindings.disconnect_binding("gmail")
     assert bindings.credential_id("gmail", "trial") == ""
     assert bindings.credential_id("gmail", "live") == ""
@@ -147,7 +150,43 @@ def test_unconfigured_and_reconnect_metadata(configured):
     assert bindings.credential_id("gmail", "trial") == ""
     assert bindings.connection_metadata("gmail") == {"grantStatus": "reconnect", "account": "account@example.net"}
     config.google_n8n_container_name = ""
-    assert bindings.connection_metadata("gmail") == {"grantStatus": "unavailable"}
+    unavailable = {"grantStatus": "unavailable", "account": "account@example.net"}
+    assert bindings.connection_metadata("gmail") == unavailable
+    assert bindings.connection_snapshot("gmail", "trial") == ("", unavailable)
+
+
+@pytest.mark.parametrize("missing_setting", ["google_client_id", "google_client_secret"])
+def test_missing_oauth_config_keeps_saved_account(configured, missing_setting):
+    config, _ = configured
+    assert _save(0)
+    setattr(config, missing_setting, "")
+    unavailable = {"grantStatus": "unavailable", "account": "account@example.net"}
+    assert bindings.connection_metadata("gmail") == unavailable
+    assert bindings.connection_snapshot("gmail", "trial") == ("managed-gmail", unavailable)
+
+
+def test_reconnect_matches_current_grant_and_invalidates_pending_callbacks(configured):
+    _, collection = configured
+    assert _save(0)
+    assert _save(1, "replacement")
+    before = deepcopy(collection.docs["gmail"])
+    assert not bindings.mark_reconnect("gmail", credential_id="managed-gmail", container="n8n1")
+    assert not bindings.mark_reconnect("gmail", credential_id="replacement", container="n8n2")
+    assert collection.docs["gmail"] == before
+    assert bindings.mark_reconnect("gmail", credential_id="replacement", container="n8n1")
+    assert collection.docs["gmail"]["n8nCredentialId"] == "replacement"
+    assert collection.docs["gmail"]["account"] == "account@example.net"
+    assert bindings.binding_version("gmail") == 3
+    assert collection.docs["gmail"]["updatedAt"] >= before["updatedAt"]
+    assert not _save(2, "pending-callback")
+    assert not bindings.mark_reconnect("gmail", credential_id="replacement", container="n8n1")
+    assert bindings.binding_version("gmail") == 3
+    bindings.disconnect_binding("gmail")
+    tombstone = deepcopy(collection.docs["gmail"])
+    assert not bindings.mark_reconnect("gmail", credential_id="replacement", container="n8n1")
+    assert collection.docs["gmail"] == tombstone
+    assert not bindings.mark_reconnect("sheets", credential_id="legacy-sheets", container="n8n1")
+    assert "sheets" not in collection.docs
 
 
 def test_live_disabled_before_resolving_bindings(monkeypatch):
@@ -184,7 +223,7 @@ def test_connections_evidence_and_metadata_use_same_binding_revision(configured,
     monkeypatch.setattr(runs, "drafts_collection", lambda: drafts)
     monkeypatch.setattr(runs, "runs_collection", Mock(side_effect=AssertionError("unexpected run history lookup")))
 
-    response = TestClient(app).get("/api/v1/connections")
+    response = TestClient(app, base_url="http://localhost:8000", client=("127.0.0.1", 50000)).get("/api/v1/connections")
     assert response.status_code == 200
     assert response.json() == [
         {"app": key, "status": "connected", "grantStatus": "granted", "account": f"{key}-1@example.net"}

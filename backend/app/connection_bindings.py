@@ -48,25 +48,26 @@ def _metadata_available(app: ConnectionApp) -> bool:
                 and getattr(settings, "google_n8n_container_name", ""))
 
 
-def _grant_metadata(binding: dict | None) -> dict[str, str]:
-    if binding is None:
-        return {"grantStatus": "not_connected"}
-    metadata = {"grantStatus": binding["grantStatus"]}
-    if binding.get("account"):
+def _grant_metadata(app: ConnectionApp, binding: dict | None) -> dict[str, str]:
+    if not _metadata_available(app):
+        metadata = {"grantStatus": "unavailable"}
+    elif binding is None:
+        metadata = {"grantStatus": "not_connected"}
+    else:
+        metadata = {"grantStatus": binding["grantStatus"]}
+    if binding is not None and binding.get("account"):
         metadata["account"] = binding["account"]
     return metadata
 
 
 def connection_metadata(app: ConnectionApp) -> dict[str, str]:
-    if not _metadata_available(app):
-        return {"grantStatus": "unavailable"}
-    return _grant_metadata(_current_binding(app))
+    return _grant_metadata(app, _current_binding(app))
 
 
 def connection_snapshot(app: ConnectionApp, mode: Literal["trial", "live"]) -> tuple[str, dict[str, str]]:
     """Resolve execution evidence and public metadata from one binding revision."""
     binding = _current_binding(app)
-    metadata = _grant_metadata(binding) if _metadata_available(app) else {"grantStatus": "unavailable"}
+    metadata = _grant_metadata(app, binding)
     return _resolve_credential(app, mode, binding), metadata
 
 
@@ -113,3 +114,20 @@ def disconnect_binding(app: ConnectionApp) -> None:
         collection.update_one({"_id": app}, updates, upsert=True)
     except DuplicateKeyError:
         collection.update_one({"_id": app}, updates)
+
+
+def mark_reconnect(app: ConnectionApp, *, credential_id: str, container: str) -> bool:
+    """Record expiry only for the exact managed grant used by the failed run."""
+    result = bindings_collection().update_one(
+        {
+            "_id": app,
+            "grantStatus": "granted",
+            "n8nCredentialId": credential_id,
+            "container": container,
+        },
+        {
+            "$set": {"grantStatus": "reconnect", "updatedAt": datetime.now(UTC)},
+            "$inc": {"version": 1},
+        },
+    )
+    return result.matched_count == 1

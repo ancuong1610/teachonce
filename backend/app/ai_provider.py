@@ -6,14 +6,15 @@ package is not installed.
 
 from __future__ import annotations
 
+import logging
 import threading
 from datetime import UTC, datetime
 from typing import Any
 
 from pymongo.errors import PyMongoError
 
-from app.connection_bindings import credential_id
-from app.connection_evidence import connection_evidence
+from app.connection_bindings import credential_id, mark_reconnect
+from app.connection_evidence import ConnectionApp, connection_evidence
 from app.core.config import settings
 from app.draft_provider import (
     DraftProviderError,
@@ -40,6 +41,7 @@ from app.trial_runner import (
 
 DEFAULT_TASK = "gmail-to-excel"
 SHEETS_TASK = "gmail-invoices-to-sheets"
+logger = logging.getLogger(__name__)
 
 
 def default_task() -> str:
@@ -249,6 +251,16 @@ def _read_trial_settings() -> dict[str, str]:
     if any(not value for value in values.values()):
         raise TrialNotConfiguredError("Trial settings are incomplete.")
     return values
+
+
+def _record_trial_auth_expiry(app: ConnectionApp, trial_cfg: dict[str, str]) -> None:
+    reference = trial_cfg.get(f"{app}CredentialId")
+    if not reference:
+        return
+    try:
+        mark_reconnect(app, credential_id=reference, container=trial_cfg["container"])
+    except PyMongoError as exc:
+        logger.warning("Connection expiry could not be recorded: app=%s error_type=%s", app, type(exc).__name__)
 
 
 def _step_capabilities(ai_result: Any) -> dict[str, str]:
@@ -546,7 +558,7 @@ class AiDraftProvider:
                 timezone=settings.trial_timezone,
                 preview=True,
             )
-            return run_preview_workflow(
+            result = run_preview_workflow(
                 prepared,
                 container=trial_cfg["container"],
                 draft_id=draft_id,
@@ -555,6 +567,9 @@ class AiDraftProvider:
                 timeout_seconds=settings.trial_timeout_seconds,
                 runner=self._trial_runner,
             )
+            if result.status == "failed" and result.error_category == "auth_expired":
+                _record_trial_auth_expiry("gmail", trial_cfg)
+            return result
         except TrialSafetyError:
             return PreviewResult(status="failed", error_category="other")
         except drafting.DraftingError as exc:
@@ -638,6 +653,10 @@ class AiDraftProvider:
             execution = TrialExecutionResult(status="failed", error_category="other")
         except drafting.DraftingError as exc:
             raise _map_drafting_error(exc) from None
+
+        if execution.status == "failed" and execution.error_category == "auth_expired":
+            if execution.failed_node_type in ("gmail", "sheets"):
+                _record_trial_auth_expiry(execution.failed_node_type, trial_cfg)
 
         trial_result = _map_execution_to_trial_result(restored, execution, spreadsheet=mode)
         verified = {}
