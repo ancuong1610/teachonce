@@ -1,6 +1,6 @@
 # Workflow runs
 
-A user can request a manual Gmail-to-Excel run for an approved draft revision.
+A user can request a manual Gmail-to-spreadsheet run for an approved draft revision.
 The recording, draft generation, trial and approval steps do not start a live
 run. The first live verification requires the owner's explicit approval.
 
@@ -10,7 +10,7 @@ run. The first live verification requires the owner's explicit approval.
 | `GET /api/v1/runs/{runId}` | One run |
 | `POST /api/v1/runs/{runId}/acknowledge` | Acknowledge an expired unknown run and release its lease |
 | `GET /api/v1/drafts/{draftId}/runs?limit=10` | Array of runs, newest first. The limit accepts 1–100 |
-| `GET /api/v1/connections` | Array with `{app, status}` for Gmail and Excel |
+| `GET /api/v1/connections` | Array with `{app, status}` for Gmail and the configured destination (Excel or Sheets) |
 
 A run exposes `runId`, `draftId`, `trigger`, `status`, `startedAt`,
 `finishedAt`, `counts`, `error`, and `needsReview` (plus `failureEmail`
@@ -52,6 +52,19 @@ always comes from the confirmed draft. Enter the live workbook and
 worksheet explicitly. `TEACHONCE_LIVE_RUN_TIMEOUT_SECONDS` has a minimum
 of 30 seconds. Use the local API in a trusted environment while account
 authentication is pending.
+
+For `TEACHONCE_SPREADSHEET=sheets`, use these destination settings instead of
+the Excel credential/workbook/worksheet settings:
+
+```text
+TEACHONCE_LIVE_RUN_SHEETS_CREDENTIAL_ID=<n8n-sheets-credential-id>
+TEACHONCE_LIVE_RUN_SPREADSHEET_ID=<test-spreadsheet-id>
+TEACHONCE_LIVE_RUN_SHEET_NAME=Invoices
+```
+
+Also set the live container, Gmail credential and label IDs explicitly; trial
+IDs are not used as fallbacks. See [Google Sheets setup](trial.md#google-sheets-mode).
+Keep `TEACHONCE_LIVE_RUN_ENABLED=false` until the owner approves the exact run.
 
 `get_run_runner` binds the persisted approved AI draft (`restore_ai_draft`),
 builds the workflow with `build_run_workflow`, prepares it (`live_<24 hex>`,
