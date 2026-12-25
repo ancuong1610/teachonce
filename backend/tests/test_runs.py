@@ -143,6 +143,37 @@ def test_requires_current_approval_before_setup(env, monkeypatch):
     assert not history.rows
 
 
+@pytest.mark.parametrize("trigger", ["manual", "schedule"])
+def test_outdated_approved_draft_is_refused_before_reserving_run(env, monkeypatch, trigger):
+    _, draft, history = env
+    before = deepcopy(draft)
+    reason = "This workflow was made with an older setup. Record the task again."
+    check = Mock(return_value=reason)
+    factory = Mock(return_value=Mock())
+    monkeypatch.setattr(runs, "_outdated_reason", check, raising=False)
+    monkeypatch.setattr(runs, "get_run_runner", factory)
+    with pytest.raises(HTTPException) as exc:
+        runs.reserve_run(DRAFT_ID, REVISION, trigger=trigger)
+    assert exc.value.status_code == 409
+    assert exc.value.detail == {"code": "draft_outdated", "message": reason}
+    check.assert_called_once_with(draft["state"])
+    factory.assert_not_called()
+    assert not history.rows
+    assert draft == before
+
+
+def test_outdated_check_is_not_used_when_live_runs_are_off(env, monkeypatch):
+    client, _, history = env
+    monkeypatch.setattr(settings, "live_run_enabled", False)
+    check = Mock(side_effect=AssertionError("disabled runs must not load a provider"))
+    monkeypatch.setattr(runs, "_outdated_reason", check, raising=False)
+    response = client.post(BASE, json={"revision": REVISION})
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "run_not_configured"
+    check.assert_not_called()
+    assert not history.rows
+
+
 @pytest.mark.parametrize("condition", ["disabled", "missing destination", "missing live workbook", "no executor"])
 def test_unavailable_setup_does_not_accept_a_run(env, monkeypatch, condition):
     client, _, history = env

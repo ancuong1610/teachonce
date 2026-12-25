@@ -131,11 +131,14 @@ online simulation (one question, six plain steps, then a clearly labeled
 simulated trial result). Set `TEACHONCE_DRAFT_PROVIDER=ai` (with
 `OPENROUTER_API_KEY`, `TEACHONCE_PLAN_MODEL`, and `teachonce_ai` installed) to
 use `AiDraftProvider` backed by `teachonce_ai.drafting`. To enable real trial
-runs against your existing n8n container (`TEACHONCE_TRIAL_CONTAINER_NAME`), set the
-six `TEACHONCE_TRIAL_*` variables documented in
-[trial setup](docs/trial.md). If any of them is missing, starting a trial
-stores error code `"trial_not_configured"` and returns the draft to its earlier
-status so it can be tried again later.
+runs against n8n, use the [networked n8n setup](docs/networked-n8n.md) or an
+existing supported container. Follow [trial setup](docs/trial.md) to configure
+`TEACHONCE_TRIAL_CONTAINER_NAME` and the Gmail and destination IDs for Google
+Sheets or Excel Online. A trial writes real rows to the test spreadsheet, but
+does not change Gmail labels or send email. OAuth tokens stay in n8n; the back
+end receives connection and destination IDs. If a required setting is missing,
+starting a trial stores error code `"trial_not_configured"` and returns the draft
+to its earlier status so it can be tried again later.
 
 ## Manual workflow runs
 

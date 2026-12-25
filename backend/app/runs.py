@@ -29,7 +29,14 @@ from app.connection_bindings import connection_snapshot, credential_id
 from app.connection_evidence import ConnectionApp, connection_evidence
 from app.core.config import settings
 from app.draft_provider import DraftProviderError, ProviderNotConfiguredError, ProviderStrictModel
-from app.drafts import STALE_REVISION_DETAIL, StrictRequest, _get_draft_or_404, drafts_collection
+from app.drafts import (
+    OUTDATED_CODE,
+    STALE_REVISION_DETAIL,
+    StrictRequest,
+    _get_draft_or_404,
+    _outdated_reason,
+    drafts_collection,
+)
 from app.lineage import lineage_id
 from app.live_runner import (
     LIVE_LOCK_WAIT_SECONDS,
@@ -654,6 +661,10 @@ def reserve_run(
     drafts = drafts_collection()
     draft = _get_draft_or_404(drafts, draft_id)
     _require_approved(draft, revision)
+    if settings.live_run_enabled:
+        reason = _outdated_reason(draft["state"])
+        if reason:
+            raise HTTPException(409, {"code": OUTDATED_CODE, "message": reason})
     try:
         draft_lineage_id = lineage_id(drafts, draft)
         collection = runs_collection()
