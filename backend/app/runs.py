@@ -517,6 +517,7 @@ def _sheets_late_guard(
     run_collection: Any = None,
     run_id: str | None = None,
     expected_send_to: str | None = None,
+    require_running: bool = False,
 ) -> Callable[[], bool]:
     """Re-verify approval, setup, consent fingerprint and master switch at execute time."""
     def check() -> bool:
@@ -530,10 +531,23 @@ def _sheets_late_guard(
                 return False
             if draft["state"] != expected_state:
                 return False
+            if require_running and (run_collection is None or run_id is None):
+                return False
             if run_collection is not None and run_id is not None:
                 stored = run_collection.find_one({"_id": run_id})
                 if stored is None or stored.get("activationFingerprint") != expected_fingerprint:
                     return False
+                if require_running:
+                    deadline_at = stored.get("deadlineAt")
+                    if (
+                        stored.get("status") != "running"
+                        or stored.get("leaseHeld") is not True
+                        or stored.get("executionStarted") is not True
+                        or isinstance(deadline_at, bool)
+                        or not isinstance(deadline_at, (int, float))
+                        or deadline_at <= _now_ms()
+                    ):
+                        return False
             current_setup, _ = ensure_activation(draft, expected_fingerprint=expected_fingerprint)
             if current_setup != expected_setup:
                 return False
@@ -810,6 +824,7 @@ def _execute_run(
                 expected_fingerprint=activation_fingerprint,
                 run_collection=collection,
                 run_id=run_id,
+                require_running=True,
             ))
         try:
             outcome = RunOutcome.model_validate(runner(
