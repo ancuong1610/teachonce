@@ -29,6 +29,10 @@ export interface RunRecord {
   counts: RunCounts | null;
   error: RunError | null;
   needsReview?: boolean;
+  /** Set by one-email-at-a-time runs (Google Sheets). */
+  held?: { sender: string; subject: string }[];
+  notDone?: number;
+  summaryEmail?: "sent" | "not_sent";
 }
 
 export interface StartRunResponse {

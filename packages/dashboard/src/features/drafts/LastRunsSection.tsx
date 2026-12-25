@@ -7,6 +7,7 @@ import { Button, Surface } from "@/components/ui";
 import { ApiError } from "./api";
 import { Spinner } from "./DraftPage";
 import styles from "./Drafts.module.css";
+import { runNotes, skippedCount } from "./runNotes";
 import { listDraftRuns, type RunRecord } from "./runsApi";
 
 const MAX_RUNS = 10;
@@ -48,7 +49,8 @@ function formatRunLine(run: RunRecord): string {
   if (!run.counts) return `${when}, Finished`;
   const emailWord = run.counts.written === 1 ? "email" : "emails";
   const parts = [`${run.counts.written} ${emailWord} added`];
-  if (run.counts.skipped > 0) parts.push(`${run.counts.skipped} skipped`);
+  const skipped = skippedCount(run);
+  if (skipped > 0) parts.push(`${skipped} skipped`);
   return `${when}, ${parts.join(", ")}`;
 }
 
@@ -154,6 +156,11 @@ export function LastRunsSection({
                   <Icon name={icon} size={18} />
                   <span className={styles.stepBody}>
                     <span className={styles.stepLabel}>{formatRunLine(run)}</span>
+                    {runNotes(run).map((note) => (
+                      <span key={note} className={styles.reason}>
+                        {note}
+                      </span>
+                    ))}
                   </span>
                 </li>
               );
