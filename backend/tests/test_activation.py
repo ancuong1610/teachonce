@@ -467,3 +467,36 @@ def test_sheets_late_guard_covers_live_run_and_notifications(owner, monkeypatch)
     assert captured_guards["no_new"]() is True
     bindings.rows[1]["version"] += 1
     assert captured_guards["no_new"]() is False
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        ({"deadline_offset": -1}, False),
+        ({"status": "succeeded"}, False),
+        ({"leaseHeld": False}, False),
+        ({}, True),
+    ],
+    ids=["expired_deadline", "terminal_status", "released_lease", "valid_running"],
+)
+def test_sheets_late_guard_requires_live_running_lease(owner, overrides, expected):
+    client, draft, history, _, _, factory, _ = owner
+    assert confirm(client, preview(client)["snapshotToken"]).status_code == 200
+    seen = {}
+
+    def checking_runner(**_kwargs):
+        guard = runs._RUN_BEFORE_EXECUTE.get()
+        assert callable(guard)
+        row = history.rows[0]
+        if "deadline_offset" in overrides:
+            row["deadlineAt"] = runs._now_ms() + overrides["deadline_offset"]
+        for key, value in overrides.items():
+            if key != "deadline_offset":
+                row[key] = value
+        seen["allowed"] = guard()
+        return runs.RunOutcome(status="succeeded")
+
+    factory.return_value = checking_runner
+    _, dispatch = runs.reserve_run(DRAFT_ID, REVISION, trigger="manual")
+    dispatch()
+    assert seen["allowed"] is expected
