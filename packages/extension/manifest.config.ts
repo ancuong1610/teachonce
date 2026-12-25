@@ -1,4 +1,15 @@
+import { execSync } from "node:child_process";
 import { defineManifest } from "@crxjs/vite-plugin";
+
+/* Shown on the browser's extensions page, so a bug report can name its build. */
+let build = "unknown";
+try {
+  build = execSync("git rev-parse --short HEAD", { stdio: ["ignore", "pipe", "ignore"] })
+    .toString()
+    .trim();
+} catch {
+  /* built outside a git checkout */
+}
 
 export default defineManifest({
   manifest_version: 3,
@@ -6,6 +17,7 @@ export default defineManifest({
   description:
     "Record a repetitive task as a redacted rrweb session and review it in the Chrome side panel.",
   version: "0.1.0",
+  version_name: `0.1.0 (${build})`,
   icons: {
     "16": "icons/icon-16.png",
     "48": "icons/icon-48.png",
