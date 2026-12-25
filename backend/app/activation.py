@@ -215,7 +215,7 @@ def activate(draft_id: str, body: ActivateRequest, request: Request, response: R
         collection, draft = _approved(draft_id, body.revision)
         snapshot = draft.get("activationSnapshot") or {}
         if snapshot.get("tokenHash") != _digest(body.snapshotToken):
-            raise _drift()
+            raise HTTPException(409, ACTIVATION_EXPIRED)
         if snapshot.get("expiresAt", 0) <= runs._now_ms():
             raise HTTPException(409, ACTIVATION_EXPIRED)
         _, fingerprint, _ = _context(draft)

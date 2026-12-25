@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app import activation, runs, schedules
+from app.runs import _maybe_send_failure_email as _actual_failure_email
 from app.core.config import settings
 from app.main import app
 from test_runs import Collection, DRAFT_ID, REVISION
@@ -99,9 +100,9 @@ def test_master_off_can_save_consent_without_running(owner, monkeypatch):
 
 
 @pytest.mark.parametrize("change,code", [
-    ("token", "activation_drift"), ("revision", None), ("expiry", "activation_expired"),
+    ("token", "activation_expired"), ("revision", None), ("expiry", "activation_expired"),
     ("target", "activation_drift"), ("grant", "activation_drift"), ("state", "activation_drift"),
-    ("newer", "activation_drift"), ("confirm", None),
+    ("newer", "activation_expired"), ("confirm", None),
 ])
 def test_stale_or_invalid_confirmation_fails(owner, monkeypatch, change, code):
     client, draft, history, bindings, _, factory, _ = owner
@@ -303,3 +304,166 @@ def test_get_does_not_report_active_when_grant_changes_during_snapshot(owner, mo
     monkeypatch.setattr(drafts, "find_one_and_update", race)
     response = client.get(BASE + f"/activation?revision={REVISION}")
     assert response.status_code == 409 and response.json()["detail"] == activation.ACTIVATION_DRIFT
+
+
+@pytest.mark.parametrize("guard_result", [False, RuntimeError("binding changed")])
+def test_guard_after_verified_import_refuses_execute_and_cleans_up(guard_result):
+    from app import trial_runner
+    from test_trial_runner import FakeDockerRunner, _workflow_with_credential_refs
+
+    workflow = _workflow_with_credential_refs()
+    docker = FakeDockerRunner({"returncode": 0})
+
+    def guard():
+        assert "export:workflow" in docker.commands[-1]
+        assert trial_runner._get_container_lock("activation-guard-test").locked()
+        if isinstance(guard_result, Exception):
+            raise guard_result
+        return guard_result
+
+    result = trial_runner.execute_workflow_in_container(
+        workflow, container="activation-guard-test", workflow_id=workflow["id"],
+        timeout_seconds=30, runner=docker, before_execute=guard,
+    )
+    assert result.status == "guard_rejected"
+    assert not any("execute" in command for command in docker.commands)
+    assert "rm" in docker.commands[-1]
+    assert all(not path.exists() for path in docker.captured_host_paths)
+
+
+def test_expired_sheets_run_never_notifies_using_excel_settings(owner, monkeypatch):
+    client, _, history, _, _, _, _ = owner
+    assert confirm(client, preview(client)["snapshotToken"]).status_code == 200
+    run_id, _ = runs.reserve_run(DRAFT_ID, REVISION, trigger="manual")
+    history.rows[0]["deadlineAt"] = runs._now_ms() - 1
+    monkeypatch.setattr(settings, "spreadsheet", "excel")
+    monkeypatch.setattr(runs, "_live_settings", lambda: runs.LiveRunSettings("excel-container", "different-account"))
+    send = Mock(return_value=True)
+    monkeypatch.setattr(runs, "send_failure_email", send)
+    monkeypatch.setattr(runs, "_dispatch_failure_email_async", lambda collection, run_id, draft_id: (
+        _actual_failure_email(collection, run_id, draft_id)
+    ))
+    runs._expire_run(history, history.rows[0])
+    assert history.rows[0]["errorCode"] == "run_outcome_unknown"
+    assert history.rows[0]["leaseHeld"]
+    send.assert_not_called()
+
+
+
+def test_live_and_notification_runners_thread_late_guard(monkeypatch):
+    from app import live_runner, trial_runner
+
+    result = live_runner.parse_live_execution_result(
+        {"nodes": []},
+        trial_runner.DockerExecutionResult(stage="import", status="guard_rejected"),
+        spreadsheet="sheets",
+    )
+    assert result == live_runner.LiveExecutionResult(
+        status="failed", found=0, written=0, skipped=0, error_code="activation_drift",
+    )
+
+    seen = {}
+
+    def fake_exec(workflow, **kwargs):
+        seen["guard"] = kwargs.get("before_execute")
+        assert seen["guard"]() is False
+        return trial_runner.DockerExecutionResult(stage="import", status="guard_rejected")
+
+    monkeypatch.setattr(live_runner, "execute_workflow_in_container", fake_exec)
+    sent = live_runner.send_notification_email(
+        kind="failure",
+        container="live-test",
+        gmail_credential_id="private-gmail",
+        send_to="owner@example.test",
+        before_execute=lambda: False,
+    )
+    assert sent is False
+    assert callable(seen["guard"])
+
+
+def test_sheets_late_guard_covers_live_run_and_notifications(owner, monkeypatch):
+    client, draft, history, bindings, _, factory, email = owner
+    assert confirm(client, preview(client)["snapshotToken"]).status_code == 200
+
+    # Live run: revoke grant right before execute via _RUN_BEFORE_EXECUTE.
+    def revoking_runner(**_kwargs):
+        guard = runs._RUN_BEFORE_EXECUTE.get()
+        assert callable(guard)
+        assert guard() is True
+        bindings.rows[0]["version"] += 1
+        assert guard() is False
+        return runs.RunOutcome(status="failed", error_code="activation_drift")
+
+    factory.return_value = revoking_runner
+    _, dispatch = runs.reserve_run(DRAFT_ID, REVISION, trigger="manual")
+    dispatch()
+    assert history.rows[0]["errorCode"] == "activation_drift"
+    assert history.rows[0]["counts"] == {"found": 0, "written": 0, "skipped": 0}
+    assert not history.rows[0]["leaseHeld"]
+    email.assert_not_called()
+
+    # Restore valid activation for notification guard checks.
+    bindings.rows[0]["version"] = 1
+    assert confirm(client, preview(client)["snapshotToken"]).status_code == 200
+    captured_guards = {}
+
+    def capture_send(name):
+        def _send(**kwargs):
+            captured_guards[name] = kwargs.get("before_execute")
+            assert callable(captured_guards[name])
+            assert captured_guards[name]() is True
+            return True
+        return _send
+
+    monkeypatch.setattr(runs, "send_failure_email", capture_send("failure"))
+    monkeypatch.setattr(runs, "send_no_new_invoices_email", capture_send("no_new"))
+
+    # Skipped run (no activationFingerprint) uses current valid approval/consent and wires late guard.
+    skipped_id = runs.record_skipped_run(
+        DRAFT_ID, REVISION, reason="a previous run is still active or needs review",
+    )
+    assert skipped_id is not None
+    # record_skipped_run called mocked _maybe_send_failure_email; invoke real helper directly.
+    _actual_failure_email(history, skipped_id, DRAFT_ID)
+    assert captured_guards["failure"]() is True
+    monkeypatch.setattr(settings, "live_run_enabled", False)
+    assert captured_guards["failure"]() is False
+    monkeypatch.setattr(settings, "live_run_enabled", True)
+    monkeypatch.setattr(settings, "spreadsheet", "excel")
+    assert captured_guards["failure"]() is False
+    monkeypatch.setattr(settings, "spreadsheet", "sheets")
+    draft["state"]["plan"] = "mutated"
+    assert captured_guards["failure"]() is False
+    draft["state"]["plan"] = "invoice"
+
+    # Started run lacking activationFingerprint must never send failure email.
+    started_id = "d" * 32
+    history.rows.append({
+        "_id": started_id, "draftId": DRAFT_ID, "lineageId": DRAFT_ID, "revision": REVISION,
+        "trigger": "manual", "status": "failed", "startedAt": "now", "finishedAt": "now",
+        "deadlineAt": runs._now_ms(), "executionStarted": True, "leaseHeld": True,
+        "counts": None, "errorCode": "run_outcome_unknown",
+    })
+    send_mock = Mock(return_value=True)
+    monkeypatch.setattr(runs, "send_failure_email", send_mock)
+    _actual_failure_email(history, started_id, DRAFT_ID)
+    send_mock.assert_not_called()
+
+    # No-new-invoices email also wires late guard.
+    setup = runs.LiveRunSettings(
+        container="live-test", gmail_credential_id="private-gmail", label_id="handled",
+        spreadsheet="sheets", sheets_credential_id="private-sheets",
+        spreadsheet_id="target-sheet", sheet_name="Invoices",
+    )
+    ok_id = "e" * 32
+    history.rows.append({
+        "_id": ok_id, "draftId": DRAFT_ID, "lineageId": DRAFT_ID, "revision": REVISION,
+        "trigger": "manual", "status": "succeeded", "startedAt": "now", "finishedAt": "now",
+        "deadlineAt": runs._now_ms(), "executionStarted": True, "leaseHeld": False,
+        "counts": {"found": 0, "written": 0, "skipped": 0}, "errorCode": None,
+        "activationFingerprint": draft["activation"]["fingerprint"],
+    })
+    runs._maybe_send_no_new_invoices_email(history, ok_id, draft["state"], setup)
+    assert captured_guards["no_new"]() is True
+    bindings.rows[1]["version"] += 1
+    assert captured_guards["no_new"]() is False

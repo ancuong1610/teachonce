@@ -7,7 +7,9 @@ the local owner. It does not execute a workflow or change the global live flag.
 The operator must keep `TEACHONCE_LIVE_RUN_ENABLED=false` until the owner
 approves the exact test-account actions. This master switch remains stronger
 than any saved activation. This initial activation API covers Google Sheets;
-Excel's existing path is unchanged for its later integration work.
+Excel's existing execution path is unchanged for its later integration work.
+The shared active-run refusal now uses `detail: {code: "run_active", message}`
+for both spreadsheet modes; clients must read this structured error.
 
 ## Dashboard contract
 
@@ -19,7 +21,9 @@ Excel's existing path is unchanged for its later integration work.
    `POST /api/v1/drafts/{draftId}/activate` with
    `{revision, snapshotToken, confirmed: true}`. This stores consent only.
 3. Keep the existing run request `{revision}`. Reservation and dispatch must
-   check the current activation before any executor action. A replacement draft
+   check the current activation before any executor action, including a final
+   check inside the container lock after import verification. Fixed notification
+   emails require the same final check. A replacement draft
    needs its own confirmation; activation is never inherited from its predecessor.
 
 The activation GET and POST routes are local-owner-only. The POST requires the
@@ -44,7 +48,7 @@ Refusals use an HTTP error's `detail: {code, message}` (and `app` for
 | Code | Dashboard action |
 |---|---|
 | `activation_required` | Show the confirmation before a run or schedule. |
-| `activation_expired` | Fetch a fresh summary and ask again. |
+| `activation_expired` | Fetch a fresh summary and ask again, including when another tab replaced the token. |
 | `activation_drift` | Show the changed summary and ask again. |
 | `connection_needed` | Open Apps for the named app. |
 | `activation_not_applicable` | Preserve the existing Excel flow. |
@@ -58,7 +62,10 @@ run_not_configured`. On drift, retain draft approval and show:
 
 Nothing should be run or emailed for an activation refusal. A scheduled firing
 records a skipped history entry, without a failure email on an unapproved or
-changed binding. Disabled schedules stay disabled. Already uncertain executions
+changed binding. Other skipped firings may send their existing fixed failure
+notice only while current consent remains valid. A Sheets execution's notice
+must never switch to Excel settings or a new account. Disabled schedules stay
+disabled. Already uncertain executions
 retain the existing review/lease rules; activation cannot make them retryable.
 
 ## Remaining real-run work
