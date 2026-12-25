@@ -59,6 +59,34 @@ commands above:
 The back end's pydantic (locked at 2.13.x) satisfies the AI package's
 `>=2.9,<2.14` range; keep it below 2.14 until `ai/pyproject.toml` is raised.
 
+### Optional local Codex CLI model provider
+
+By default, `TEACHONCE_DRAFT_PROVIDER=ai` uses OpenRouter (`TEACHONCE_MODEL_PROVIDER=openrouter`).
+To plan locally with an existing Codex CLI login instead of OpenRouter:
+
+    TEACHONCE_DRAFT_PROVIDER=ai
+    TEACHONCE_MODEL_PROVIDER=codex_cli
+    TEACHONCE_CODEX_MODEL=gpt-6.2-sol
+    TEACHONCE_CODEX_EXECUTABLE=codex
+    TEACHONCE_CODEX_TIMEOUT_SECONDS=120
+
+These settings are operator-only and are never accepted per request. The CLI is
+only required when `TEACHONCE_MODEL_PROVIDER=codex_cli`. Each call runs
+`codex exec` in a private temporary directory outside the repo with `shell=False`,
+UTF-8 JSON on stdin, ephemeral mode, `--ignore-user-config`, read-only sandbox,
+web search disabled, subagents/memories/tools disabled, and stdout/stderr
+suppressed. Auth files and tokens are never read, copied, exported, or logged.
+
+Codex CLI does not provide a hard `max_output_tokens` flag. The backend validates
+`max_output_tokens > 0` for interface compatibility and bounds final JSON output
+by byte size (`MAX_OUTPUT_BYTES`) and process wall time. There is no quota hard
+cap beyond timeout and byte limits (`MAX_INPUT_BYTES`, `MAX_OUTPUT_BYTES`).
+
+Real recording prompts sent through `codex_cli` go through the owner's ChatGPT
+account data settings, not OpenRouter's `data_collection: "deny"` setting.
+Outgoing requests are checked with `teachonce_ai.contracts.common.reject_secret_payload`
+before invoking the CLI.
+
 See [MongoDB development setup](docs/development/storage.md) for the development services.
 Use the same Compose project name for subsequent commands.
 
