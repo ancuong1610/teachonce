@@ -99,8 +99,23 @@ let lifecycleQueue: Promise<unknown> = Promise.resolve();
 let stopPendingCount = 0;
 let sendInFlight: Promise<SendState> | null = null;
 
+/* A call into a page can stay unsettled for ever (a sleeping or frozen tab).
+   Nothing waits on one without a limit, and no queued task may hold its queue
+   for longer than this, or Stop would never get its turn. */
+const TAB_CALL_TIMEOUT_MS = 2_000;
+const SHOT_TIMEOUT_MS = 5_000;
+const LIFECYCLE_TIMEOUT_MS = 15_000;
+const CAPTURE_TIMEOUT_MS = 10_000;
+
+function within<T>(work: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("The browser did not answer in time.")), ms);
+    work.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
+}
+
 function withLifecycleLock<T>(fn: () => Promise<T>): Promise<T> {
-  const run = lifecycleQueue.then(fn, fn);
+  const run = lifecycleQueue.then(() => within(fn(), LIFECYCLE_TIMEOUT_MS));
   lifecycleQueue = run.then(
     () => undefined,
     () => undefined,
@@ -112,7 +127,7 @@ function withLifecycleLock<T>(fn: () => Promise<T>): Promise<T> {
 let captureQueue: Promise<unknown> = Promise.resolve();
 
 function withCaptureLock<T>(fn: () => Promise<T>): Promise<T> {
-  const run = captureQueue.then(fn, fn);
+  const run = captureQueue.then(() => within(fn(), CAPTURE_TIMEOUT_MS));
   captureQueue = run.then(
     () => undefined,
     () => undefined,
@@ -366,9 +381,10 @@ async function injectIntoOpenTabs(): Promise<void> {
     tabs.map((t) =>
       t.id == null
         ? undefined
-        : chrome.scripting
-            .executeScript({ target: { tabId: t.id, allFrames: true }, files })
-            .catch(() => undefined),
+        : within(
+            chrome.scripting.executeScript({ target: { tabId: t.id, allFrames: true }, files }),
+            TAB_CALL_TIMEOUT_MS,
+          ).catch(() => undefined),
     ),
   );
 }
@@ -381,7 +397,7 @@ async function broadcastToAllTabs(msg: ExtensionMessage): Promise<void> {
     tabs.map((t) =>
       t.id == null
         ? undefined
-        : chrome.tabs.sendMessage(t.id, msg).catch(() => undefined),
+        : within(chrome.tabs.sendMessage(t.id, msg), TAB_CALL_TIMEOUT_MS).catch(() => undefined),
     ),
   );
 }
@@ -480,7 +496,7 @@ async function startRecording(
     }
 
     // Remove any open review layer before starting/taking the first screenshot.
-    await removeAllReviewLayers().catch(() => undefined);
+    await within(removeAllReviewLayers(), TAB_CALL_TIMEOUT_MS).catch(() => undefined);
 
     // Clear any leftover review draft from an older session when starting fresh.
     try {
@@ -863,7 +879,10 @@ async function captureVisibleForTab(
   if (win.focused === false) {
     throw new Error("The recorded window is not focused — click it and capture again.");
   }
-  const dataUrl = await chrome.tabs.captureVisibleTab(windowId, { format: "jpeg", quality: 55 });
+  const dataUrl = await within(
+    chrome.tabs.captureVisibleTab(windowId, { format: "jpeg", quality: 55 }),
+    SHOT_TIMEOUT_MS,
+  );
   const afterTab = await chrome.tabs.get(tabId);
   if (!afterTab.active || afterTab.windowId !== windowId) {
     throw new Error("The recorded tab changed while capturing — screenshot discarded.");
