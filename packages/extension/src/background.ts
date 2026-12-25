@@ -105,7 +105,7 @@ let sendInFlight: Promise<SendState> | null = null;
 const TAB_CALL_TIMEOUT_MS = 2_000;
 const SHOT_TIMEOUT_MS = 5_000;
 const LIFECYCLE_TIMEOUT_MS = 15_000;
-const CAPTURE_TIMEOUT_MS = 10_000;
+const CAPTURE_TIMEOUT_MS = 15_000;
 
 function within<T>(work: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -114,8 +114,10 @@ function within<T>(work: Promise<T>, ms: number): Promise<T> {
   });
 }
 
-function withLifecycleLock<T>(fn: () => Promise<T>): Promise<T> {
-  const run = lifecycleQueue.then(() => within(fn(), LIFECYCLE_TIMEOUT_MS));
+/* Stop passes no limit: every page call in it has its own, and letting the next
+   task in while it still writes could delete that task's recording. */
+function withLifecycleLock<T>(fn: () => Promise<T>, limit = true): Promise<T> {
+  const run = lifecycleQueue.then(() => (limit ? within(fn(), LIFECYCLE_TIMEOUT_MS) : fn()));
   lifecycleQueue = run.then(
     () => undefined,
     () => undefined,
@@ -666,7 +668,7 @@ async function stopRecording(
 
       await chrome.storage.local.set(updates);
       return { ok: true, recordingId: finalRec.id };
-    });
+    }, false);
   } finally {
     stopPendingCount -= 1;
   }
@@ -721,7 +723,7 @@ async function handleRenamePhase(
 
 async function tabHasVisiblePasswordField(tabId: number): Promise<boolean> {
   try {
-    const results = await chrome.scripting.executeScript({
+    const results = await within(chrome.scripting.executeScript({
       target: { tabId, allFrames: true },
       func: () => {
         const selector = [
@@ -783,7 +785,7 @@ async function tabHasVisiblePasswordField(tabId: number): Promise<boolean> {
         const hasPassword = scanRoot(document);
         return { hasPassword, opaqueVisibleIframes };
       },
-    });
+    }), TAB_CALL_TIMEOUT_MS);
     if (!Array.isArray(results) || results.length === 0) return true;
 
     let totalOpaqueVisibleIframes = 0;
@@ -818,7 +820,7 @@ async function tabHasVisiblePasswordField(tabId: number): Promise<boolean> {
 
 async function setOverlayVisibility(tabId: number, visible: boolean): Promise<boolean> {
   try {
-    const ran = await chrome.scripting.executeScript({
+    const ran = await within(chrome.scripting.executeScript({
       target: { tabId, allFrames: false },
       func: async (vis: boolean, layerId: string) => {
         document.querySelectorAll<HTMLElement>("#teachonce-overlay-host").forEach((host) => {
@@ -850,7 +852,7 @@ async function setOverlayVisibility(tabId: number, visible: boolean): Promise<bo
         }
       },
       args: [visible, REVIEW_LAYER_IFRAME_ID],
-    });
+    }), TAB_CALL_TIMEOUT_MS);
     return (ran?.[0]?.result as unknown) !== "not-painted";
   } catch {
     return false;
@@ -1072,7 +1074,7 @@ async function discardRecording(sessionId: string): Promise<{ ok: boolean; error
     if (!cleaned || cleaned.id === sessionId) {
       toRemove.push(CLEANED_SESSION_STORAGE_KEY);
     }
-    await removeAllReviewLayers().catch(() => undefined);
+    await within(removeAllReviewLayers(), TAB_CALL_TIMEOUT_MS).catch(() => undefined);
     await chrome.storage.local.remove(toRemove);
     await chrome.storage.local.remove(NOTICE_STORAGE_KEY);
     await chrome.storage.local.set({
@@ -1109,7 +1111,7 @@ function startSendFlow(expectedSessionId: string): Promise<SendState> {
       if (!savedId || savedId === uploadedSessionId) {
         toRemove.push(SAVED_SESSION_ID_KEY);
       }
-      await removeAllReviewLayers().catch(() => undefined);
+      await within(removeAllReviewLayers(), TAB_CALL_TIMEOUT_MS).catch(() => undefined);
       if (toRemove.length > 0) {
         await chrome.storage.local.remove(toRemove);
       }
