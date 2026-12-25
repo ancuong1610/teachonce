@@ -22,6 +22,8 @@ export interface ActivationGateProps {
   draftId: string;
   revision: number;
   refusal: Refusal | null;
+  /** The card has taken the refusal over; it must not show again later. */
+  onRefusalSeen?: () => void;
   /** Set when Run or "Set time" was pressed in the library. */
   ask?: number;
   onAsked?: () => void;
@@ -40,6 +42,7 @@ export function ActivationGate({
   draftId,
   revision,
   refusal,
+  onRefusalSeen,
   ask,
   onAsked,
   children,
@@ -54,7 +57,10 @@ export function ActivationGate({
     const call = ++latest.current;
     try {
       const data = await getActivation(draftId, revision);
-      if (call === latest.current) setView({ kind: "ready", data });
+      if (call !== latest.current) return;
+      setView({ kind: "ready", data });
+      /* A successful check means nothing is disconnected any more. */
+      setMessage((old) => (old?.includes("is not connected") ? null : old));
     } catch (e) {
       if (call !== latest.current) return;
       const code = e instanceof ApiError ? e.code : null;
@@ -63,13 +69,17 @@ export function ActivationGate({
         setView({ kind: "skip" });
         return;
       }
-      setView({
-        kind: "stuck",
-        text:
-          refusalText(code, e instanceof ApiError ? e.app : null) ??
-          "Could not check this workflow right now. Nothing was run.",
-        connect: code === "connection_needed",
-      });
+      const text = refusalText(code, e instanceof ApiError ? e.app : null);
+      /* A failed re-check keeps what is on screen, such as a run being watched. */
+      setView((old) =>
+        !text && old.kind === "ready"
+          ? old
+          : {
+              kind: "stuck",
+              text: text ?? "Could not check this workflow right now.",
+              connect: code === "connection_needed",
+            },
+      );
     }
   }, [draftId, revision]);
 
@@ -83,6 +93,7 @@ export function ActivationGate({
     if (!refusal) return;
     setMessage(refusalText(refusal.code, refusal.app));
     void load();
+    onRefusalSeen?.();
   }, [refusal?.at]);
 
   /* Coming back from another tab or from Apps: the details may have changed. */
@@ -104,11 +115,19 @@ export function ActivationGate({
     sectionRef.current?.scrollIntoView?.({ block: "start" });
   }, [ask, view]);
 
-  async function turnOn(token: string) {
+  async function turnOn(seen: ActivationSummary) {
     setBusy(true);
     setMessage(null);
     try {
-      await activate(draftId, revision, token);
+      try {
+        await activate(draftId, revision, seen.snapshotToken);
+      } catch (e) {
+        if (!(e instanceof ApiError) || e.code !== "activation_expired") throw e;
+        /* Every check replaces the token. Same details: the yes still holds. */
+        const fresh = await getActivation(draftId, revision);
+        if (JSON.stringify(fresh.summary) !== JSON.stringify(seen.summary)) throw e;
+        await activate(draftId, revision, fresh.snapshotToken);
+      }
       await load();
     } catch (e) {
       const code = e instanceof ApiError ? e.code : null;
@@ -217,7 +236,7 @@ export function ActivationGate({
                     size="lg"
                     icon="check"
                     disabled={busy}
-                    onClick={() => void turnOn(view.data.snapshotToken)}
+                    onClick={() => void turnOn(view.data)}
                   >
                     {busy ? "Turning on…" : "Turn on"}
                   </Button>
@@ -226,7 +245,7 @@ export function ActivationGate({
             ))}
         </Surface>
       </section>
-      {view.kind !== "loading" && children(view.kind === "ready" && view.data.activated)}
+      {children(view.kind === "ready" && view.data.activated)}
     </>
   );
 }

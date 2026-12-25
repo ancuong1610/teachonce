@@ -24,7 +24,7 @@ export function refusalText(code: string | null, app?: string | null): string | 
     case "draft_outdated":
       return "This workflow was made with an older version, so it cannot run. Record the task again.";
     case "run_active":
-      return "A run is already going, or the last one needs your check. Wait for it, or confirm it under Run it.";
+      return "A run is already going, or the last one needs your check. Reload this page to see it.";
     default:
       return null;
   }

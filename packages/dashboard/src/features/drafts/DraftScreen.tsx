@@ -855,17 +855,17 @@ export function DraftScreen() {
                   onRunFinished={bumpRuns}
                   onRunAcknowledged={handleRunAcknowledged}
                   onConflict={handleConflictReload}
-                  onRefused={refuse}
+                  onRefused={isSheets ? refuse : undefined}
                 />
               );
               const schedule = (onlyIfOn: boolean) => (
                 <ScheduleSection
-                  ask={draft.draftId === draftId ? scheduleAsk : undefined}
+                  ask={draft.draftId === draftId && !onlyIfOn ? scheduleAsk : undefined}
                   onAsked={answeredAsk}
                   draftId={draft.draftId}
                   revision={draft.revision}
                   onConflict={handleConflictReload}
-                  onRefused={refuse}
+                  onRefused={isSheets ? refuse : undefined}
                   onlyIfOn={onlyIfOn}
                 />
               );
@@ -883,6 +883,7 @@ export function DraftScreen() {
                   draftId={draft.draftId}
                   revision={draft.revision}
                   refusal={refusal}
+                  onRefusalSeen={() => setRefusal(null)}
                   ask={draft.draftId === draftId ? (runAsk ?? scheduleAsk) : undefined}
                   onAsked={answeredAsk}
                 >
