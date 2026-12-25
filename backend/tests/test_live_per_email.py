@@ -1,16 +1,13 @@
 """A Sheets real run end to end through the API, with a fake n8n container."""
 
-from types import SimpleNamespace
+import pytest
 
-from app import connection_bindings, runs
-from app.core.config import settings
+from app import runs
+from app.live_jobs import PerEmailResult
 from test_activation import BASE, confirm, owner, preview  # noqa: F401
 from test_live_jobs import A, B, FakeN8n, LedgerRows, _execution, _ran
 from test_live_runner import SEND_TO, _valid_raw_workflow
 from test_runs import DRAFT_ID, REVISION
-
-_real_get_run_runner = runs.get_run_runner
-
 
 def _sheets_workflow(*_args, confirmation, setup, **_kwargs):
     raw = _valid_raw_workflow()
@@ -67,10 +64,44 @@ def test_a_sheets_run_writes_each_email_once_and_names_what_it_holds(owner, monk
     assert (run["status"], run["needsReview"]) == ("failed", True)
     assert run["counts"] == {"found": 2, "written": 1, "skipped": 1}
     assert run["held"] == [{"sender": f"{B}@example.test", "subject": "Invoice"}]
-    assert run["notDone"] == 0
+    assert (run["notDone"], run["summaryEmail"]) == (0, "sent")
     assert "Held back: 1" in jobs[-1]["nodes"][1]["parameters"]["message"]
     failure_email.assert_not_called()
     assert n8n.appended == [A]
+
+
+@pytest.mark.parametrize("left_ms, late_left_ms, attempts", [(50, 50, 0), (10**7, 10**7, 1), (10**7, 50, 1)])
+def test_the_summary_needs_the_same_time_margin_as_a_job(owner, monkeypatch, left_ms, late_left_ms, attempts):  # noqa: F811
+    setup = runs.LiveRunSettings(
+        container="live-test", gmail_credential_id="private-gmail", sheets_credential_id="private-sheets",
+        spreadsheet="sheets", spreadsheet_id="target-sheet", sheet_name="Invoices", label_id="handled",
+    )
+    now, executed = [0], []
+    monkeypatch.setattr(runs, "_now_ms", lambda: now[0])
+    monkeypatch.setattr(runs, "validate_live_workflow", lambda *_a, **_k: None)
+    monkeypatch.setattr(runs, "ledger_collection", LedgerRows)
+    monkeypatch.setattr(runs, "run_per_email", lambda *_a, **_k: PerEmailResult(found=1, written=1))
+    monkeypatch.setattr(runs, "summary_workflow", lambda *_a, **_k: {"id": "summary"})
+    monkeypatch.setattr(runs, "summary_sent", lambda _job, docker: docker)
+
+    def execute(_job, *, before_execute, **_kwargs):
+        executed.append(1)
+        now[0] = deadline - late_left_ms  # the lock wait has passed
+        return before_execute()
+
+    monkeypatch.setattr(runs, "execute_workflow_in_container", execute)
+    deadline = 10**9
+    now[0] = deadline - left_ms
+    token = runs._RUN_BEFORE_EXECUTE.set(lambda: True)
+    try:
+        outcome = runs._run_sheets_per_email(
+            setup, {}, send_to=SEND_TO, run_id="b" * 32, draft_id=DRAFT_ID,
+            deadline_ms=deadline, required_ms=1_000_000,
+        )
+    finally:
+        runs._RUN_BEFORE_EXECUTE.reset(token)
+    assert len(executed) == attempts
+    assert outcome.summary_sent is (attempts == 1 and late_left_ms > 50)
 
 
 def test_a_manual_credential_cannot_start_a_real_run(owner):  # noqa: F811

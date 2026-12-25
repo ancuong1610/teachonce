@@ -357,11 +357,14 @@ def _run_sheets_per_email(
     drafts = drafts_collection()
     lineage = lineage_id(drafts, _get_draft_or_404(drafts, draft_id))
 
-    def execute(job):
+    def has_time(needed_ms: int) -> bool:
+        return guard() and (deadline_ms is None or deadline_ms - _now_ms() >= needed_ms)
+
+    def execute(job, before_execute=guard):
         return execute_workflow_in_container(
             job, container=setup.container, workflow_id=job["id"],
             timeout_seconds=setup.timeout_seconds, lock_timeout_seconds=LIVE_LOCK_WAIT_SECONDS,
-            temp_prefix="teachonce-live", before_execute=guard,
+            temp_prefix="teachonce-live", before_execute=before_execute,
         )
 
     result = run_per_email(
@@ -373,16 +376,18 @@ def _run_sheets_per_email(
             sheet_name=setup.sheet_name, account_subject=account,
         ),
         execute=execute,
-        may_continue=lambda: guard() and (deadline_ms is None or deadline_ms - _now_ms() >= required_ms),
+        may_continue=lambda: has_time(required_ms),
     )
     consent_holds = guard()
 
     sent = False
-    if result.found and consent_holds:
+    if result.found and has_time(required_ms):
         # The rows are already recorded, so a failed summary can never write again.
         try:
             summary = summary_workflow(prepared, lineage=lineage, result=result)
-            sent = summary_sent(summary, execute(summary))
+            # Inside the lock the lock wait is already spent; the run itself must still fit.
+            docker_ms = 1000 * max_live_duration_seconds(setup.timeout_seconds)
+            sent = summary_sent(summary, execute(summary, lambda: has_time(docker_ms)))
         except Exception:
             logger.warning("Summary email could not be confirmed: run_id=%s", run_id)
     if result.reconnect:
@@ -499,6 +504,8 @@ def _serialize_run(run: dict) -> dict:
     if per_email:
         payload["held"] = run["held"]
         payload["notDone"] = run.get("notDone", 0)
+        if "summaryEmail" in run:
+            payload["summaryEmail"] = run["summaryEmail"]
     failure_email = run.get("failureEmail")
     if failure_email in ("sent", "not_sent"):
         payload["failureEmail"] = failure_email
@@ -856,6 +863,8 @@ def _execute_run(
             verified_connections=verified,
             per_email=None if outcome.held is None else {
                 "held": [email.model_dump() for email in outcome.held], "notDone": outcome.not_done,
+                **({"summaryEmail": "sent" if outcome.summary_sent else "not_sent"}
+                   if outcome.counts.found else {}),
                 # Every job has returned, so review need not wait for the whole run budget.
                 "deadlineAt": min(claimed["deadlineAt"], _now_ms() + 1000 * max_live_duration_seconds(
                     setup.timeout_seconds, lock_wait_seconds=LIVE_LOCK_WAIT_SECONDS,

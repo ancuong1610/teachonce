@@ -86,6 +86,10 @@ append the same email again. Two emails with identical rows are both written.
 - A missing tab or a changed column header is raised before the write, so it
   records nothing.
 
+The summary mail is sent only while consent holds and enough run time is left.
+`summaryEmail` is `sent` or `not_sent` (not confirmed sent) when emails were
+found; a failed or unconfirmed run without a summary sends the failure notice.
+
 A run of this kind adds `held: [{sender, subject}]` and `notDone` to the run
 response, and keeps its `counts` even when `needsReview` is true. Sender and
 subject of held emails are the only email content stored, on that run record.
