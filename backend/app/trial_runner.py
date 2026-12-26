@@ -273,7 +273,7 @@ class DockerExecutionResult:
     """Raw outcome of importing and executing one workflow inside an n8n container."""
 
     stage: Literal["lock", "setup", "import", "execute"]
-    status: Literal["ok", "lock_busy", "failed", "timeout"]
+    status: Literal["ok", "lock_busy", "failed", "timeout", "guard_rejected"]
     returncode: int | None = None
     stdout: str = ""
     stderr: str = ""
@@ -1398,6 +1398,7 @@ def execute_workflow_in_container(
     runner: CommandRunner | None = None,
     lock_timeout_seconds: float | None = None,
     temp_prefix: str = "teachonce-trial",
+    before_execute: Callable[[], bool] | None = None,
 ) -> DockerExecutionResult:
     """Lock, import, verify, execute, and clean up one inactive n8n workflow."""
     validate_container_name(container)
@@ -1517,6 +1518,14 @@ def execute_workflow_in_container(
                 verified = False
             if not verified:
                 return DockerExecutionResult(stage="import", status="failed")
+
+            if before_execute is not None:
+                try:
+                    allowed = bool(before_execute())
+                except Exception:
+                    allowed = False
+                if not allowed:
+                    return DockerExecutionResult(stage="import", status="guard_rejected")
 
             stage = "execute"
             exec_rc, exec_out, exec_err = _invoke_command(

@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import re
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
@@ -102,7 +102,7 @@ class LiveExecutionResult:
     written: int = 0
     skipped: int = 0
     verified_apps: tuple[Literal["gmail", "excel", "sheets"], ...] = ()
-    error_code: Literal["run_busy", "run_failed", "run_outcome_unknown"] | None = None
+    error_code: Literal["run_busy", "run_failed", "run_outcome_unknown", "activation_drift"] | None = None
 
 
 def live_workflow_id() -> str:
@@ -523,6 +523,8 @@ def parse_live_execution_result(
 ) -> LiveExecutionResult:
     """Interpret a live docker execution strictly: never guess success."""
     target_role: Literal["excel", "sheets"] = "sheets" if spreadsheet == "sheets" else "excel"
+    if docker_result.status == "guard_rejected":
+        return LiveExecutionResult(status="failed", error_code="activation_drift")
     if docker_result.status == "lock_busy":
         return LiveExecutionResult(status="failed", error_code="run_busy")
     if docker_result.stage in ("setup", "import"):
@@ -667,6 +669,7 @@ def run_live_workflow(
     timeout_seconds: int = 300,
     lock_timeout_seconds: float | None = LIVE_LOCK_WAIT_SECONDS,
     runner: CommandRunner | None = None,
+    before_execute: Callable[[], bool] | None = None,
 ) -> LiveExecutionResult:
     """Validate, import, and execute a hardened live workflow in n8n."""
     validate_container_name(container)
@@ -694,6 +697,7 @@ def run_live_workflow(
         runner=runner,
         lock_timeout_seconds=lock_timeout_seconds,
         temp_prefix="teachonce-live",
+        before_execute=before_execute,
     )
     return parse_live_execution_result(workflow, docker_result, spreadsheet=spreadsheet)
 
@@ -853,6 +857,7 @@ def send_notification_email(
     lock_timeout_seconds: float | None = LIVE_LOCK_WAIT_SECONDS,
     runner: CommandRunner | None = None,
     now: datetime | None = None,
+    before_execute: Callable[[], bool] | None = None,
 ) -> bool:
     """Send one fixed notice via the shared Docker runner."""
     try:
@@ -883,6 +888,7 @@ def send_notification_email(
             runner=runner,
             lock_timeout_seconds=lock_timeout_seconds,
             temp_prefix="teachonce-notify",
+            before_execute=before_execute,
         )
     except Exception:
         return False

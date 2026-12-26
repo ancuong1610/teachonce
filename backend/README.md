@@ -148,6 +148,11 @@ to its earlier status so it can be tried again later.
 
 ## Manual workflow runs
 
+Google Sheets runs also require [owner activation](docs/activation.md) for the
+exact approved revision, accounts and target. Saving this consent does not run
+anything or enable the live switch. Live duplicate protection remains pending;
+keep actual execution off.
+
 Google service authorization (#17) for a trusted local owner is documented in
 [Google connections](docs/google-connections.md). It defaults off and does not
 enable live workflow runs. The dashboard connection UI is a separate change.

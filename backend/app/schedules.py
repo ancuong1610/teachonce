@@ -120,7 +120,16 @@ def put_schedule(draft_id: str, body: ScheduleRequest):
     drafts = drafts_collection()
     draft = _approved_draft(drafts, draft_id, body.revision)
     if body.enabled:
-        runs.prepare_run()
+        if runs.settings.spreadsheet == "sheets" and runs.settings.live_run_enabled:
+            try:
+                setup, _ = runs.ensure_activation(draft)
+                runs.get_run_runner(setup)
+            except runs.LiveRunNotConfiguredError:
+                raise HTTPException(503, runs.SETUP_ERROR_DETAIL) from None
+            except PyMongoError:
+                raise HTTPException(503, runs.STORAGE_ERROR) from None
+        else:
+            runs.prepare_run()
     due = next_occurrence(_now(), body.time, body.timezone) if body.enabled else None
     try:
         collection = schedules_collection()
@@ -199,6 +208,14 @@ def _fire(collection, schedule: dict, started_at: datetime, now: datetime, stop:
         dispatch(schedule_current=lambda: collection.find_one(current) is not None)
     except HTTPException as error:
         logger.info("Scheduled run skipped: draft_id=%s status=%s", schedule["draftId"], error.status_code)
+        if error.status_code == 409 and isinstance(error.detail, dict) and error.detail.get("code") in (
+            "activation_drift", "activation_required", "connection_needed",
+        ):
+            runs.record_skipped_run(
+                schedule["draftId"], schedule["revision"], reason="activation changed",
+                notify=False, error_code="activation_drift",
+            )
+            return
         reason = None
         if error.status_code == 409 and error.detail == runs.ACTIVE_RUN:
             reason = "a previous run is still active or needs review"
