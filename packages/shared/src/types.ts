@@ -280,6 +280,7 @@ export type ExtensionMessage =
   /* The tour shows where the panel lives, then puts it away. */
   /* A page whose toolbar just mounted asks whether it should show. */
   | { type: "TEACHONCE_TOOLBAR_READY" }
+  | { type: "TEACHONCE_CHECK_CAPTURE" }
   | { type: "TEACHONCE_OPEN_PANEL" }
   | { type: "TEACHONCE_CLOSE_PANEL" }
   | { type: "TEACHONCE_STOP" }
