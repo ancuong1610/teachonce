@@ -18,6 +18,7 @@ from pydantic import Field
 from pymongo import DESCENDING, ReturnDocument, WriteConcern
 from pymongo.errors import DuplicateKeyError, PyMongoError
 
+from app.activation import ACTIVATION_DRIFT, ensure_activation
 from app.ai_provider import (
     _get_dependencies,
     _import_drafting,
@@ -59,7 +60,7 @@ logger = logging.getLogger(__name__)
 
 ID_PATTERN = re.compile(r"[0-9a-f]{32}")
 STORAGE_ERROR = "Run storage unavailable"
-ACTIVE_RUN = "This draft already has a run that is active or needs review"
+ACTIVE_RUN = {"code": "run_active", "message": "This draft already has a run that is active or needs review"}
 SETUP_ERROR = "Live runs are not set up yet"
 SETUP_ERROR_DETAIL = {"code": "run_not_configured", "message": SETUP_ERROR}
 RUN_ERRORS = {
@@ -72,6 +73,7 @@ RUN_ERRORS = {
     "run_skipped": "This run was skipped because it could not start.",
     "draft_changed": "The draft approval changed before the run could start.",
     "schedule_changed": "The schedule changed before the run could start.",
+    "activation_drift": ACTIVATION_DRIFT["message"],
 }
 _RUN_ERRORS_SHEETS = {
     **RUN_ERRORS,
@@ -91,6 +93,7 @@ def _run_error_message(code: str | None) -> str | None:
 ACKNOWLEDGE_MARGIN_MS = CONTAINER_KILL_GRACE_SECONDS * 1000
 COMPILE_BUDGET_SECONDS = 120
 _RUN_DEADLINE_AT_MS: ContextVar[int | None] = ContextVar("_RUN_DEADLINE_AT_MS", default=None)
+_RUN_BEFORE_EXECUTE: ContextVar[Callable[[], bool] | None] = ContextVar("_RUN_BEFORE_EXECUTE", default=None)
 
 
 class RunRoute(APIRoute):
@@ -127,7 +130,7 @@ class RunOutcome(ProviderStrictModel):
     status: Literal["succeeded", "failed", "unknown"]
     counts: RunCounts = Field(default_factory=RunCounts)
     verified_apps: list[ConnectionApp] = Field(default_factory=list)
-    error_code: Literal["run_busy", "run_failed", "run_outcome_unknown"] | None = None
+    error_code: Literal["run_busy", "run_failed", "run_outcome_unknown", "activation_drift"] | None = None
 
 
 @dataclass(frozen=True)
@@ -288,6 +291,7 @@ def _build_run_executor(
                     expected_send_to=send_to,
                     timeout_seconds=setup.timeout_seconds,
                     lock_timeout_seconds=LIVE_LOCK_WAIT_SECONDS,
+                    before_execute=_RUN_BEFORE_EXECUTE.get(),
                 )
             else:
                 result = run_live_workflow(
@@ -404,6 +408,59 @@ def _draft_notice_recipient(state: dict[str, Any]) -> str | None:
     return extract_confirmed_send_to(restored)
 
 
+def _sheets_late_guard(
+    *,
+    draft_id: str,
+    revision: int,
+    expected_state: dict[str, Any],
+    expected_setup: LiveRunSettings,
+    expected_fingerprint: str,
+    run_collection: Any = None,
+    run_id: str | None = None,
+    expected_send_to: str | None = None,
+    require_running: bool = False,
+) -> Callable[[], bool]:
+    """Re-verify approval, setup, consent fingerprint and master switch at execute time."""
+    def check() -> bool:
+        try:
+            if not settings.live_run_enabled or settings.spreadsheet != "sheets":
+                return False
+            draft = drafts_collection().find_one({
+                "draftId": draft_id, "revision": revision, "status": "approved",
+            })
+            if draft is None or not isinstance(draft.get("state"), dict):
+                return False
+            if draft["state"] != expected_state:
+                return False
+            if require_running and (run_collection is None or run_id is None):
+                return False
+            if run_collection is not None and run_id is not None:
+                stored = run_collection.find_one({"_id": run_id})
+                if stored is None or stored.get("activationFingerprint") != expected_fingerprint:
+                    return False
+                if require_running:
+                    deadline_at = stored.get("deadlineAt")
+                    if (
+                        stored.get("status") != "running"
+                        or stored.get("leaseHeld") is not True
+                        or stored.get("executionStarted") is not True
+                        or isinstance(deadline_at, bool)
+                        or not isinstance(deadline_at, (int, float))
+                        or deadline_at <= _now_ms()
+                    ):
+                        return False
+            current_setup, _ = ensure_activation(draft, expected_fingerprint=expected_fingerprint)
+            if current_setup != expected_setup:
+                return False
+            if expected_send_to is not None and _draft_notice_recipient(draft["state"]) != expected_send_to:
+                return False
+            return True
+        except Exception:
+            return False
+
+    return check
+
+
 def _maybe_send_failure_email(
     collection,
     run_id: str,
@@ -418,26 +475,66 @@ def _maybe_send_failure_email(
         )
         if claimed is None:
             return
-        if setup is None:
-            setup = _live_settings()
         draft = drafts_collection().find_one({"draftId": draft_id})
         if draft is None or not isinstance(draft.get("state"), dict):
             return
+        is_skipped_record = (
+            claimed.get("errorCode") == "run_skipped"
+            and claimed.get("executionStarted") is False
+            and claimed.get("leaseHeld") is False
+        )
+        expected_fingerprint = claimed.get("activationFingerprint")
+        is_sheets = (
+            bool(expected_fingerprint)
+            or settings.spreadsheet == "sheets"
+            or (setup is not None and setup.spreadsheet == "sheets")
+        )
+        if is_sheets:
+            if settings.spreadsheet != "sheets":
+                return
+            if not settings.live_run_enabled or draft.get("status") != "approved":
+                return
+            if expected_fingerprint:
+                current_setup, _ = ensure_activation(
+                    draft, expected_fingerprint=expected_fingerprint,
+                )
+            elif is_skipped_record:
+                current_setup, expected_fingerprint = ensure_activation(draft)
+            else:
+                return
+            if setup is not None and current_setup != setup:
+                return
+            setup = current_setup
+        elif setup is None:
+            setup = _live_settings()
         send_to = _draft_notice_recipient(draft["state"])
         if not send_to:
             return
+        before_execute = None
+        if is_sheets:
+            before_execute = _sheets_late_guard(
+                draft_id=draft_id,
+                revision=draft["revision"],
+                expected_state=draft["state"],
+                expected_setup=setup,
+                expected_fingerprint=expected_fingerprint,
+                expected_send_to=send_to,
+            )
         failure_timeout = min(
             max(setup.timeout_seconds, MIN_TRIAL_TIMEOUT_SECONDS),
             MAX_NOTIFICATION_EMAIL_TIMEOUT_SECONDS,
         )
-        sent = send_failure_email(
-            container=setup.container,
-            gmail_credential_id=setup.gmail_credential_id,
-            send_to=send_to,
-            timezone=settings.trial_timezone,
-            timeout_seconds=failure_timeout,
-            lock_timeout_seconds=LIVE_LOCK_WAIT_SECONDS,
-        )
+        kwargs: dict[str, Any] = {
+            "container": setup.container,
+            "gmail_credential_id": setup.gmail_credential_id,
+            "send_to": send_to,
+            "timezone": settings.trial_timezone,
+            "timeout_seconds": failure_timeout,
+            "lock_timeout_seconds": LIVE_LOCK_WAIT_SECONDS,
+        }
+        if before_execute is not None:
+            kwargs["before_execute"] = before_execute
+        sent = send_failure_email(**kwargs)
         if sent:
             collection.update_one({"_id": run_id}, {"$set": {"failureEmail": "sent"}})
     except Exception:
@@ -463,17 +560,42 @@ def _maybe_send_no_new_invoices_email(
         )
         if claimed is None:
             return
+        expected_fingerprint = claimed.get("activationFingerprint")
+        is_sheets = bool(expected_fingerprint) or setup.spreadsheet == "sheets"
+        before_execute = None
         send_to = _draft_notice_recipient(state)
         if not send_to:
             return
-        if send_no_new_invoices_email(
-            container=setup.container,
-            gmail_credential_id=setup.gmail_credential_id,
-            send_to=send_to,
-            timezone=settings.trial_timezone,
-            timeout_seconds=setup.timeout_seconds,
-            lock_timeout_seconds=LIVE_LOCK_WAIT_SECONDS,
-        ):
+        if is_sheets:
+            if settings.spreadsheet != "sheets":
+                return
+            draft = drafts_collection().find_one({"draftId": claimed["draftId"], "status": "approved"})
+            if not settings.live_run_enabled or draft is None or not expected_fingerprint:
+                return
+            current_setup, _ = ensure_activation(draft, expected_fingerprint=expected_fingerprint)
+            if current_setup != setup:
+                return
+            before_execute = _sheets_late_guard(
+                draft_id=claimed["draftId"],
+                revision=draft["revision"],
+                expected_state=draft["state"],
+                expected_setup=setup,
+                expected_fingerprint=expected_fingerprint,
+                run_collection=collection,
+                run_id=run_id,
+                expected_send_to=send_to,
+            )
+        kwargs: dict[str, Any] = {
+            "container": setup.container,
+            "gmail_credential_id": setup.gmail_credential_id,
+            "send_to": send_to,
+            "timezone": settings.trial_timezone,
+            "timeout_seconds": setup.timeout_seconds,
+            "lock_timeout_seconds": LIVE_LOCK_WAIT_SECONDS,
+        }
+        if before_execute is not None:
+            kwargs["before_execute"] = before_execute
+        if send_no_new_invoices_email(**kwargs):
             collection.update_one({"_id": run_id}, {"$set": {"noNewInvoicesEmail": "sent"}})
     except Exception:
         logger.warning("No-new-invoices email could not be confirmed: run_id=%s", run_id)
@@ -547,6 +669,7 @@ def _execute_run(
     runner: RunRunner,
     *,
     schedule_current: Callable[[], bool] | None = None,
+    activation_fingerprint: str | None = None,
 ) -> None:
     try:
         # Even an accidental second dispatch of the same record must never start it twice.
@@ -566,6 +689,9 @@ def _execute_run(
             "draftId": draft_id, "revision": revision, "status": "approved",
         })
         if draft is None or not isinstance(draft.get("state"), dict):
+            if setup.spreadsheet == "sheets":
+                _finish_run(collection, run_id, error_code="activation_drift", counts=RunCounts())
+                return
             finished = _finish_run(collection, run_id, error_code="draft_changed", counts=RunCounts())
             if finished:
                 latest_draft = drafts_collection().find_one({"draftId": draft_id}, {"status": 1})
@@ -575,10 +701,30 @@ def _execute_run(
         if schedule_current is not None and not schedule_current():
             _finish_run(collection, run_id, error_code="schedule_changed", counts=RunCounts())
             return
+        if setup.spreadsheet == "sheets":
+            try:
+                current_setup, _ = ensure_activation(draft, expected_fingerprint=activation_fingerprint)
+                if current_setup != setup or not settings.live_run_enabled:
+                    raise HTTPException(409, ACTIVATION_DRIFT)
+            except (HTTPException, PyMongoError):
+                _finish_run(collection, run_id, error_code="activation_drift", counts=RunCounts())
+                return
         if claimed["deadlineAt"] <= _now_ms():
             return
 
         token = _RUN_DEADLINE_AT_MS.set(claimed["deadlineAt"])
+        guard_token = None
+        if setup.spreadsheet == "sheets" and activation_fingerprint is not None:
+            guard_token = _RUN_BEFORE_EXECUTE.set(_sheets_late_guard(
+                draft_id=draft_id,
+                revision=revision,
+                expected_state=draft["state"],
+                expected_setup=setup,
+                expected_fingerprint=activation_fingerprint,
+                run_collection=collection,
+                run_id=run_id,
+                require_running=True,
+            ))
         try:
             outcome = RunOutcome.model_validate(runner(
                 run_id=run_id, draft_id=draft_id, revision=revision, state=draft["state"],
@@ -587,6 +733,8 @@ def _execute_run(
             logger.warning("Run outcome unknown: run_id=%s error_type=%s", run_id, type(exc).__name__)
             outcome = RunOutcome(status="unknown")
         finally:
+            if guard_token is not None:
+                _RUN_BEFORE_EXECUTE.reset(guard_token)
             _RUN_DEADLINE_AT_MS.reset(token)
 
         if outcome.status == "succeeded":
@@ -605,14 +753,18 @@ def _execute_run(
         )
         if finished:
             if error_code is not None:
-                _maybe_send_failure_email(collection, run_id, draft_id, setup)
+                if error_code != "activation_drift":
+                    _maybe_send_failure_email(collection, run_id, draft_id, setup)
             elif outcome.counts == RunCounts() and outcome.verified_apps == ["gmail"]:
                 _maybe_send_no_new_invoices_email(collection, run_id, draft["state"], setup)
     except PyMongoError:
         logger.error("Run storage unavailable: run_id=%s", run_id)
 
 
-def record_skipped_run(draft_id: str, revision: int, *, reason: str) -> str | None:
+def record_skipped_run(
+    draft_id: str, revision: int, *, reason: str, notify: bool = True,
+    error_code: str = "run_skipped",
+) -> str | None:
     """Persist a scheduled firing that could not start, without acquiring a lease."""
     try:
         collection = runs_collection()
@@ -637,10 +789,11 @@ def record_skipped_run(draft_id: str, revision: int, *, reason: str) -> str | No
             "executionStarted": False,
             "leaseHeld": False,
             "counts": None,
-            "errorCode": "run_skipped",
+            "errorCode": error_code,
             "errorMessage": f"This run was skipped because {reason}.",
         })
-        _maybe_send_failure_email(collection, run_id, draft_id)
+        if notify:
+            _maybe_send_failure_email(collection, run_id, draft_id)
         return run_id
     except PyMongoError:
         logger.warning("Run storage unavailable: draft_id=%s", draft_id)
@@ -661,10 +814,11 @@ def reserve_run(
     drafts = drafts_collection()
     draft = _get_draft_or_404(drafts, draft_id)
     _require_approved(draft, revision)
-    if settings.live_run_enabled:
-        reason = _outdated_reason(draft["state"])
-        if reason:
-            raise HTTPException(409, {"code": OUTDATED_CODE, "message": reason})
+    if not settings.live_run_enabled:
+        raise HTTPException(503, SETUP_ERROR_DETAIL)
+    reason = _outdated_reason(draft["state"])
+    if reason:
+        raise HTTPException(409, {"code": OUTDATED_CODE, "message": reason})
     try:
         draft_lineage_id = lineage_id(drafts, draft)
         collection = runs_collection()
@@ -672,7 +826,15 @@ def reserve_run(
         if active is not None:
             _expire_run(collection, active)
             raise HTTPException(409, ACTIVE_RUN)
-        setup, runner = prepare_run()
+        activation_fingerprint = None
+        if settings.spreadsheet == "sheets":
+            setup, activation_fingerprint = ensure_activation(draft)
+            try:
+                runner = get_run_runner(setup)
+            except LiveRunNotConfiguredError:
+                raise HTTPException(503, SETUP_ERROR_DETAIL) from None
+        else:
+            setup, runner = prepare_run()
         run_id = uuid4().hex
         deadline_seconds = COMPILE_BUDGET_SECONDS + max_live_duration_seconds(
             setup.timeout_seconds, lock_wait_seconds=LIVE_LOCK_WAIT_SECONDS,
@@ -691,12 +853,16 @@ def reserve_run(
             "leaseHeld": True,
             "counts": RunCounts().model_dump(),
             "errorCode": None,
+            **({"activationFingerprint": activation_fingerprint} if activation_fingerprint else {}),
         })
     except DuplicateKeyError:
         raise HTTPException(409, ACTIVE_RUN) from None
     except PyMongoError:
         raise HTTPException(503, STORAGE_ERROR) from None
-    return run_id, partial(_execute_run, collection, run_id, draft_id, revision, setup, runner)
+    return run_id, partial(
+        _execute_run, collection, run_id, draft_id, revision, setup, runner,
+        activation_fingerprint=activation_fingerprint,
+    )
 
 
 @router.post("/drafts/{draft_id}/runs", status_code=202)

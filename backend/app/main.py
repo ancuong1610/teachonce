@@ -11,6 +11,7 @@ from python_multipart.exceptions import MultipartParseError
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
+from app.activation import router as activation_router
 from app.drafts import router as drafts_router
 from app.packet import build_packet
 from app.recordings import RecordedSession, recordings, save_recording
@@ -35,6 +36,7 @@ async def request_validation_exception_handler(request: Request, exc: RequestVal
     return JSONResponse(status_code=422, content={"detail": detail})
 
 
+app.include_router(activation_router)
 app.include_router(drafts_router)
 app.include_router(runs_router)
 app.include_router(schedules_router)
