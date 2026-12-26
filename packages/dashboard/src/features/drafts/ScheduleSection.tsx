@@ -5,6 +5,7 @@ import { Icon } from "@teachonce/shared";
 import { Button, Surface, Toggle } from "@/components/ui";
 import fieldStyles from "@/components/ui/Field.module.css";
 
+import { needsTurnOn, refusalText } from "./activation";
 import { ApiError } from "./api";
 import { Spinner } from "./DraftPage";
 import styles from "./Drafts.module.css";
@@ -42,9 +43,12 @@ export interface ScheduleSectionProps {
   draftId: string;
   revision: number;
   onConflict?: () => void;
+  onRefused?: (code: string, app: string | null) => void;
+  /** Not turned on: show this only so a daily run already on can be switched off. */
+  onlyIfOn?: boolean;
 }
 
-export function ScheduleSection({ draftId, revision, onConflict, ask, onAsked }: ScheduleSectionProps) {
+export function ScheduleSection({ draftId, revision, onConflict, onRefused, onlyIfOn, ask, onAsked }: ScheduleSectionProps) {
   const timeId = useId();
   const timezone = browserTimezone();
 
@@ -106,6 +110,9 @@ export function ScheduleSection({ draftId, revision, onConflict, ask, onAsked }:
   const isDirty = enabled !== savedEnabled || (time || DEFAULT_TIME) !== savedTime;
 
   if (view === "hidden") return null;
+  if (onlyIfOn && (view === "loading" || (view === "ready" && !savedEnabled && !savedNotice))) {
+    return null;
+  }
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
@@ -138,9 +145,13 @@ export function ScheduleSection({ draftId, revision, onConflict, ask, onAsked }:
         setView("hidden");
         return;
       }
-      if (err instanceof ApiError && err.kind === "http" && err.status === 409) {
+      if (err instanceof ApiError && err.code && needsTurnOn(err.code) && onRefused) {
+        onRefused(err.code, err.app);
+      } else if (err instanceof ApiError && err.kind === "http" && err.status === 409) {
         onConflict?.();
-        setSaveError("This workflow changed in the meantime. Please check it and try again.");
+        setSaveError(
+          refusalText(err.code) ?? "This workflow changed in the meantime. Please check it and try again.",
+        );
       } else if (err instanceof ApiError && err.kind === "http" && err.status === 503) {
         setSaveError(
           err.code === "run_not_configured"

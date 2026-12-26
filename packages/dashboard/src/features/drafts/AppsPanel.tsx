@@ -101,6 +101,16 @@ export function AppsPanel() {
     if (open && !dialog?.contains(document.activeElement)) dialog?.focus();
   }, [open, view, picked, confirming, busy]);
 
+  useEffect(() => {
+    const openIt = () => {
+      setNotice(null);
+      setPicked(null);
+      setOpen(true);
+    };
+    window.addEventListener("teachonce:open-apps", openIt);
+    return () => window.removeEventListener("teachonce:open-apps", openIt);
+  }, []);
+
   function show(app: ConnectionApp | null) {
     setPicked(app);
     setConfirming(null);
@@ -299,7 +309,10 @@ export function AppsPanel() {
         tabIndex={-1}
         className={styles.panel}
         aria-labelledby="apps-h"
-        onClose={() => setOpen(false)}
+        onClose={() => {
+          setOpen(false);
+          window.dispatchEvent(new Event("teachonce:apps-changed"));
+        }}
       >
         <div className={styles.head}>
           {current ? (
