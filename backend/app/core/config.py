@@ -3,6 +3,13 @@ from typing import Literal
 from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.codex_model import (
+    DEFAULT_CODEX_EXECUTABLE,
+    DEFAULT_CODEX_MODEL,
+    DEFAULT_CODEX_TIMEOUT_SECONDS,
+    MAX_CODEX_TIMEOUT_SECONDS,
+    MIN_CODEX_TIMEOUT_SECONDS,
+)
 from app.trial_runner import (
     DEFAULT_TRIAL_TIMEZONE,
     MIN_TRIAL_TIMEOUT_SECONDS,
@@ -45,6 +52,24 @@ class Settings(BaseSettings):
     draft_provider: str = Field(
         default="unavailable",
         validation_alias=AliasChoices("TEACHONCE_DRAFT_PROVIDER", "draft_provider"),
+    )
+    model_provider: Literal["openrouter", "codex_cli"] = Field(
+        default="openrouter",
+        validation_alias=AliasChoices("TEACHONCE_MODEL_PROVIDER", "model_provider"),
+    )
+    codex_model: str = Field(
+        default=DEFAULT_CODEX_MODEL,
+        validation_alias=AliasChoices("TEACHONCE_CODEX_MODEL", "codex_model"),
+    )
+    codex_executable: str = Field(
+        default=DEFAULT_CODEX_EXECUTABLE,
+        validation_alias=AliasChoices("TEACHONCE_CODEX_EXECUTABLE", "codex_executable"),
+    )
+    codex_timeout_seconds: int = Field(
+        default=DEFAULT_CODEX_TIMEOUT_SECONDS,
+        ge=MIN_CODEX_TIMEOUT_SECONDS,
+        le=MAX_CODEX_TIMEOUT_SECONDS,
+        validation_alias=AliasChoices("TEACHONCE_CODEX_TIMEOUT_SECONDS", "codex_timeout_seconds"),
     )
     draft_timeout_seconds: int = Field(
         default=600,
@@ -130,6 +155,14 @@ class Settings(BaseSettings):
         le=3600,
         validation_alias="TEACHONCE_LIVE_RUN_TIMEOUT_SECONDS",
     )
+
+    @field_validator("codex_model", "codex_executable")
+    @classmethod
+    def _check_codex_setting(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned or any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+            raise ValueError("Codex CLI settings must be non-empty single-line values")
+        return cleaned
 
     @field_validator("trial_timezone")
     @classmethod

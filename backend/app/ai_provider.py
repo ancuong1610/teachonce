@@ -136,7 +136,7 @@ _DRAFTING_ERROR_MAP: dict[str, tuple[str, str]] = {
 _NOT_CONFIGURED_CODES = frozenset({"MODEL_NOT_CONFIGURED", "DEPENDENCIES_INVALID"})
 
 _deps_lock = threading.Lock()
-_cached_deps: dict[str, Any] = {}
+_cached_deps: dict[tuple[Any, ...], Any] = {}
 
 
 def _import_drafting() -> Any:
@@ -145,6 +145,19 @@ def _import_drafting() -> Any:
     except ImportError:
         raise ProviderNotConfiguredError("AI drafting package is not installed.") from None
     return drafting
+
+
+def _model_cache_key(task: str) -> tuple[Any, ...]:
+    provider = settings.model_provider
+    if provider == "codex_cli":
+        return (
+            task,
+            provider,
+            settings.codex_model,
+            settings.codex_executable,
+            settings.codex_timeout_seconds,
+        )
+    return (task, provider)
 
 
 def _map_drafting_error(exc: Any) -> Exception:
@@ -162,16 +175,80 @@ def _map_drafting_error(exc: Any) -> Exception:
     return DraftProviderError(PROVIDER_ERROR_CODE, PROVIDER_ERROR_MESSAGE)
 
 
+class _CodexAiModelAdapter:
+    """Expose AI port error types without making app.codex_model depend on teachonce_ai."""
+
+    def __init__(
+        self,
+        model: Any,
+        *,
+        error_cls: type[Exception],
+        adapter_error_cls: type[Exception],
+        malformed_error_cls: type[Exception],
+    ) -> None:
+        self._model = model
+        self._error_cls = error_cls
+        self._adapter_error_cls = adapter_error_cls
+        self._malformed_error_cls = malformed_error_cls
+
+    @property
+    def model_id(self) -> str:
+        return self._model.model_id
+
+    def generate(
+        self,
+        request: dict[str, Any] | Any,
+        *,
+        max_output_tokens: int,
+    ) -> Any:
+        try:
+            return self._model.generate(request, max_output_tokens=max_output_tokens)
+        except self._error_cls as exc:
+            if getattr(exc, "code", "") == "codex_malformed_output":
+                raise self._malformed_error_cls(str(exc)) from None
+            raise self._adapter_error_cls(str(exc)) from None
+
+
 def _get_dependencies(drafting: Any, task: str) -> Any:
+    cache_key = _model_cache_key(task)
     with _deps_lock:
-        deps = _cached_deps.get(task)
+        deps = _cached_deps.get(cache_key)
         if deps is not None:
             return deps
+        model: Any | None = None
+        if settings.model_provider == "codex_cli":
+            from app.codex_model import CodexCliStructuredModel, CodexModelError
+            from teachonce_ai.adapters.openrouter import (
+                OpenRouterAdapterError,
+                OpenRouterMalformedOutput,
+            )
+            from teachonce_ai.contracts.common import reject_secret_payload
+
+            try:
+                raw_model = CodexCliStructuredModel(
+                    model_id=settings.codex_model,
+                    executable=settings.codex_executable,
+                    timeout_seconds=settings.codex_timeout_seconds,
+                    secret_checker=reject_secret_payload,
+                )
+            except CodexModelError:
+                raise ProviderNotConfiguredError(
+                    "Local Codex CLI provider is not configured."
+                ) from None
+            model = _CodexAiModelAdapter(
+                raw_model,
+                error_cls=CodexModelError,
+                adapter_error_cls=OpenRouterAdapterError,
+                malformed_error_cls=OpenRouterMalformedOutput,
+            )
         try:
-            deps = drafting.load_drafting_dependencies(task=task)
+            if model is not None:
+                deps = drafting.load_drafting_dependencies(task=task, model=model)
+            else:
+                deps = drafting.load_drafting_dependencies(task=task)
         except drafting.DraftingError as exc:
             raise _map_drafting_error(exc) from None
-        _cached_deps[task] = deps
+        _cached_deps[cache_key] = deps
         return deps
 
 
