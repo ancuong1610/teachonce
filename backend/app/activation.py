@@ -133,6 +133,19 @@ def _effects(draft: dict) -> dict:
     return {"effects": effects, "recipient": recipient, "labelName": None}
 
 
+def ledger_account(setup) -> str | None:
+    """The verified Google account behind the run's Gmail credential, if there is one.
+
+    A manually configured credential has no verified identity, and its id can
+    rotate, so it cannot key the record of written emails.
+    """
+    binding = bindings_collection().find_one({"_id": "gmail"})
+    if not binding or binding.get("n8nCredentialId") != setup.gmail_credential_id:
+        return None
+    subject = binding.get("subject")
+    return f"google:{subject}" if subject else None
+
+
 def ensure_activation(draft: dict, *, expected_fingerprint: str | None = None):
     """Return the setup only if current consent covers all captured references."""
     setup, fingerprint, _ = _context(draft)
