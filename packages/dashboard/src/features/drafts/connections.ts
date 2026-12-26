@@ -35,6 +35,10 @@ export function appMark({ app, status, grantStatus }: ConnectionEntry): AppMark 
   if (isGoogle(app) && grantStatus === "granted") {
     return status === "not_connected" ? "not_ready" : "connected";
   }
+  /* Sign-in is offered and not done: only a run that worked shows a setup by hand. */
+  if (isGoogle(app) && grantStatus === "not_connected") {
+    return status === "connected" ? "connected" : "not_connected";
+  }
   /* No in-app sign-in: a manual setup still runs, so it must not look missing. */
   return status === "not_connected" ? "not_connected" : "connected";
 }
