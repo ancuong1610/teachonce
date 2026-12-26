@@ -48,6 +48,9 @@ describe("account buttons", () => {
     expect(appMark(gmail({ grantStatus: "not_connected", status: "not_connected" }))).toBe(
       "not_connected",
     );
+    expect(appMark(gmail({ grantStatus: "not_connected", status: "not_checked" }))).toBe(
+      "not_connected",
+    );
     const manual = gmail({ grantStatus: "not_connected", status: "connected" });
     expect(appMark(manual)).toBe("connected");
     expect(accountNote(manual)).toMatch(/set up by hand/);
