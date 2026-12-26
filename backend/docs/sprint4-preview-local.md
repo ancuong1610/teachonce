@@ -2,6 +2,8 @@
 
 > **Status note:** This runbook documents the local Preview launcher only. It does **not** claim Sprint 4 is complete or that all PRs are merged into `main`.
 
+> **Platform note:** This launcher and runbook are **Windows-only** (Windows PowerShell 5.1). macOS and Linux are not covered.
+
 ## Quick start
 
 Run from the repository root in Windows PowerShell 5.1 (or invoke the script by its absolute path from another directory; paths with spaces are supported):
@@ -46,6 +48,17 @@ Run from the repository root in Windows PowerShell 5.1 (or invoke the script by 
    ```
 5. **Codex CLI:** Current native `codex.exe` (`.exe` only; `.cmd`/`.bat` shims are ignored) available on `PATH` (resolved dynamically via `Get-Command`, avoiding stale `WindowsApps` paths after app updates; no auth files are read). An existing ChatGPT login is required for the native CLI.
 6. **Private env file:** `backend/.env` containing only local configuration. It is never printed, parsed into the parent/dashboard environment, or modified by the script; `uvicorn --env-file` loads it for the backend only (with `--no-access-log`).
+
+## Required Preview config names
+
+Before other preflight checks and during `-CheckOnly`, the launcher runs a **names-only** presence check (via `python-dotenv` through `-PythonPath`, with process environment overriding the env file) for:
+
+- `TEACHONCE_TRIAL_GMAIL_CREDENTIAL_ID`
+- `TEACHONCE_TRIAL_SHEETS_CREDENTIAL_ID`
+- `TEACHONCE_TRIAL_SPREADSHEET_ID`
+- `TEACHONCE_TRIAL_SHEET_NAME`
+
+Lowercase aliases are recognized case-insensitively. Only canonical missing names are printed on failure; env file contents and values are never printed. This is a **names-only presence check**, not credential, OAuth, or auth verification.
 
 ## Forced Preview environment overrides
 

@@ -127,6 +127,78 @@ Copy backend\.env.example to backend\.env and populate local settings (do not co
 "@
 }
 
+# 2b. Check required Preview config field names only (values are never printed).
+$requiredPreviewKeys = @(
+    'TEACHONCE_TRIAL_GMAIL_CREDENTIAL_ID',
+    'TEACHONCE_TRIAL_SHEETS_CREDENTIAL_ID',
+    'TEACHONCE_TRIAL_SPREADSHEET_ID',
+    'TEACHONCE_TRIAL_SHEET_NAME'
+)
+$checkScript = @'
+import os, sys
+
+required = [
+    "TEACHONCE_TRIAL_GMAIL_CREDENTIAL_ID",
+    "TEACHONCE_TRIAL_SHEETS_CREDENTIAL_ID",
+    "TEACHONCE_TRIAL_SPREADSHEET_ID",
+    "TEACHONCE_TRIAL_SHEET_NAME",
+]
+
+try:
+    from dotenv import dotenv_values
+except Exception:
+    print("__DEPENDENCY_ERROR__")
+    sys.exit(2)
+
+try:
+    raw = dotenv_values(sys.argv[1])
+except Exception:
+    print("__READ_ERROR__")
+    sys.exit(3)
+
+if not isinstance(raw, dict):
+    print("__READ_ERROR__")
+    sys.exit(3)
+
+# Lowercase key -> value from env file (matches case-insensitive pydantic settings).
+file_vals = {}
+for k, v in raw.items():
+    if isinstance(k, str):
+        file_vals[k.lower()] = v
+
+# Process environment overrides env file (matches uvicorn --env-file).
+env_vals = {k.lower(): v for k, v in os.environ.items()}
+
+missing = []
+for name in required:
+    aliases = [name.lower(), name.removeprefix("TEACHONCE_").lower()]
+    val = next((source[key] for source in (env_vals, file_vals)
+                for key in aliases if key in source), None)
+    if val is None or not str(val).strip():
+        missing.append(name)
+
+if missing:
+    for name in missing:
+        print(name)
+    sys.exit(1)
+'@
+
+$checkOutput = $checkScript | & $PythonPath - $EnvFile 2>$null
+$checkExit = $LASTEXITCODE
+if ($checkExit -eq 2) {
+    Fail "Required Python dependency 'python-dotenv' is unavailable in '$PythonPath'. Install backend dependencies and re-run."
+}
+if ($checkExit -eq 3) {
+    Fail "Could not read or parse environment file '$EnvFile'. Contents were not printed."
+}
+if ($checkExit -ne 0) {
+    $missingNames = @($checkOutput | Where-Object { $_ -in $requiredPreviewKeys })
+    if ($missingNames.Count -gt 0) {
+        Fail ("Missing or empty required Preview config name(s): " + ($missingNames -join ', ') + ". Set them in '$EnvFile' or process environment (values not printed).")
+    }
+    Fail "Environment file presence check failed for '$EnvFile'. Contents were not printed."
+}
+
 # 3. Check Node.js.
 $nodeCmd = Get-Command -Name 'node' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 if (-not $nodeCmd) {
