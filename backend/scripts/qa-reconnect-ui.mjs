@@ -204,7 +204,7 @@ function resolveApiFixture(pathname, fixture) {
   const runMatch = pathname.match(/^\/api\/v1\/runs\/([^/]+)$/);
   if (runMatch) {
     const found = runs.find((r) => r.runId === decodeURIComponent(runMatch[1]));
-    return found ? { status: 200, body: found } : { status: 404, body: { detail: "Not found" } };
+    return found ? { status: 200, body: found } : { status: 404, unmatched: true, body: { detail: "Not found" } };
   }
   if (
     pathname === `/api/v1/drafts/${encodeURIComponent(draft.draftId)}/schedule` ||
@@ -215,10 +215,10 @@ function resolveApiFixture(pathname, fixture) {
       body: { enabled: false, time: "09:00", timezone: "UTC", nextRunAt: null },
     };
   }
-  if (pathname.endsWith("/activation")) {
+  if (pathname === `/api/v1/drafts/${draft.draftId}/activation`) {
     return { status: 404, body: { detail: "Not found" } };
   }
-  return { status: 404, body: { detail: "Not found" } };
+  return { status: 404, unmatched: true, body: { detail: "Not found" } };
 }
 
 async function runCase(browser, origin, fixture) {
@@ -227,6 +227,7 @@ async function runCase(browser, origin, fixture) {
   const mutatingRequests = [];
   const blockedExternal = [];
   const apiHits = [];
+  const unexpectedApi = [];
   const expected404Urls = new Set();
 
   await context.routeWebSocket("**/*", (socket) => {
@@ -251,8 +252,9 @@ async function runCase(browser, origin, fixture) {
 
     if (url.pathname.startsWith("/api/v1/") || url.pathname === "/api/v1") {
       const res = resolveApiFixture(url.pathname, fixture);
+      if (res.unmatched) unexpectedApi.push(url.pathname);
       apiHits.push({ path: url.pathname, status: res.status });
-      if (res.status === 404) expected404Urls.add(req.url());
+      if (res.status === 404 && !res.unmatched) expected404Urls.add(req.url());
       return route.fulfill({
         status: res.status,
         contentType: "application/json",
@@ -301,6 +303,7 @@ async function runCase(browser, origin, fixture) {
     needsReviewOk &&
     summaryNoteOk &&
     heldNoteOk &&
+    unexpectedApi.length === 0 &&
     jsErrors.length === 0 &&
     mutatingRequests.length === 0;
 
@@ -314,6 +317,7 @@ async function runCase(browser, origin, fixture) {
       needsReviewStateOk: needsReviewOk,
       unsentSummaryRendered: summaryNoteOk,
       heldEmailRendered: heldNoteOk,
+      unexpectedApi: unexpectedApi.length,
       jsErrors: jsErrors.length,
       mutatingRequests: mutatingRequests.length,
     },

@@ -49,6 +49,8 @@ node backend/scripts/qa-reconnect-ui.mjs --url http://127.0.0.1:5173 --log-dir .
   - All non-GET HTTP methods are rejected before any forwarding.
   - `/api/v1/**`: synthetic fixtures for `GET` only; mutating methods are
     rejected (`405`) and recorded.
+  - Unknown API paths are blocked and fail the baseline, rather than silently
+    passing on a synthetic 404. Only the documented activation 404 is expected.
   - Exact dashboard origin: allowed for static assets.
   - All other origins and loopback ports: aborted.
 - WebSockets are blocked except the exact local dashboard origin's Vite HMR;
