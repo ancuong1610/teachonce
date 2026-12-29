@@ -50,6 +50,8 @@ export function PreviewSection({ draftId, revision, busy, onTry, onReject, onWro
       setState({ at: "shown", preview, wrong: false });
     } catch (error) {
       const code = error instanceof ApiError ? error.code : null;
+      /* Makes the sign-in card above check the accounts again. */
+      if (code === "reconnect") window.dispatchEvent(new Event("teachonce:apps-changed"));
       setState({ at: "problem", text: (code && PROBLEMS[code]) || PROBLEM });
     } finally {
       reading.current = false;

@@ -605,7 +605,7 @@ export function DraftScreen() {
         <ReconnectAsk
           key={draft.draftId}
           apps={draft.steps.flatMap((s) => (s.app ? [s.app] : []))}
-          refreshKey={`${runsRefreshKey}:${activeRunId}`}
+          refreshKey={`${draft.status}:${draft.revision}:${runsRefreshKey}:${activeRunId}`}
         />
       )}
 

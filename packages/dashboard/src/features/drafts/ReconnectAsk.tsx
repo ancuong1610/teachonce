@@ -28,11 +28,11 @@ export function ReconnectAsk({ apps, refreshKey }: ReconnectAskProps) {
           setConnections(Array.isArray(data) ? data : []);
         })
         .catch(() => {
-          if (req !== reqRef.current) return;
-          setConnections([]);
+          /* Keep what is shown: a failed check says nothing about access. */
         });
     };
 
+    if (!appsKey) return;
     load();
     window.addEventListener("focus", load);
     window.addEventListener("teachonce:apps-changed", load);
