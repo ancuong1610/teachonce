@@ -11,7 +11,7 @@ from threading import Thread
 from typing import Annotated, Any, Callable, Literal, Protocol
 from uuid import uuid4
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from pydantic import Field
@@ -1045,8 +1045,9 @@ def start_run(draft_id: str, body: StartRunRequest, background_tasks: Background
 
 
 @router.get("/runs/{run_id}")
-def get_run(run_id: str):
+def get_run(run_id: str, response: Response):
     _validate_id(run_id, "run")
+    response.headers["Cache-Control"] = "no-store"
     try:
         collection = runs_collection()
         run = collection.find_one({"_id": run_id})
@@ -1102,8 +1103,9 @@ def acknowledge_run(run_id: str):
 
 
 @router.get("/drafts/{draft_id}/runs")
-def list_runs(draft_id: str, limit: Annotated[int, Query(ge=1, le=100)] = 10):
+def list_runs(draft_id: str, response: Response, limit: Annotated[int, Query(ge=1, le=100)] = 10):
     _validate_id(draft_id, "draft")
+    response.headers["Cache-Control"] = "no-store"
     drafts = drafts_collection()
     draft = _get_draft_or_404(drafts, draft_id)
     try:
