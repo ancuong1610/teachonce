@@ -9,8 +9,11 @@ import { Spinner } from "./DraftPage";
 import styles from "./Drafts.module.css";
 import { runNotes, skippedCount } from "./runNotes";
 import { listDraftRuns, type RunRecord } from "./runsApi";
+import { usePoll } from "./usePoll";
 
 const MAX_RUNS = 10;
+const NO_NEW_EMAIL_POLL_MS = 5000;
+const NO_NEW_EMAIL_MAX_AGE_MS = 2 * 60 * 1000;
 
 function isSameLocalDay(a: Date, b: Date): boolean {
   return (
@@ -47,6 +50,7 @@ function formatRunLine(run: RunRecord): string {
     return `${when}, ${run.error?.message || "The run did not finish."}`;
   }
   if (!run.counts) return `${when}, Finished`;
+  if (run.counts.found === 0) return `${when}, no new invoices`;
   const emailWord = run.counts.written === 1 ? "email" : "emails";
   const parts = [`${run.counts.written} ${emailWord} added`];
   const skipped = skippedCount(run);
@@ -75,14 +79,15 @@ export function LastRunsSection({
   const currentDraftRef = useRef(draftId);
   currentDraftRef.current = draftId;
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (quiet = false) => {
     const id = draftId;
-    setError(null);
+    if (!quiet) setError(null);
     try {
       const data = await listDraftRuns(id, MAX_RUNS);
       if (currentDraftRef.current !== id) return;
       const list = Array.isArray(data) ? data.slice(0, MAX_RUNS) : [];
       setRuns(list);
+      setError(null);
       const active = list.find((r) => r.status === "running") ?? null;
       onActiveRun?.(active ? active.runId : null);
       const review = list.find((r) => r.needsReview === true) ?? null;
@@ -94,15 +99,39 @@ export function LastRunsSection({
         setView("hidden");
         return;
       }
+      if (quiet) return;
       setError("Could not load past runs right now.");
       setView("error");
     }
-  }, [draftId, onActiveRun]);
+  }, [draftId, onActiveRun, onNeedsReview]);
 
   useEffect(() => {
     setView((prev) => (prev === "ready" ? "ready" : "loading"));
-    void load();
+    void load(false);
   }, [load, refreshKey]);
+
+  useEffect(() => {
+    const onFocus = () => void load(true);
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [load]);
+
+  const newest = runs[0];
+  const finishedMs = newest?.finishedAt ? new Date(newest.finishedAt).getTime() : NaN;
+  const waitingForNoNewEmail =
+    view === "ready" &&
+    newest !== undefined &&
+    newest.status === "succeeded" &&
+    newest.counts?.found === 0 &&
+    newest.noNewInvoicesEmail !== "sent" &&
+    !Number.isNaN(finishedMs) &&
+    Date.now() - finishedMs < NO_NEW_EMAIL_MAX_AGE_MS;
+
+  const pollQuietly = useCallback(() => {
+    void load(true);
+  }, [load]);
+
+  usePoll(waitingForNoNewEmail, pollQuietly, NO_NEW_EMAIL_POLL_MS);
 
   if (view === "hidden") return null;
 
@@ -131,7 +160,7 @@ export function LastRunsSection({
                 size="md"
                 onClick={() => {
                   setView("loading");
-                  void load();
+                  void load(false);
                 }}
               >
                 Try again

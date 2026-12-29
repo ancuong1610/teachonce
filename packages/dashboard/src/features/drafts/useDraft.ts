@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { refusalText } from "./activation";
 import { ApiError, getDraft, type Draft, type DraftStatusResponse } from "./api";
 import { usePoll } from "./usePoll";
 
@@ -128,15 +129,27 @@ export function useDraft(draftId: string) {
         if (e instanceof ApiError && e.kind === "http" && e.status === 409) {
           await load();
           setNotice(
-            e.detail === "Another change was approved in the meantime."
-              ? "Another change was approved in the meantime. This one was not switched on."
-              : "This workflow changed in the meantime, so we loaded the latest version. Please check it and try again.",
+            refusalText(e.code, e.app) ??
+              (e.detail === "Another change was approved in the meantime."
+                ? "Another change was approved in the meantime. This one was not switched on."
+                : "This workflow changed in the meantime, so we loaded the latest version. Please check it and try again."),
           );
           return "conflict";
+        }
+        if (e instanceof ApiError && e.code === "trial_not_configured") {
+          setNotice("Test runs are not set up on TeachOnce yet. Nothing was run.");
+          return "failed";
         }
         if (e instanceof ApiError && e.kind === "http" && e.status === 503 && options?.reloadOn503) {
           const refreshed = await load();
           if (refreshed?.status === "approved") {
+            return "failed";
+          }
+        }
+        if (e instanceof ApiError && e.code) {
+          const known = refusalText(e.code, e.app);
+          if (known) {
+            setNotice(known);
             return "failed";
           }
         }

@@ -9,7 +9,12 @@ export function skippedCount({ counts, held, notDone }: RunRecord): number {
 }
 
 /* What a run left unfinished, in plain words. */
-export function runNotes({ held = [], notDone = 0, summaryEmail }: RunRecord): string[] {
+export function runNotes({
+  held = [],
+  notDone = 0,
+  summaryEmail,
+  noNewInvoicesEmail,
+}: RunRecord): string[] {
   const notes: string[] = [];
   if (held.length > 0) {
     notes.push(
@@ -22,5 +27,9 @@ export function runNotes({ held = [], notDone = 0, summaryEmail }: RunRecord): s
   }
   if (notDone > 0) notes.push(`${emails(notDone)} not done. The next run tries again.`);
   if (summaryEmail === "not_sent") notes.push("The summary email may not have been sent.");
+  if (noNewInvoicesEmail === "sent") notes.push("TeachOnce emailed you that there was nothing new.");
+  if (noNewInvoicesEmail === "attempted") {
+    notes.push("The email saying there was nothing new is not confirmed as sent.");
+  }
   return notes;
 }

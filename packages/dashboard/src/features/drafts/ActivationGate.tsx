@@ -4,7 +4,7 @@ import { Icon } from "@teachonce/shared";
 
 import { Button, Surface } from "@/components/ui";
 
-import { effectLines, needsTurnOn, refusalText } from "./activation";
+import { byHandMessage, effectLines, isAccountNamed, needsTurnOn, refusalMessage, refusalText } from "./activation";
 import { ApiError } from "./api";
 import { APP_LABEL } from "./connections";
 import { Spinner } from "./DraftPage";
@@ -36,7 +36,7 @@ type View =
   /* No turn-on step on this server or for this workflow: behave as before. */
   | { kind: "skip" }
   | { kind: "ready"; data: ActivationSummary }
-  | { kind: "stuck"; text: string; connect: boolean };
+  | { kind: "stuck"; text: string; connect: boolean; connectApp: string | null };
 
 export function ActivationGate({
   draftId,
@@ -49,56 +49,93 @@ export function ActivationGate({
 }: ActivationGateProps) {
   const [view, setView] = useState<View>({ kind: "loading" });
   const [message, setMessage] = useState<string | null>(null);
+  const [connectApp, setConnectApp] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const latest = useRef(0);
   const sectionRef = useRef<HTMLElement>(null);
+  const viewRef = useRef<View>({ kind: "loading" });
+  const refusedRef = useRef<{ code: string; app: string | null } | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (fromFocus = false) => {
     const call = ++latest.current;
+    const prevView = viewRef.current;
     try {
       const data = await getActivation(draftId, revision);
       if (call !== latest.current) return;
-      setView({ kind: "ready", data });
-      /* A successful check means nothing is disconnected any more. */
-      setMessage((old) => (old?.includes("is not connected") ? null : old));
+      const nextView: View = { kind: "ready", data };
+      viewRef.current = nextView;
+      setView(nextView);
+
+      const ref = refusedRef.current;
+      if (ref?.code === "connection_needed") {
+        const missingBefore =
+          prevView.kind === "stuck" ||
+          (prevView.kind === "ready" && !isAccountNamed(prevView.data.summary, ref.app));
+        const namedNow = isAccountNamed(data.summary, ref.app);
+        const isByHand = data.summary.accounts.some(
+          (a) => a.app === ref.app && a.account === null,
+        );
+        if (fromFocus && missingBefore && namedNow) {
+          refusedRef.current = null;
+          setMessage(null);
+          setConnectApp(null);
+        } else if (isByHand) {
+          setMessage(byHandMessage(ref.app));
+          setConnectApp(ref.app);
+        }
+      }
     } catch (e) {
       if (call !== latest.current) return;
       const code = e instanceof ApiError ? e.code : null;
+      const app = e instanceof ApiError ? e.app : null;
       const status = e instanceof ApiError ? e.status : 0;
       if (status === 404 || code === "activation_not_applicable" || code === "run_not_configured") {
+        viewRef.current = { kind: "skip" };
         setView({ kind: "skip" });
         return;
       }
-      const text = refusalText(code, e instanceof ApiError ? e.app : null);
+      const text = refusalText(code, app);
       /* A failed re-check keeps what is on screen, such as a run being watched. */
-      setView((old) =>
-        !text && old.kind === "ready"
-          ? old
+      const nextView: View =
+        !text && prevView.kind === "ready"
+          ? prevView
           : {
               kind: "stuck",
               text: text ?? "Could not check this workflow right now.",
               connect: code === "connection_needed",
-            },
-      );
+              connectApp: app,
+            };
+      viewRef.current = nextView;
+      setView(nextView);
     }
   }, [draftId, revision]);
 
   useEffect(() => {
+    viewRef.current = { kind: "loading" };
+    refusedRef.current = null;
     setView({ kind: "loading" });
     setMessage(null);
-    void load();
+    setConnectApp(null);
+    void load(false);
   }, [load]);
 
   useEffect(() => {
     if (!refusal) return;
-    setMessage(refusalText(refusal.code, refusal.app));
-    void load();
+    refusedRef.current = { code: refusal.code, app: refusal.app };
+    const summary = viewRef.current.kind === "ready" ? viewRef.current.data.summary : null;
+    const isByHand =
+      refusal.code === "connection_needed" &&
+      Boolean(summary?.accounts.some((a) => a.app === refusal.app && a.account === null));
+    setConnectApp(isByHand ? refusal.app : null);
+    setMessage(refusalMessage(refusal.code, refusal.app, summary));
+    sectionRef.current?.scrollIntoView?.({ block: "start" });
+    void load(false);
     onRefusalSeen?.();
   }, [refusal?.at]);
 
   /* Coming back from another tab or from Apps: the details may have changed. */
   useEffect(() => {
-    const again = () => void load();
+    const again = () => void load(true);
     window.addEventListener("focus", again);
     window.addEventListener("teachonce:apps-changed", again);
     return () => {
@@ -118,6 +155,8 @@ export function ActivationGate({
   async function turnOn(seen: ActivationSummary) {
     setBusy(true);
     setMessage(null);
+    setConnectApp(null);
+    refusedRef.current = null;
     try {
       try {
         await activate(draftId, revision, seen.snapshotToken);
@@ -128,14 +167,23 @@ export function ActivationGate({
         if (JSON.stringify(fresh.summary) !== JSON.stringify(seen.summary)) throw e;
         await activate(draftId, revision, fresh.snapshotToken);
       }
-      await load();
+      await load(false);
     } catch (e) {
       const code = e instanceof ApiError ? e.code : null;
+      const app = e instanceof ApiError ? e.app : null;
+      if (code === "connection_needed") {
+        refusedRef.current = { code, app };
+      }
+      const summary = viewRef.current.kind === "ready" ? viewRef.current.data.summary : null;
+      const isByHand =
+        code === "connection_needed" &&
+        Boolean(summary?.accounts.some((a) => a.app === app && a.account === null));
+      setConnectApp(isByHand ? app : null);
       setMessage(
-        refusalText(code, e instanceof ApiError ? e.app : null) ??
+        refusalMessage(code, app, summary) ??
           "Could not turn it on. Nothing was run. Please try again.",
       );
-      if (needsTurnOn(code)) await load();
+      if (needsTurnOn(code)) await load(false);
     } finally {
       setBusy(false);
     }
@@ -183,7 +231,25 @@ export function ActivationGate({
           {view.kind === "ready" && view.data.activated ? "Turned on" : "Turn it on"}
         </h2>
         <Surface padding="lg" className={styles.card}>
-          {message && problem(message)}
+          {message && (
+            <>
+              {problem(message)}
+              {connectApp && view.kind !== "stuck" && (
+                <div className={styles.actions}>
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="md"
+                    onClick={() =>
+                      window.dispatchEvent(new CustomEvent("teachonce:open-apps", { detail: connectApp }))
+                    }
+                  >
+                    Open Apps
+                  </Button>
+                </div>
+              )}
+            </>
+          )}
           {view.kind === "loading" && (
             <p className={styles.working}>
               <Spinner />
@@ -199,12 +265,14 @@ export function ActivationGate({
                     type="button"
                     variant="primary"
                     size="md"
-                    onClick={() => window.dispatchEvent(new Event("teachonce:open-apps"))}
+                    onClick={() =>
+                      window.dispatchEvent(new CustomEvent("teachonce:open-apps", { detail: view.connectApp }))
+                    }
                   >
                     Open Apps
                   </Button>
                 )}
-                <Button type="button" variant="secondary" size="md" onClick={() => void load()}>
+                <Button type="button" variant="secondary" size="md" onClick={() => void load(false)}>
                   Check again
                 </Button>
               </div>
