@@ -581,6 +581,38 @@ def _sheets_late_guard(
     return check
 
 
+def _notice_reconnect_callback(
+    collection,
+    run_id: str,
+    setup: LiveRunSettings,
+) -> Callable[[], None]:
+    """Mark matching Gmail binding and backfill reconnectApp on auth expiry."""
+    def _record() -> None:
+        try:
+            mark_reconnect(
+                "gmail",
+                container=setup.container,
+                credential_id=setup.gmail_credential_id,
+            )
+        except Exception:
+            logger.warning("Notice reconnect mark failed: run_id=%s", run_id)
+        try:
+            collection.update_one(
+                {
+                    "_id": run_id,
+                    "$or": [
+                        {"reconnectApp": {"$exists": False}},
+                        {"reconnectApp": None},
+                    ],
+                },
+                {"$set": {"reconnectApp": "gmail"}},
+            )
+        except Exception:
+            logger.warning("Notice reconnect receipt update failed: run_id=%s", run_id)
+
+    return _record
+
+
 def _maybe_send_failure_email(
     collection,
     run_id: str,
@@ -654,6 +686,7 @@ def _maybe_send_failure_email(
         }
         if before_execute is not None:
             kwargs["before_execute"] = before_execute
+        kwargs["on_auth_expired"] = _notice_reconnect_callback(collection, run_id, setup)
         sent = send_failure_email(**kwargs)
         if sent:
             collection.update_one({"_id": run_id}, {"$set": {"failureEmail": "sent"}})
@@ -715,6 +748,7 @@ def _maybe_send_no_new_invoices_email(
         }
         if before_execute is not None:
             kwargs["before_execute"] = before_execute
+        kwargs["on_auth_expired"] = _notice_reconnect_callback(collection, run_id, setup)
         if send_no_new_invoices_email(**kwargs):
             collection.update_one({"_id": run_id}, {"$set": {"noNewInvoicesEmail": "sent"}})
     except Exception:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import logging
 import re
 import uuid
 from collections.abc import Callable, Mapping
@@ -26,6 +27,7 @@ from app.trial_runner import (
     _MANUAL_TRIGGER_TYPE,
     _SHEETS_CREDENTIAL_TYPE,
     _TIMEOUT_EXIT_CODES,
+    _classify_structured_errors,
     _count_node_output_items,
     _extract_json_payload,
     _has_allowed_sheets_params,
@@ -43,6 +45,8 @@ from app.trial_runner import (
     validate_container_name,
     validate_timezone,
 )
+
+logger = logging.getLogger(__name__)
 
 LIVE_GMAIL_SEARCH_LIMIT_MAX = 50
 LIVE_LOCK_WAIT_SECONDS = 30
@@ -846,6 +850,38 @@ def validate_notification_workflow(
     )
 
 
+def _notify_if_auth_expired(
+    result: DockerExecutionResult,
+    send_name: str,
+    on_auth_expired: Callable[[], None] | None,
+) -> None:
+    if on_auth_expired is None:
+        return
+    if (
+        result.stage != "execute"
+        or result.status != "ok"
+        or result.returncode is None
+        or result.returncode in _TIMEOUT_EXIT_CODES
+    ):
+        return
+    combined = f"{result.stdout}\n{result.stderr}"
+    if _BROKER_PORT_IN_USE_MARKER in combined and _BROKER_PORT_IN_USE_SUFFIX in combined:
+        return
+    payload = _extract_json_payload(result.stdout)
+    raw_data = payload.get("data") if isinstance(payload, Mapping) else None
+    result_data = raw_data.get("resultData") if isinstance(raw_data, Mapping) else None
+    run_data = result_data.get("runData") if isinstance(result_data, Mapping) else None
+    if not isinstance(run_data, Mapping):
+        return
+    errors = _node_error_objects(run_data, send_name)
+    if _classify_structured_errors(errors) != "auth_expired":
+        return
+    try:
+        on_auth_expired()
+    except Exception:
+        logger.warning("Notification auth-expired callback failed")
+
+
 def send_notification_email(
     *,
     kind: NoticeKind,
@@ -858,6 +894,7 @@ def send_notification_email(
     runner: CommandRunner | None = None,
     now: datetime | None = None,
     before_execute: Callable[[], bool] | None = None,
+    on_auth_expired: Callable[[], None] | None = None,
 ) -> bool:
     """Send one fixed notice via the shared Docker runner."""
     try:
@@ -893,12 +930,15 @@ def send_notification_email(
     except Exception:
         return False
 
+    send_name, _, _ = _NOTICE_TEMPLATE[kind]
     if result.stage != "execute" or result.status != "ok" or result.returncode != 0:
+        _notify_if_auth_expired(result, send_name, on_auth_expired)
         return False
     if result.returncode in _TIMEOUT_EXIT_CODES:
         return False
     combined = f"{result.stdout}\n{result.stderr}"
     if _has_execute_failure_marker(result.stdout, result.stderr):
+        _notify_if_auth_expired(result, send_name, on_auth_expired)
         return False
     if _BROKER_PORT_IN_USE_MARKER in combined and _BROKER_PORT_IN_USE_SUFFIX in combined:
         return False
@@ -907,12 +947,15 @@ def send_notification_email(
     if not isinstance(payload, Mapping):
         return False
     if payload.get("finished") is not True or payload.get("status") != "success":
+        _notify_if_auth_expired(result, send_name, on_auth_expired)
         return False
     if payload.get("error"):
+        _notify_if_auth_expired(result, send_name, on_auth_expired)
         return False
     raw_data = payload.get("data")
     result_data = raw_data.get("resultData") if isinstance(raw_data, Mapping) else None
     if not isinstance(result_data, Mapping) or result_data.get("error"):
+        _notify_if_auth_expired(result, send_name, on_auth_expired)
         return False
     run_data = result_data.get("runData")
     if not isinstance(run_data, Mapping):
@@ -922,10 +965,11 @@ def send_notification_email(
             return False
         for run in runs:
             if not isinstance(run, Mapping) or run.get("executionStatus") != "success":
+                _notify_if_auth_expired(result, send_name, on_auth_expired)
                 return False
             if run.get("error"):
+                _notify_if_auth_expired(result, send_name, on_auth_expired)
                 return False
-    send_name, _, _ = _NOTICE_TEMPLATE[kind]
     if kind == "no_new_invoices":
         return (
             set(run_data) == {"Start", send_name}
