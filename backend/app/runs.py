@@ -39,7 +39,7 @@ from app.drafts import (
     drafts_collection,
 )
 from app.lineage import lineage_id
-from app.live_jobs import run_per_email, summary_sent, summary_workflow
+from app.live_jobs import run_per_email, summary_reconnect, summary_sent, summary_workflow
 from app.live_ledger import LiveLedger, ledger_collection
 from app.live_runner import (
     LIVE_LOCK_WAIT_SECONDS,
@@ -382,17 +382,24 @@ def _run_sheets_per_email(
     consent_holds = guard()
 
     sent = False
+    summary_reconnect_app: Literal["gmail"] | None = None
     if result.found and has_time(required_ms):
         # The rows are already recorded, so a failed summary can never write again.
         try:
             summary = summary_workflow(prepared, lineage=lineage, result=result)
             # Inside the lock the lock wait is already spent; the run itself must still fit.
             docker_ms = 1000 * max_live_duration_seconds(setup.timeout_seconds)
-            sent = summary_sent(summary, execute(summary, lambda: has_time(docker_ms)))
+            docker = execute(summary, lambda: has_time(docker_ms))
+            sent = summary_sent(summary, docker)
+            if not sent:
+                summary_reconnect_app = summary_reconnect(summary, docker)
         except Exception:
             logger.warning("Summary email could not be confirmed: run_id=%s", run_id)
-    if result.reconnect:
-        app = result.reconnect
+    reconnect_app = result.reconnect or summary_reconnect_app
+    apps_to_mark = list(dict.fromkeys(
+        app for app in (result.reconnect, summary_reconnect_app) if app is not None
+    ))
+    for app in apps_to_mark:
         try:
             mark_reconnect(
                 app, container=setup.container,
@@ -419,7 +426,7 @@ def _run_sheets_per_email(
         held=[HeldEmail(sender=e.sender, subject=e.subject) for e in result.held],
         not_done=result.not_done,
         summary_sent=sent,
-        reconnect_app=result.reconnect,
+        reconnect_app=reconnect_app,
     )
 
 

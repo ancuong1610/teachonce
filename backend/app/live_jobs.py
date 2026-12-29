@@ -269,6 +269,18 @@ def summary_sent(job: Mapping[str, Any], docker: DockerExecutionResult) -> bool:
     return read is not None and read[1] and send in read[0] and _node_succeeded(read[0], send)
 
 
+def summary_reconnect(
+    job: Mapping[str, Any], docker: DockerExecutionResult,
+) -> Literal["gmail"] | None:
+    """Return 'gmail' only when the summary Send node reports expired auth."""
+    read = _run_data(docker)
+    if read is None:
+        return None
+    send = job["nodes"][-1]["name"]
+    errors = _node_error_objects(read[0], send)
+    return "gmail" if _classify_structured_errors(errors) == "auth_expired" else None
+
+
 def _header(item: Mapping[str, Any], name: str) -> str:
     value = item.get(name, item.get(name.lower()))
     if isinstance(value, Mapping):
