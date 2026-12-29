@@ -150,6 +150,7 @@ class RunOutcome(ProviderStrictModel):
     held: list[HeldEmail] | None = None  # set only by the one-email-at-a-time path
     not_done: int = 0
     summary_sent: bool = False
+    reconnect_app: Literal["gmail", "sheets"] | None = None
 
 
 @dataclass(frozen=True)
@@ -418,6 +419,7 @@ def _run_sheets_per_email(
         held=[HeldEmail(sender=e.sender, subject=e.subject) for e in result.held],
         not_done=result.not_done,
         summary_sent=sent,
+        reconnect_app=result.reconnect,
     )
 
 
@@ -509,6 +511,8 @@ def _serialize_run(run: dict) -> dict:
     failure_email = run.get("failureEmail")
     if failure_email in ("sent", "not_sent"):
         payload["failureEmail"] = failure_email
+    reconnect_app = run.get("reconnectApp")
+    payload["reconnectApp"] = reconnect_app if reconnect_app in ("gmail", "sheets") else None
     return payload
 
 
@@ -752,6 +756,7 @@ def _finish_run(
     counts: RunCounts,
     verified_connections: dict | None = None,
     per_email: dict | None = None,
+    reconnect_app: Literal["gmail", "sheets"] | None = None,
 ) -> bool:
     # A worker may still be writing after the deadline, so only a proved terminal
     # outcome recorded before expiry can release the lease.
@@ -764,6 +769,7 @@ def _finish_run(
             "errorCode": error_code,
             "leaseHeld": error_code == "run_outcome_unknown",
             "verifiedConnections": verified_connections or {},
+            **({"reconnectApp": reconnect_app} if reconnect_app is not None else {}),
             **(per_email or {}),
         }},
         return_document=ReturnDocument.AFTER,
@@ -861,6 +867,7 @@ def _execute_run(
         finished = _finish_run(
             collection, run_id, error_code=error_code, counts=outcome.counts,
             verified_connections=verified,
+            reconnect_app=outcome.reconnect_app,
             per_email=None if outcome.held is None else {
                 "held": [email.model_dump() for email in outcome.held], "notDone": outcome.not_done,
                 **({"summaryEmail": "sent" if outcome.summary_sent else "not_sent"}
