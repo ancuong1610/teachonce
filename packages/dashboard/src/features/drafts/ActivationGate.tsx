@@ -54,7 +54,7 @@ export function ActivationGate({
   const latest = useRef(0);
   const sectionRef = useRef<HTMLElement>(null);
   const viewRef = useRef<View>({ kind: "loading" });
-  const refusedRef = useRef<{ code: string; app: string | null } | null>(null);
+  const refusedRef = useRef<{ code: string; app: string | null; missing?: boolean } | null>(null);
 
   const load = useCallback(async (fromFocus = false) => {
     const call = ++latest.current;
@@ -68,14 +68,13 @@ export function ActivationGate({
 
       const ref = refusedRef.current;
       if (ref?.code === "connection_needed") {
-        const missingBefore =
-          prevView.kind === "stuck" ||
-          (prevView.kind === "ready" && !isAccountNamed(prevView.data.summary, ref.app));
         const namedNow = isAccountNamed(data.summary, ref.app);
+        /* Remembered, so a re-check in between cannot lose that it was missing. */
+        if (!namedNow || prevView.kind === "stuck") ref.missing = true;
         const isByHand = data.summary.accounts.some(
           (a) => a.app === ref.app && a.account === null,
         );
-        if (fromFocus && missingBefore && namedNow) {
+        if (fromFocus && ref.missing && namedNow) {
           refusedRef.current = null;
           setMessage(null);
           setConnectApp(null);
@@ -258,7 +257,7 @@ export function ActivationGate({
           )}
           {view.kind === "stuck" && (
             <>
-              {view.text !== message && problem(view.text)}
+              {view.text !== message && !connectApp && problem(view.text)}
               <div className={styles.actions}>
                 {view.connect && (
                   <Button
@@ -272,7 +271,7 @@ export function ActivationGate({
                     Open Apps
                   </Button>
                 )}
-                <Button type="button" variant="secondary" size="md" onClick={() => void load(false)}>
+                <Button type="button" variant="secondary" size="md" onClick={() => void load(true)}>
                   Check again
                 </Button>
               </div>

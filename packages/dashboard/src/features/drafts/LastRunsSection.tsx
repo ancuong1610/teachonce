@@ -78,13 +78,17 @@ export function LastRunsSection({
   const [error, setError] = useState<string | null>(null);
   const currentDraftRef = useRef(draftId);
   currentDraftRef.current = draftId;
+  const latestRef = useRef(0);
+  /* Re-renders on every poll, so a failing server cannot keep the poll alive. */
+  const [, setPolls] = useState(0);
 
   const load = useCallback(async (quiet = false) => {
     const id = draftId;
+    const call = ++latestRef.current;
     if (!quiet) setError(null);
     try {
       const data = await listDraftRuns(id, MAX_RUNS);
-      if (currentDraftRef.current !== id) return;
+      if (currentDraftRef.current !== id || call !== latestRef.current) return;
       const list = Array.isArray(data) ? data.slice(0, MAX_RUNS) : [];
       setRuns(list);
       setError(null);
@@ -94,7 +98,7 @@ export function LastRunsSection({
       onNeedsReview?.(review);
       setView("ready");
     } catch (e) {
-      if (currentDraftRef.current !== id) return;
+      if (currentDraftRef.current !== id || call !== latestRef.current) return;
       if (e instanceof ApiError && e.kind === "http" && e.status === 404) {
         setView("hidden");
         return;
@@ -128,6 +132,7 @@ export function LastRunsSection({
     Date.now() - finishedMs < NO_NEW_EMAIL_MAX_AGE_MS;
 
   const pollQuietly = useCallback(() => {
+    setPolls((n) => n + 1);
     void load(true);
   }, [load]);
 
