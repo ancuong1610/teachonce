@@ -518,6 +518,9 @@ def _serialize_run(run: dict) -> dict:
     failure_email = run.get("failureEmail")
     if failure_email in ("sent", "not_sent"):
         payload["failureEmail"] = failure_email
+    completion_notice = run.get("noNewInvoicesEmail")
+    if completion_notice in ("attempted", "sent"):
+        payload["noNewInvoicesEmail"] = completion_notice
     reconnect_app = run.get("reconnectApp")
     payload["reconnectApp"] = reconnect_app if reconnect_app in ("gmail", "sheets") else None
     return payload

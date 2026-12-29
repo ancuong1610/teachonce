@@ -28,3 +28,14 @@ For per-email Google Sheets runs, `app.live_jobs.run_per_email` classifies expir
 - Callback and DB failures are logged generically and never change the `bool`/sent semantics or trigger retries.
 - Fixed notices finish after the run becomes terminal, so `reconnectApp` can change from `null` to `"gmail"` on a later read. The first terminal receipt is not final for this field; refresh it and current connection status when the user returns to the screen.
 - Run detail and history GET responses use `Cache-Control: no-store`; this prevents caching stale/private receipts but does not itself schedule UI refreshes.
+
+## Fixed completion-notice receipt (#98)
+
+Run detail/history also expose optional `noNewInvoicesEmail` when its stored
+value is `"attempted"` or `"sent"`. Legacy records and unknown values omit it.
+`"sent"` means the existing executor confirmed the fixed notice succeeded.
+`"attempted"` records the durable claim only: a later guard may have prevented
+execution, or delivery may be unconfirmed. It must not be shown as confirmed
+delivery, definite non-delivery, or permission to retry. The claim still prevents
+automatic duplicate attempts. Run status, counts, errors and leases are unchanged.
+Like `reconnectApp`, this field may update after the first terminal read.
