@@ -11,7 +11,7 @@ from threading import Thread
 from typing import Annotated, Any, Callable, Literal, Protocol
 from uuid import uuid4
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from pydantic import Field
@@ -39,7 +39,7 @@ from app.drafts import (
     drafts_collection,
 )
 from app.lineage import lineage_id
-from app.live_jobs import run_per_email, summary_sent, summary_workflow
+from app.live_jobs import run_per_email, summary_reconnect, summary_sent, summary_workflow
 from app.live_ledger import LiveLedger, ledger_collection
 from app.live_runner import (
     LIVE_LOCK_WAIT_SECONDS,
@@ -150,6 +150,7 @@ class RunOutcome(ProviderStrictModel):
     held: list[HeldEmail] | None = None  # set only by the one-email-at-a-time path
     not_done: int = 0
     summary_sent: bool = False
+    reconnect_app: Literal["gmail", "sheets"] | None = None
 
 
 @dataclass(frozen=True)
@@ -381,17 +382,24 @@ def _run_sheets_per_email(
     consent_holds = guard()
 
     sent = False
+    summary_reconnect_app: Literal["gmail"] | None = None
     if result.found and has_time(required_ms):
         # The rows are already recorded, so a failed summary can never write again.
         try:
             summary = summary_workflow(prepared, lineage=lineage, result=result)
             # Inside the lock the lock wait is already spent; the run itself must still fit.
             docker_ms = 1000 * max_live_duration_seconds(setup.timeout_seconds)
-            sent = summary_sent(summary, execute(summary, lambda: has_time(docker_ms)))
+            docker = execute(summary, lambda: has_time(docker_ms))
+            sent = summary_sent(summary, docker)
+            if not sent:
+                summary_reconnect_app = summary_reconnect(summary, docker)
         except Exception:
             logger.warning("Summary email could not be confirmed: run_id=%s", run_id)
-    if result.reconnect:
-        app = result.reconnect
+    reconnect_app = result.reconnect or summary_reconnect_app
+    apps_to_mark = list(dict.fromkeys(
+        app for app in (result.reconnect, summary_reconnect_app) if app is not None
+    ))
+    for app in apps_to_mark:
         try:
             mark_reconnect(
                 app, container=setup.container,
@@ -418,6 +426,7 @@ def _run_sheets_per_email(
         held=[HeldEmail(sender=e.sender, subject=e.subject) for e in result.held],
         not_done=result.not_done,
         summary_sent=sent,
+        reconnect_app=reconnect_app,
     )
 
 
@@ -509,6 +518,8 @@ def _serialize_run(run: dict) -> dict:
     failure_email = run.get("failureEmail")
     if failure_email in ("sent", "not_sent"):
         payload["failureEmail"] = failure_email
+    reconnect_app = run.get("reconnectApp")
+    payload["reconnectApp"] = reconnect_app if reconnect_app in ("gmail", "sheets") else None
     return payload
 
 
@@ -568,6 +579,38 @@ def _sheets_late_guard(
             return False
 
     return check
+
+
+def _notice_reconnect_callback(
+    collection,
+    run_id: str,
+    setup: LiveRunSettings,
+) -> Callable[[], None]:
+    """Mark matching Gmail binding and backfill reconnectApp on auth expiry."""
+    def _record() -> None:
+        try:
+            mark_reconnect(
+                "gmail",
+                container=setup.container,
+                credential_id=setup.gmail_credential_id,
+            )
+        except Exception:
+            logger.warning("Notice reconnect mark failed: run_id=%s", run_id)
+        try:
+            collection.update_one(
+                {
+                    "_id": run_id,
+                    "$or": [
+                        {"reconnectApp": {"$exists": False}},
+                        {"reconnectApp": None},
+                    ],
+                },
+                {"$set": {"reconnectApp": "gmail"}},
+            )
+        except Exception:
+            logger.warning("Notice reconnect receipt update failed: run_id=%s", run_id)
+
+    return _record
 
 
 def _maybe_send_failure_email(
@@ -643,6 +686,7 @@ def _maybe_send_failure_email(
         }
         if before_execute is not None:
             kwargs["before_execute"] = before_execute
+        kwargs["on_auth_expired"] = _notice_reconnect_callback(collection, run_id, setup)
         sent = send_failure_email(**kwargs)
         if sent:
             collection.update_one({"_id": run_id}, {"$set": {"failureEmail": "sent"}})
@@ -704,6 +748,7 @@ def _maybe_send_no_new_invoices_email(
         }
         if before_execute is not None:
             kwargs["before_execute"] = before_execute
+        kwargs["on_auth_expired"] = _notice_reconnect_callback(collection, run_id, setup)
         if send_no_new_invoices_email(**kwargs):
             collection.update_one({"_id": run_id}, {"$set": {"noNewInvoicesEmail": "sent"}})
     except Exception:
@@ -752,6 +797,7 @@ def _finish_run(
     counts: RunCounts,
     verified_connections: dict | None = None,
     per_email: dict | None = None,
+    reconnect_app: Literal["gmail", "sheets"] | None = None,
 ) -> bool:
     # A worker may still be writing after the deadline, so only a proved terminal
     # outcome recorded before expiry can release the lease.
@@ -764,6 +810,7 @@ def _finish_run(
             "errorCode": error_code,
             "leaseHeld": error_code == "run_outcome_unknown",
             "verifiedConnections": verified_connections or {},
+            **({"reconnectApp": reconnect_app} if reconnect_app is not None else {}),
             **(per_email or {}),
         }},
         return_document=ReturnDocument.AFTER,
@@ -861,6 +908,7 @@ def _execute_run(
         finished = _finish_run(
             collection, run_id, error_code=error_code, counts=outcome.counts,
             verified_connections=verified,
+            reconnect_app=outcome.reconnect_app,
             per_email=None if outcome.held is None else {
                 "held": [email.model_dump() for email in outcome.held], "notDone": outcome.not_done,
                 **({"summaryEmail": "sent" if outcome.summary_sent else "not_sent"}
@@ -997,8 +1045,9 @@ def start_run(draft_id: str, body: StartRunRequest, background_tasks: Background
 
 
 @router.get("/runs/{run_id}")
-def get_run(run_id: str):
+def get_run(run_id: str, response: Response):
     _validate_id(run_id, "run")
+    response.headers["Cache-Control"] = "no-store"
     try:
         collection = runs_collection()
         run = collection.find_one({"_id": run_id})
@@ -1054,8 +1103,9 @@ def acknowledge_run(run_id: str):
 
 
 @router.get("/drafts/{draft_id}/runs")
-def list_runs(draft_id: str, limit: Annotated[int, Query(ge=1, le=100)] = 10):
+def list_runs(draft_id: str, response: Response, limit: Annotated[int, Query(ge=1, le=100)] = 10):
     _validate_id(draft_id, "draft")
+    response.headers["Cache-Control"] = "no-store"
     drafts = drafts_collection()
     draft = _get_draft_or_404(drafts, draft_id)
     try:
