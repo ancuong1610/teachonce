@@ -54,7 +54,7 @@ const question: Spec<api.DraftQuestion> = {
   suggestedAnswer: any, currentAnswer: any,
 };
 const trial: Spec<api.TrialResult> = {
-  status: str,
+  status: oneOf("succeeded", "failed"),
   finishedAt: optional(nullable((v) => str(v) || num(v))),
   steps: listOf((v) => (matches<api.TrialStep>(v, {
     id: str, status: oneOf("succeeded", "failed", "skipped"), summary: str,
@@ -75,7 +75,7 @@ const draft: Spec<api.Draft> = {
 const listItem: Spec<api.DraftListItem> = {
   draftId: str, revision: num, status: oneOf(...STATUSES), goal: str, steps: listOf(stepOk),
   replacesDraftId: optional(nullable(str)),
-  trialResult: optional(nullable((v) => (matches<{ status: string }>(v, { status: str }), true))),
+  trialResult: optional(nullable((v) => (matches<{ status: string }>(v, { status: oneOf("succeeded", "failed") }), true))),
   createdAt: optional(nullable(str)),
 };
 const statusOnly: Spec<api.DraftStatusResponse> = { draftId: str, revision: num, status: oneOf(...STATUSES) };
@@ -200,6 +200,9 @@ describe.skipIf(!SERVER)("UI and backend contract", () => {
     const tested = await settled(id);
     matches<api.Draft>(tested, draft);
     expect(tested.trialResult?.steps.length).toBeGreaterThan(0);
+    /* The screen offers Approve on exactly this, and the turn-on card on "sheets". */
+    expect(tested.trialResult?.status).toBe("succeeded");
+    expect(tested.steps.map((s) => s.app)).toContain("sheets");
 
     const approved = await api.decide(id, tested.revision, "approve");
     matches<api.Draft>(approved, draft);
@@ -298,6 +301,7 @@ describe.skipIf(!SERVER)("UI and backend contract", () => {
     const done = await finished(runId);
     matches<runs.RunRecord>(done, run, RUN_UNREAD);
     expect(done.needsReview).toBe(true);
+    expect(done.error?.code).toBe("run_outcome_unknown");
     expect(done.held).toHaveLength(1);
     expect([done.notDone, done.summaryEmail]).toEqual([1, "not_sent"]);
 
@@ -342,7 +346,9 @@ describe.skipIf(!SERVER)("UI and backend contract", () => {
     const ready = await settled(draftId);
     matches<api.Preview>(await api.getPreview(draftId, ready.revision), {
       emailCount: num,
-      email: nullable((v) => !Array.isArray(v) && typeof v === "object" && Object.values(v as object).every(str)),
+      /* The names previewModel.ts looks up. */
+      email: nullable((v) => (matches<Record<"From" | "Subject" | "internalDate" | "snippet", string>>(
+        v, { From: str, Subject: str, internalDate: str, snippet: str }), true)),
       columns: nullable(listOf((c) => (matches<NonNullable<api.Preview["columns"]>[number]>(
         c, { name: str, source: nullable(str), value: str }), true))),
     });
@@ -373,6 +379,36 @@ describe.skipIf(!SERVER)("UI and backend contract", () => {
     const needed = await refusal(runs.getActivation(draftId, revision));
     expect([needed.status, needed.code, needed.app]).toEqual([409, "connection_needed", "sheets"]);
     expect(refusalText(needed.code, needed.app)).toContain("Google Sheets");
+  });
+
+  it("reports a failed test run so it can be tried again", async () => {
+    await setup({ trialFails: true });
+    const { draftId } = await api.createDraft(await upload());
+    const asked = await settled(draftId);
+    await api.sendAnswers(draftId, asked.revision, [{ questionId: "q_duplicates", value: "Skip duplicates" }]);
+    const ready = await settled(draftId);
+    await api.startTrial(draftId, ready.revision);
+    const failed = await settled(draftId);
+    matches<api.Draft>(failed, draft);
+    expect([failed.status, failed.canRetryTrial]).toEqual(["failed", true]);
+    expect(failed.error?.code).toEqual(expect.any(String));
+  });
+
+  it("replaces an approved workflow with an approved change", async () => {
+    await setup({});
+    const old = await approvedDraft();
+    const change = await api.requestChange(old.draftId, old.revision, "Also keep the received date.");
+    const asked = await settled(change.draftId);
+    await api.sendAnswers(change.draftId, asked.revision, [
+      { questionId: "q_columns", value: ["From", "Subject"] },
+    ]);
+    const ready = await settled(change.draftId);
+    await api.startTrial(change.draftId, ready.revision);
+    const tested = await settled(change.draftId);
+    matches<api.Draft>(await api.decide(change.draftId, tested.revision, "approve"), draft);
+    const replaced = await api.getDraft(old.draftId);
+    matches<api.Draft>(replaced, draft);
+    expect([replaced.status, replaced.replacedByDraftId]).toEqual(["replaced", change.draftId]);
   });
 
   /* Node does not enforce CORS, a browser does: ask what the browser would ask. */

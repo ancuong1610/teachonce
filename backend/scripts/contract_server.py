@@ -49,7 +49,7 @@ OUTCOMES = {
         "not_done": 1, "summary_sent": False,
     },
 }
-current = {"outcome": "ok", "outdated": None, "preview": None}
+current = {"outcome": "ok", "outdated": None, "preview": None, "trialFails": False}
 
 
 def _never(*_a, **_k):
@@ -78,12 +78,28 @@ def _preview(_self, _state):
         status="succeeded" if ok else "failed",
         error_category=None if ok else "auth_expired",
         email_count=1,
-        email={"from": "billing@example.test", "subject": "Invoice 1"},
-        columns=[{"name": "Amount", "source": "subject", "value": "12.00"}],
+        email={"From": "billing@example.test", "Subject": "Invoice 1",
+               "internalDate": "1700000000000", "snippet": "Total 12.00"},
+        columns=[{"name": "Amount", "source": "snippet", "value": "12.00"}],
     )
 
 
 draft_provider.SimulatedDraftProvider.preview_trial = _preview
+# The server runs with Google Sheets, so the invented steps must say so too.
+draft_provider._SIMULATED_STEPS[:] = [
+    s.model_copy(update={"app": "sheets"}) if s.app == "excel" else s
+    for s in draft_provider._SIMULATED_STEPS
+]
+_run_trial = draft_provider.SimulatedDraftProvider.run_trial
+
+
+def _trial(self, state, **kwargs):
+    if current["trialFails"]:
+        raise RuntimeError("invented failure")
+    return _run_trial(self, state, **kwargs)
+
+
+draft_provider.SimulatedDraftProvider.run_trial = _trial
 runs.extract_confirmed_send_to = lambda *_: "owner@example.test"
 runs._maybe_send_failure_email = lambda *_a, **_k: None
 runs.get_run_runner = lambda _setup: (lambda **_k: runs.RunOutcome(**OUTCOMES[current["outcome"]]))
@@ -95,6 +111,7 @@ def setup(body: dict):
     current["outcome"] = body.get("outcome", "ok")
     current["outdated"] = body.get("outdated")
     current["preview"] = body.get("preview")
+    current["trialFails"] = bool(body.get("trialFails"))
     LIVE["live_run_sheet_name"] = body.get("sheet", "Invoices")
     for key, value in LIVE.items():
         setattr(settings, key, value if body.get("live") else type(value)())

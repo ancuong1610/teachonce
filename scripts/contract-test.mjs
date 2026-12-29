@@ -50,7 +50,7 @@ function stop() {
   }
   rmSync(cwd, { recursive: true, force: true });
 }
-for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => { stop(); process.exit(1); });
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => { stop(); process.exit(1); });
 server.on("error", (e) => console.error(`could not start uv: ${e.message}`));
 
 let code = 1;
