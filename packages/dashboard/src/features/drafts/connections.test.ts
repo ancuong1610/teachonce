@@ -6,6 +6,7 @@ import {
   actionsFor,
   appMark,
   isSafeAuthorizeUrl,
+  needsSignIn,
   returnMessage,
 } from "./connections";
 import { removeConnection, startConnection, type ConnectionEntry } from "./runsApi";
@@ -54,6 +55,19 @@ describe("account buttons", () => {
     const manual = gmail({ grantStatus: "not_connected", status: "connected" });
     expect(appMark(manual)).toBe("connected");
     expect(accountNote(manual)).toMatch(/set up by hand/);
+  });
+
+  it("finds used apps that need sign-in again", () => {
+    const expiredGmail = gmail({ grantStatus: "reconnect", status: "not_connected" });
+    const expiredSheets = gmail({ app: "sheets", grantStatus: "reconnect" });
+    const grantedGmail = gmail({ grantStatus: "granted", status: "connected" });
+
+    expect(needsSignIn([expiredGmail], ["gmail"])).toEqual(["gmail"]);
+    expect(needsSignIn([expiredGmail, expiredSheets], ["gmail"])).toEqual(["gmail"]);
+    expect(needsSignIn([expiredSheets], ["gmail"])).toEqual([]);
+    expect(needsSignIn([grantedGmail], ["gmail"])).toEqual([]);
+    expect(needsSignIn([], ["gmail"])).toEqual([]);
+    expect(needsSignIn([expiredGmail], [])).toEqual([]);
   });
 
   it("suggests the same account for the other app", () => {
