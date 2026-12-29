@@ -102,9 +102,13 @@ export function AppsPanel() {
   }, [open, view, picked, confirming, busy]);
 
   useEffect(() => {
-    const openIt = () => {
+    const openIt = (event: Event) => {
+      const detail = (event as CustomEvent<unknown>).detail;
+      const app: ConnectionApp | null = detail === "gmail" || detail === "sheets" ? detail : null;
       setNotice(null);
-      setPicked(null);
+      setPicked(app);
+      setConfirming(null);
+      setActionError(null);
       setOpen(true);
     };
     window.addEventListener("teachonce:open-apps", openIt);

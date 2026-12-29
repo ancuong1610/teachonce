@@ -33,6 +33,7 @@ import {
   type FormValues,
 } from "./QuestionsForm";
 import { PreviewSection } from "./PreviewSection";
+import { ReconnectAsk } from "./ReconnectAsk";
 import { RunItSection } from "./RunItSection";
 import type { RunRecord } from "./runsApi";
 import { ScheduleSection } from "./ScheduleSection";
@@ -599,6 +600,13 @@ export function DraftScreen() {
           {/* Once this one is approved, the linked draft is no longer the current one. */}
           {draft.status === "approved" ? "View the previous version" : "Back to your current workflow"}
         </Link>
+      )}
+      {draft.status !== "replaced" && draft.status !== "rejected" && (
+        <ReconnectAsk
+          key={draft.draftId}
+          apps={draft.steps.flatMap((s) => (s.app ? [s.app] : []))}
+          refreshKey={`${runsRefreshKey}:${activeRunId}`}
+        />
       )}
 
       {draft.status === "drafting" && on(0) && (

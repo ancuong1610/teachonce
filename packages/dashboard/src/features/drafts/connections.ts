@@ -43,6 +43,11 @@ export function appMark({ app, status, grantStatus }: ConnectionEntry): AppMark 
   return status === "not_connected" ? "not_connected" : "connected";
 }
 
+/* Apps this workflow uses whose Google sign-in has ended. */
+export function needsSignIn(list: ConnectionEntry[], used: string[]): ConnectionApp[] {
+  return list.filter((c) => used.includes(c.app) && appMark(c) === "signin").map((c) => c.app);
+}
+
 /* The one line in an app's details, about what runs have shown. */
 export function accountNote(conn: ConnectionEntry): string {
   const { app, status, grantStatus } = conn;
