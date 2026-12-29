@@ -50,7 +50,7 @@ const stepOk: Check = (v) => (matches<api.DraftStep>(v, step), true);
 const question: Spec<api.DraftQuestion> = {
   id: str, text: str, reason: str,
   answerType: oneOf("text", "number", "boolean", "single_select", "multi_select", "connection"),
-  options: optional(nullable(listOf(any))), required: optional(bool),
+  options: optional(nullable(listOf((v) => str(v) || num(v) || bool(v)))), required: optional(bool),
   suggestedAnswer: any, currentAnswer: any,
 };
 const trial: Spec<api.TrialResult> = {
@@ -67,7 +67,7 @@ const draft: Spec<api.Draft> = {
   steps: listOf(stepOk),
   questions: listOf((v) => (matches<api.DraftQuestion>(v, question), true)),
   trialResult: nullable((v) => (matches<api.TrialResult>(v, trial), true)),
-  error: nullable((v) => str((v as { code: unknown }).code) && str((v as { message: unknown }).message)),
+  error: nullable((v) => (matches<NonNullable<api.Draft["error"]>>(v, { code: str, message: str }), true)),
   canRetryTrial: optional(bool),
   replacesDraftId: optional(nullable(str)),
   replacedByDraftId: optional(nullable(str)),
@@ -75,7 +75,7 @@ const draft: Spec<api.Draft> = {
 const listItem: Spec<api.DraftListItem> = {
   draftId: str, revision: num, status: oneOf(...STATUSES), goal: str, steps: listOf(stepOk),
   replacesDraftId: optional(nullable(str)),
-  trialResult: optional(nullable((v) => str((v as { status: unknown }).status))),
+  trialResult: optional(nullable((v) => (matches<{ status: string }>(v, { status: str }), true))),
   createdAt: optional(nullable(str)),
 };
 const statusOnly: Spec<api.DraftStatusResponse> = { draftId: str, revision: num, status: oneOf(...STATUSES) };
@@ -85,7 +85,8 @@ const run: Spec<runs.RunRecord> = {
   counts: nullable((v) => (matches<runs.RunCounts>(v, { found: num, written: num, skipped: num }), true)),
   error: nullable((v) => (matches<runs.RunError>(v, { code: str, message: str }), true)),
   needsReview: optional(bool),
-  held: optional(listOf((v) => str((v as { sender: unknown }).sender) && str((v as { subject: unknown }).subject))),
+  held: optional(listOf((v) => (matches<NonNullable<runs.RunRecord["held"]>[number]>(
+    v, { sender: str, subject: str }), true))),
   notDone: optional(num),
   summaryEmail: optional(oneOf("sent", "not_sent")),
 };
@@ -103,10 +104,12 @@ async function refusal(request: Promise<unknown>): Promise<api.ApiError> {
   expect(error, "expected the backend to refuse").toBeInstanceOf(api.ApiError);
   return error as api.ApiError;
 }
-const setup = (world: object) =>
-  fetch(`${SERVER}/__contract__/setup`, {
+async function setup(world: object) {
+  const res = await fetch(`${SERVER}/__contract__/setup`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(world),
   });
+  if (!res.ok) throw new Error(`setup failed: ${res.status}`);
+}
 
 /* A sent recording, built and uploaded the way the extension does it. */
 async function upload(allowedForAI = true): Promise<string> {
@@ -243,7 +246,8 @@ describe.skipIf(!SERVER)("UI and backend contract", () => {
       activated: bool, liveEnabled: bool, snapshotToken: str,
       summary: (v) => {
         matches<runs.ActivationSummary["summary"]>(v, {
-          accounts: listOf((a) => oneOf("gmail", "sheets")((a as { app: unknown }).app)),
+          accounts: listOf((a) => (matches<runs.ActivationSummary["summary"]["accounts"][number]>(
+            a, { app: oneOf("gmail", "sheets"), account: nullable(str) }), true)),
           target: (t) => {
             matches<runs.ActivationSummary["summary"]["target"]>(
               t, { sheetName: str, url: str, title: nullable(str) }, ["app", "spreadsheetId"]);
@@ -338,7 +342,7 @@ describe.skipIf(!SERVER)("UI and backend contract", () => {
     const ready = await settled(draftId);
     matches<api.Preview>(await api.getPreview(draftId, ready.revision), {
       emailCount: num,
-      email: nullable((v) => Object.values(v as object).every(str)),
+      email: nullable((v) => !Array.isArray(v) && typeof v === "object" && Object.values(v as object).every(str)),
       columns: nullable(listOf((c) => (matches<NonNullable<api.Preview["columns"]>[number]>(
         c, { name: str, source: nullable(str), value: str }), true))),
     });

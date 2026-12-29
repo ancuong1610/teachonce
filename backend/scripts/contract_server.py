@@ -7,6 +7,7 @@ so no .env file is picked up.
 """
 
 import os
+import subprocess
 import sys
 from types import SimpleNamespace
 
@@ -19,8 +20,6 @@ PORT = int(sys.argv[1])
 DASHBOARD_ORIGIN = "http://localhost:5173"
 STORE = mongomock.MongoClient()
 
-for name in [n for n in os.environ if n.startswith("TEACHONCE_")]:
-    del os.environ[name]
 os.environ.update(
     TEACHONCE_DRAFT_PROVIDER="simulated",
     TEACHONCE_SPREADSHEET="sheets",
@@ -32,6 +31,7 @@ pymongo.MongoClient = lambda *_a, **_k: STORE  # before the app imports it
 from app import draft_provider, runs  # noqa: E402
 from app.core.config import settings  # noqa: E402
 from app.main import app  # noqa: E402
+from app.trial_runner import PreviewResult  # noqa: E402
 
 LIVE = {
     "live_run_enabled": True,
@@ -63,7 +63,8 @@ def _restore(_drafting, _state):
     return SimpleNamespace(workflow_draft=SimpleNamespace(steps=steps))
 
 
-runs.execute_workflow_in_container = _never
+# Every way into n8n or Docker is a child process: none may start.
+subprocess.Popen = _never
 runs._import_drafting = lambda: None
 runs.restore_ai_draft = _restore
 runs._outdated_reason = lambda _: current["outdated"]
@@ -73,7 +74,7 @@ def _preview(_self, _state):
     if current["preview"] is None:
         raise draft_provider.PreviewUnavailableError()
     ok = current["preview"] == "ok"
-    return SimpleNamespace(
+    return PreviewResult(
         status="succeeded" if ok else "failed",
         error_category=None if ok else "auth_expired",
         email_count=1,

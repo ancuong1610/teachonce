@@ -29,14 +29,34 @@ const server = spawn(
     cwd,
     stdio: "inherit",
     detached: true,
-    env: { ...process.env, PYTHONPATH: [join(root, "backend"), join(root, "ai/src")].join(delimiter) },
+    // Only what uv needs: no setting from the caller's shell reaches the app.
+    env: {
+      ...Object.fromEntries(Object.entries(process.env).filter(([k]) =>
+        /^(PATH|HOME|TMPDIR|TEMP|TMP|SYSTEMROOT|APPDATA|LOCALAPPDATA|USERPROFILE|UV_.*|XDG_.*)$/i.test(k))),
+      PYTHONPATH: [join(root, "backend"), join(root, "ai/src")].join(delimiter),
+    },
   },
 );
+
+// uv starts Python as a child: signal the whole group we created, once.
+let stopped = false;
+function stop() {
+  if (stopped) return;
+  stopped = true;
+  try {
+    if (server.pid) process.kill(-server.pid, "SIGTERM");
+  } catch {
+    /* Already gone. */
+  }
+  rmSync(cwd, { recursive: true, force: true });
+}
+for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => { stop(); process.exit(1); });
+server.on("error", (e) => console.error(`could not start uv: ${e.message}`));
 
 let code = 1;
 try {
   for (let i = 0; ; i++) {
-    if (server.exitCode !== null || i > 600) throw new Error("the contract server did not start");
+    if (!server.pid || server.exitCode !== null || i > 600) throw new Error("the contract server did not start");
     if (await fetch(url).then((r) => r.ok, () => false)) break;
     await new Promise((r) => setTimeout(r, 200));
   }
@@ -48,8 +68,6 @@ try {
     }).on("exit", (c) => resolve(c ?? 1));
   });
 } finally {
-  // uv starts Python as a child: stop the whole group we created.
-  if (server.exitCode === null) process.kill(-server.pid, "SIGTERM");
-  rmSync(cwd, { recursive: true, force: true });
+  stop();
 }
 process.exit(code);
