@@ -50,3 +50,7 @@ Design tokens, the `Icon` set and shared types (`WorkflowSpecification` mirrors
 - CSS Modules (`*.module.css`) per component, values from the shared `tokens.css`.
   No CSS framework, no UI library — see the repo `CLAUDE.md`.
 - Path aliases: `@/` → `src/`, `@teachonce/shared` → `../shared/src`.
+
+## Contract tests
+
+`npm run test:contract` (from the root, needs `uv`) starts the real backend app with in-memory storage and fake executors and runs this dashboard's API client against it. It does not open any screen. A plain `npm test` skips these tests.
