@@ -254,7 +254,13 @@ def _get_dependencies(drafting: Any, task: str) -> Any:
 
 def _to_backend_draft_result(ai_result: Any) -> DraftResult:
     steps = [
-        Step(id=step.id, label=step.label, effect=step.effect, app=step.app)
+        Step(
+            id=step.id,
+            label=step.label,
+            effect=step.effect,
+            app=step.app,
+            origin=getattr(step, "origin", None),
+        )
         for step in ai_result.steps
     ]
     questions = [
