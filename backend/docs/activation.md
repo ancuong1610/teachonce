@@ -36,8 +36,13 @@ sheet write succeeded.
 The summary contains `accounts: [{app, account}]`, a `target` with `app`,
 `spreadsheetId`, `sheetName`, `url` and nullable `title`, plus `effects`,
 `recipient` and nullable `labelName`. Effects are derived from the approved
-draft (`read`, `append`, `label`, `send`). A manually configured credential has
-`account: null`. This API does not fetch a sheet title or resolve a label ID to
+draft (`read`, `append`, `label`, `send`). A Gmail connection made in Apps is
+required before turn-on and before enabling a schedule; if the managed Gmail
+binding is missing, activation and schedule
+enable fail closed with `409 connection_needed` for `gmail` even if an env
+credential ID is set. A manually configured Sheets credential has
+`account: null` and remains permitted. This API does not fetch a sheet title or
+resolve a label ID to
 its name; the dashboard must not invent either. `activated` is true only when
 stored consent still matches the current context. `liveEnabled` reports the
 operator switch independently.

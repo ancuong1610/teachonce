@@ -106,8 +106,8 @@ def test_the_summary_needs_the_same_time_margin_as_a_job(owner, monkeypatch, lef
 
 def test_a_manual_credential_cannot_start_a_real_run(owner):  # noqa: F811
     client, _, history, bindings, _, factory, _ = owner
-    del bindings.rows[0]  # gmail now comes from the manual reference in the settings
     assert confirm(client, preview(client)["snapshotToken"]).status_code == 200
+    del bindings.rows[0]  # a previously activated workflow cannot fall back to manual Gmail
     response = client.post(BASE + "/runs", json={"revision": REVISION})
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "connection_needed"
