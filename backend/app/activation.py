@@ -69,7 +69,8 @@ def _context(draft: dict):
     for app in ("gmail", "sheets"):
         binding = collection.find_one({"_id": app})
         if binding is None:
-            reference = getattr(settings, f"live_run_{app}_credential_id").strip()
+            # A real run requires a verified Gmail identity from Apps; manual Sheets fallback remains permitted.
+            reference = "" if app == "gmail" else getattr(settings, f"live_run_{app}_credential_id").strip()
             account = None
             grant = {"n8nCredentialId": reference, "version": 0}
         else:
