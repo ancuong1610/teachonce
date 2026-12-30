@@ -8,6 +8,7 @@ from app.core.config import settings
 
 Effect = Literal["read", "write", "send"]
 AppName = Literal["gmail", "excel", "sheets"]
+StepOrigin = Literal["recorded", "added"]
 AnswerType = Literal["text", "number", "boolean", "single_select", "multi_select", "connection"]
 TrialStatus = Literal["succeeded", "failed"]
 TrialStepStatus = Literal["succeeded", "failed", "skipped"]
@@ -43,6 +44,7 @@ class Step(ProviderStrictModel):
     label: str = Field(min_length=1, max_length=300)
     effect: Effect
     app: AppName | None = None
+    origin: StepOrigin | None = None
 
 
 class Question(ProviderStrictModel):
