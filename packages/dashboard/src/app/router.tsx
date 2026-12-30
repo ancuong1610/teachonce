@@ -1,6 +1,7 @@
 import { createBrowserRouter, Navigate } from "react-router-dom";
 
 import { AppShell } from "./AppShell";
+import { CrashScreen } from "./CrashScreen";
 import { WorkflowLibraryScreen } from "@/features/library/WorkflowLibraryScreen";
 import { TestLabScreen } from "@/features/test-lab/TestLabScreen";
 import { DraftNewScreen } from "@/features/drafts/DraftNewScreen";
@@ -11,6 +12,7 @@ export const router = createBrowserRouter([
   {
     path: "/",
     element: <AppShell />,
+    errorElement: <CrashScreen />,
     children: [
       { index: true, element: <Navigate to="/library" replace /> },
       /* The library stays on the left; the chosen workflow opens beside it. */

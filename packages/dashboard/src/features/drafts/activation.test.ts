@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { effectLines, needsTurnOn, refusalText } from "./activation";
+import { byHandMessage, effectLines, isAccountNamed, needsTurnOn, refusalMessage, refusalText } from "./activation";
 import { activate, getActivation } from "./runsApi";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -46,5 +46,34 @@ describe("turning a workflow on", () => {
       ),
     );
     await expect(getActivation("d1", 2)).rejects.toMatchObject({ code: "connection_needed", app: "gmail" });
+  });
+
+  it("explains a by-hand Google account when connection is needed", () => {
+    const byHandSummary = {
+      accounts: [{ app: "gmail" as const, account: null }],
+      target: { sheetName: "Invoices", url: "", title: null },
+      effects: ["read" as const],
+      recipient: null,
+    };
+    const namedSummary = {
+      ...byHandSummary,
+      accounts: [{ app: "gmail" as const, account: "me@example.test" }],
+    };
+
+    expect(byHandMessage("gmail")).toBe(
+      "Nothing was run. Gmail was set up by hand, and a run needs you to sign in with Google here. Open Apps, connect Gmail, then turn this on again. If there is no Connect button, ask the person who set up TeachOnce.",
+    );
+    expect(refusalMessage("connection_needed", "gmail", byHandSummary)).toBe(byHandMessage("gmail"));
+    expect(refusalMessage("connection_needed", "gmail", namedSummary)).toBe(
+      refusalText("connection_needed", "gmail"),
+    );
+    expect(refusalMessage("connection_needed", "sheets", byHandSummary)).toBe(
+      refusalText("connection_needed", "sheets"),
+    );
+    expect(refusalMessage("draft_outdated", "gmail", byHandSummary)).toBe(
+      refusalText("draft_outdated", "gmail"),
+    );
+    expect(isAccountNamed(byHandSummary, "gmail")).toBe(false);
+    expect(isAccountNamed(namedSummary, "gmail")).toBe(true);
   });
 });

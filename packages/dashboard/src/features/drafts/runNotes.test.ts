@@ -22,4 +22,13 @@ describe("run notes", () => {
     const counts = { found: 5, written: 1, skipped: 4 };
     expect(skippedCount(run({ counts, held: [{ sender: "a", subject: "b" }], notDone: 2 }))).toBe(1);
   });
+
+  it("reports the no-new-invoices email status", () => {
+    expect(runNotes(run({ noNewInvoicesEmail: "sent" }))).toEqual([
+      "TeachOnce emailed you that there was nothing new.",
+    ]);
+    expect(runNotes(run({ noNewInvoicesEmail: "attempted" }))).toEqual([
+      "The email saying there was nothing new is not confirmed as sent.",
+    ]);
+  });
 });

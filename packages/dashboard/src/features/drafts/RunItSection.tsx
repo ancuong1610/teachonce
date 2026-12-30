@@ -8,6 +8,7 @@ import { needsTurnOn, refusalText } from "./activation";
 import { ApiError } from "./api";
 import { Spinner } from "./DraftPage";
 import styles from "./Drafts.module.css";
+import { runNotes, skippedCount } from "./runNotes";
 import { acknowledgeRun, getRun, startRun, type RunRecord } from "./runsApi";
 import { usePoll } from "./usePoll";
 
@@ -18,9 +19,11 @@ const RUN_SENTENCE_SHEETS =
 
 function formatCounts(run: RunRecord): string {
   if (!run.counts) return "Run finished.";
-  const { written, skipped } = run.counts;
+  if (run.counts.found === 0) return "Run finished: no new invoices.";
+  const { written } = run.counts;
   const emailWord = written === 1 ? "email" : "emails";
   const parts = [`${written} ${emailWord} added`];
+  const skipped = skippedCount(run);
   if (skipped > 0) parts.push(`${skipped} skipped`);
   return `Run finished: ${parts.join(", ")}.`;
 }
@@ -66,7 +69,11 @@ export function RunItSection({
   const [ackError, setAckError] = useState<string | null>(null);
   const [lostContact, setLostContact] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [resultNote, setResultNote] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+  const [resultNote, setResultNote] = useState<{
+    kind: "ok" | "error";
+    text: string;
+    notes?: string[];
+  } | null>(null);
 
   const busyRef = useRef(false);
   const ackBusyRef = useRef(false);
@@ -128,7 +135,7 @@ export function RunItSection({
       setRunning(false);
       setRunId(null);
       if (data.status === "succeeded") {
-        setResultNote({ kind: "ok", text: formatCounts(data) });
+        setResultNote({ kind: "ok", text: formatCounts(data), notes: runNotes(data) });
       } else if (data.error?.code === "run_outcome_unknown") {
         setReviewRun(data);
         setAckError(null);
@@ -306,7 +313,14 @@ export function RunItSection({
             className={resultNote.kind === "error" ? styles.problem : styles.note}
           >
             <Icon name={resultNote.kind === "error" ? "info" : "check-circle"} size={16} />
-            <span>{resultNote.text}</span>
+            <span className={styles.stepBody}>
+              <span>{resultNote.text}</span>
+              {resultNote.notes?.map((note) => (
+                <span key={note} className={styles.reason}>
+                  {note}
+                </span>
+              ))}
+            </span>
           </p>
         )}
         {effectiveReviewRun && (

@@ -263,7 +263,7 @@ function ChangeSection({ message, error, busy, onChange, onSubmit, inputRef }: C
           </div>
           <div className={styles.actions}>
             <Button type="submit" variant="secondary" size="lg" disabled={busy}>
-              Show me the change
+              {busy ? "Sending…" : "Show me the change"}
             </Button>
           </div>
         </form>
@@ -301,7 +301,12 @@ export function DraftScreen() {
   /* A tab the person opened; null follows the workflow. */
   const [picked, setPicked] = useState<number | null>(null);
   const changeInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const noticeRef = useRef<HTMLParagraphElement | null>(null);
   const checkedSwitchRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (notice) noticeRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [notice]);
 
   useEffect(() => {
     setValues({});
@@ -584,7 +589,7 @@ export function DraftScreen() {
         </p>
       )}
       {notice && (
-        <p role="alert" className={styles.problem}>
+        <p ref={noticeRef} role="alert" className={styles.problem}>
           <Icon name="info" size={16} />
           <span>{notice}</span>
         </p>

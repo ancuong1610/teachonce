@@ -33,6 +33,7 @@ export interface RunRecord {
   held?: { sender: string; subject: string }[];
   notDone?: number;
   summaryEmail?: "sent" | "not_sent";
+  noNewInvoicesEmail?: "attempted" | "sent";
 }
 
 export interface StartRunResponse {

@@ -89,8 +89,9 @@ const run: Spec<runs.RunRecord> = {
     v, { sender: str, subject: str }), true))),
   notDone: optional(num),
   summaryEmail: optional(oneOf("sent", "not_sent")),
+  noNewInvoicesEmail: optional(oneOf("attempted", "sent")),
 };
-const RUN_UNREAD = ["reconnectApp", "failureEmail", "noNewInvoicesEmail"];
+const RUN_UNREAD = ["reconnectApp", "failureEmail"];
 const schedule: Spec<runs.ScheduleState> = { enabled: bool, time: str, timezone: str, nextRunAt: nullable(str) };
 const connection: Spec<runs.ConnectionEntry> = {
   app: oneOf("gmail", "excel", "sheets"),
