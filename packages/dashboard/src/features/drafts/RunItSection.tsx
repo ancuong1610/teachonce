@@ -4,6 +4,7 @@ import { Icon } from "@teachonce/shared";
 
 import { Button, Surface } from "@/components/ui";
 
+import { needsTurnOn, refusalText } from "./activation";
 import { ApiError } from "./api";
 import { Spinner } from "./DraftPage";
 import styles from "./Drafts.module.css";
@@ -37,6 +38,8 @@ export interface RunItSectionProps {
   onRunFinished?: () => void;
   onRunAcknowledged?: () => void;
   onConflict?: () => void;
+  /** The server wants the owner to check and turn the workflow on. */
+  onRefused?: (code: string, app: string | null) => void;
 }
 
 export function RunItSection({
@@ -49,6 +52,7 @@ export function RunItSection({
   onRunFinished,
   onRunAcknowledged,
   onConflict,
+  onRefused,
   ask,
   onAsked,
 }: RunItSectionProps) {
@@ -248,9 +252,14 @@ export function RunItSection({
         setHidden(true);
         return;
       }
-      if (e instanceof ApiError && e.kind === "http" && e.status === 409) {
+      if (e instanceof ApiError && e.code && needsTurnOn(e.code) && onRefused) {
+        onRefused(e.code, e.app);
+      } else if (e instanceof ApiError && e.kind === "http" && e.status === 409) {
         onConflict?.();
-        setProblem("This workflow changed or a run is already going. Please check it and try again.");
+        setProblem(
+          refusalText(e.code) ??
+            "This workflow changed or a run is already going. Please check it and try again.",
+        );
       } else if (e instanceof ApiError && e.kind === "http" && e.status === 503) {
         setProblem(
           e.code === "run_not_configured"

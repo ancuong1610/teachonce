@@ -606,3 +606,11 @@
   gap: var(--space-3);
   margin: 0;
 }
+
+.plainList {
+  margin: 0;
+  padding-left: var(--space-4);
+  font: var(--type-body);
+  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+}

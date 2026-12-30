@@ -29,6 +29,10 @@ export interface RunRecord {
   counts: RunCounts | null;
   error: RunError | null;
   needsReview?: boolean;
+  /** Set by one-email-at-a-time runs (Google Sheets). */
+  held?: { sender: string; subject: string }[];
+  notDone?: number;
+  summaryEmail?: "sent" | "not_sent";
 }
 
 export interface StartRunResponse {
@@ -100,3 +104,29 @@ export const startConnection = (app: ConnectionApp, accountHint?: string) =>
 
 export const removeConnection = (app: ConnectionApp) =>
   call<void>(`/connections/${app}`, { method: "DELETE", credentials: "include" });
+
+/* Saying yes to a live run: what will happen, shown once, then confirmed. */
+export interface ActivationState {
+  activated: boolean;
+  /** The operator's switch for real runs, separate from the owner's yes. */
+  liveEnabled: boolean;
+}
+
+export interface ActivationSummary extends ActivationState {
+  snapshotToken: string;
+  summary: {
+    accounts: { app: ConnectionApp; account: string | null }[];
+    target: { sheetName: string; url: string; title: string | null };
+    effects: ("read" | "append" | "label" | "send")[];
+    recipient: string | null;
+  };
+}
+
+export const getActivation = (draftId: string, revision: number) =>
+  call<ActivationSummary>(`/drafts/${encodeURIComponent(draftId)}/activation?revision=${revision}`);
+
+export const activate = (draftId: string, revision: number, snapshotToken: string) =>
+  call<ActivationState>(`/drafts/${encodeURIComponent(draftId)}/activate`, {
+    method: "POST",
+    body: JSON.stringify({ revision, snapshotToken, confirmed: true }),
+  });
