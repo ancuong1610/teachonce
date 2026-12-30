@@ -99,6 +99,20 @@ let lifecycleQueue: Promise<unknown> = Promise.resolve();
 let stopPendingCount = 0;
 let sendInFlight: Promise<SendState> | null = null;
 
+/* A call into a page can stay unsettled for ever (a sleeping or frozen tab), and
+   a queued task that waits on one keeps Stop from ever getting its turn. So each
+   such call has its own limit. The queues have none: a task given up on would
+   keep running and could overwrite what the next one wrote. */
+const TAB_CALL_TIMEOUT_MS = 2_000;
+const SHOT_TIMEOUT_MS = 5_000;
+
+function within<T>(work: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("The browser did not answer in time.")), ms);
+    work.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
+}
+
 function withLifecycleLock<T>(fn: () => Promise<T>): Promise<T> {
   const run = lifecycleQueue.then(fn, fn);
   lifecycleQueue = run.then(
@@ -366,9 +380,10 @@ async function injectIntoOpenTabs(): Promise<void> {
     tabs.map((t) =>
       t.id == null
         ? undefined
-        : chrome.scripting
-            .executeScript({ target: { tabId: t.id, allFrames: true }, files })
-            .catch(() => undefined),
+        : within(
+            chrome.scripting.executeScript({ target: { tabId: t.id, allFrames: true }, files }),
+            TAB_CALL_TIMEOUT_MS,
+          ).catch(() => undefined),
     ),
   );
 }
@@ -381,7 +396,7 @@ async function broadcastToAllTabs(msg: ExtensionMessage): Promise<void> {
     tabs.map((t) =>
       t.id == null
         ? undefined
-        : chrome.tabs.sendMessage(t.id, msg).catch(() => undefined),
+        : within(chrome.tabs.sendMessage(t.id, msg), TAB_CALL_TIMEOUT_MS).catch(() => undefined),
     ),
   );
 }
@@ -480,7 +495,7 @@ async function startRecording(
     }
 
     // Remove any open review layer before starting/taking the first screenshot.
-    await removeAllReviewLayers().catch(() => undefined);
+    await within(removeAllReviewLayers(), TAB_CALL_TIMEOUT_MS).catch(() => undefined);
 
     // Clear any leftover review draft from an older session when starting fresh.
     try {
@@ -536,14 +551,17 @@ async function startRecording(
       [STATE_STORAGE_KEY]: await buildStateFromRecording(rec),
     });
 
-    // Ensure open tabs have the content script in all frames, then notify them.
-    await injectIntoOpenTabs();
-    await broadcastToAllTabs({
+    /* Tell the open tabs at once, so one slow tab costs no one their first
+       clicks; then add the content script where it is missing and tell again. */
+    const startedMessage: ExtensionMessage = {
       type: "TEACHONCE_RECORDING_STARTED",
       recordingId,
       workflowName: rec.workflowName,
       startedAt,
-    });
+    };
+    await broadcastToAllTabs(startedMessage);
+    await injectIntoOpenTabs();
+    await broadcastToAllTabs(startedMessage);
 
     void takeAutoCapture(recordingId);
 
@@ -705,7 +723,7 @@ async function handleRenamePhase(
 
 async function tabHasVisiblePasswordField(tabId: number): Promise<boolean> {
   try {
-    const results = await chrome.scripting.executeScript({
+    const results = await within(chrome.scripting.executeScript({
       target: { tabId, allFrames: true },
       func: () => {
         const selector = [
@@ -767,7 +785,7 @@ async function tabHasVisiblePasswordField(tabId: number): Promise<boolean> {
         const hasPassword = scanRoot(document);
         return { hasPassword, opaqueVisibleIframes };
       },
-    });
+    }), TAB_CALL_TIMEOUT_MS);
     if (!Array.isArray(results) || results.length === 0) return true;
 
     let totalOpaqueVisibleIframes = 0;
@@ -802,7 +820,7 @@ async function tabHasVisiblePasswordField(tabId: number): Promise<boolean> {
 
 async function setOverlayVisibility(tabId: number, visible: boolean): Promise<boolean> {
   try {
-    const ran = await chrome.scripting.executeScript({
+    const ran = await within(chrome.scripting.executeScript({
       target: { tabId, allFrames: false },
       func: async (vis: boolean, layerId: string) => {
         document.querySelectorAll<HTMLElement>("#teachonce-overlay-host").forEach((host) => {
@@ -834,7 +852,7 @@ async function setOverlayVisibility(tabId: number, visible: boolean): Promise<bo
         }
       },
       args: [visible, REVIEW_LAYER_IFRAME_ID],
-    });
+    }), TAB_CALL_TIMEOUT_MS);
     return (ran?.[0]?.result as unknown) !== "not-painted";
   } catch {
     return false;
@@ -863,7 +881,10 @@ async function captureVisibleForTab(
   if (win.focused === false) {
     throw new Error("The recorded window is not focused — click it and capture again.");
   }
-  const dataUrl = await chrome.tabs.captureVisibleTab(windowId, { format: "jpeg", quality: 55 });
+  const dataUrl = await within(
+    chrome.tabs.captureVisibleTab(windowId, { format: "jpeg", quality: 55 }),
+    SHOT_TIMEOUT_MS,
+  );
   const afterTab = await chrome.tabs.get(tabId);
   if (!afterTab.active || afterTab.windowId !== windowId) {
     throw new Error("The recorded tab changed while capturing — screenshot discarded.");
@@ -1053,7 +1074,7 @@ async function discardRecording(sessionId: string): Promise<{ ok: boolean; error
     if (!cleaned || cleaned.id === sessionId) {
       toRemove.push(CLEANED_SESSION_STORAGE_KEY);
     }
-    await removeAllReviewLayers().catch(() => undefined);
+    await within(removeAllReviewLayers(), TAB_CALL_TIMEOUT_MS).catch(() => undefined);
     await chrome.storage.local.remove(toRemove);
     await chrome.storage.local.remove(NOTICE_STORAGE_KEY);
     await chrome.storage.local.set({
@@ -1090,7 +1111,7 @@ function startSendFlow(expectedSessionId: string): Promise<SendState> {
       if (!savedId || savedId === uploadedSessionId) {
         toRemove.push(SAVED_SESSION_ID_KEY);
       }
-      await removeAllReviewLayers().catch(() => undefined);
+      await within(removeAllReviewLayers(), TAB_CALL_TIMEOUT_MS).catch(() => undefined);
       if (toRemove.length > 0) {
         await chrome.storage.local.remove(toRemove);
       }
@@ -1127,6 +1148,22 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
       startupReady
         .then(() => startRecording((msg as { workflowName?: string }).workflowName))
         .then(sendResponse, (e: unknown) => sendResponse({ ok: false, error: errorMessage(e) }));
+      return true;
+    }
+
+    case "TEACHONCE_CHECK_CAPTURE": {
+      /* Has anything the person did on this tab reached the recording? */
+      void startupReady
+        .then(async () => {
+          const rec = await getActiveRecording();
+          if (!rec || sender.tab?.id == null) return true;
+          const metas = await listStreamMetas(rec.id);
+          return metas.some((m) => m.tabId === sender.tab!.id && m.interacted);
+        })
+        .then(
+          (captured) => sendResponse({ captured }),
+          () => sendResponse({ captured: true }),
+        );
       return true;
     }
 

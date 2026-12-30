@@ -69,7 +69,8 @@ Remote is **GitHub** (`github.com/ancuong1610/teachonce`), moved from GitLab on
 | Shared data format | `ai/schemas/`, `ai/src/teachonce_ai/contracts/` | both agree before changing |
 
 Version 1 task: newest Gmail invoice emails into an Excel online sheet, then
-notify the user. Recording is Chrome only.
+notify the user. Chrome is the acceptance browser for recording. Edge support is
+wanted (2026-12-25) and not yet tested, so do not claim it works.
 
 Work on a branch and open a pull request; do not push directly to `main`.
 

@@ -532,6 +532,36 @@ export function Overlay() {
     state.status === "phasecut-confirmed";
   const sessionLive = state.startedAt !== null && !preRecording;
   const live = recordingNow || (counting && sessionLive);
+
+  /* Say so during the recording, not after Send, when what the person does here
+     is not arriving. */
+  const [missed, setMissed] = useState(false);
+  useEffect(() => {
+    if (!live) {
+      setMissed(false);
+      return;
+    }
+    let timer: number | undefined;
+    const check = (e: Event) => {
+      const host = document.getElementById(OVERLAY_HOST_ID);
+      if (!e.isTrusted || timer !== undefined || e.composedPath().includes(host as EventTarget)) return;
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        void chrome.runtime
+          ?.sendMessage({ type: "TEACHONCE_CHECK_CAPTURE" } satisfies ExtensionMessage)
+          ?.then((res: unknown) => setMissed((res as { captured?: boolean } | undefined)?.captured === false))
+          .catch(() => undefined);
+      }, 3000);
+    };
+    window.addEventListener("click", check, true);
+    window.addEventListener("input", check, true);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("click", check, true);
+      window.removeEventListener("input", check, true);
+    };
+  }, [live]);
+
   const captureConfirmed =
     confirmKind === "capture-confirmed" || state.status === "capture-confirmed";
   const phaseCutConfirmed =
@@ -829,8 +859,17 @@ export function Overlay() {
       {/* Context Hint — shown only while recording and not hidden. */}
       {live && !counting && (
         <div className="to-context-hint">
-          <strong>Recording. Do your task as usual.</strong>
-          Press New step at each new part, then Stop. Sensitive fields are hidden.
+          {missed ? (
+            <>
+              <strong>Not capturing your clicks or typing here.</strong>
+              Press Stop, reload this page, then record again.
+            </>
+          ) : (
+            <>
+              <strong>Recording. Do your task as usual.</strong>
+              Press New step at each new part, then Stop. Sensitive fields are hidden.
+            </>
+          )}
         </div>
       )}
 

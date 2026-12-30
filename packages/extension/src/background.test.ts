@@ -715,6 +715,85 @@ describe("automatic screenshots and password guard", () => {
     expect(env.captureVisibleTab).not.toHaveBeenCalled();
   });
 
+  it("stops even when a tab never answers while the recording starts", async () => {
+    vi.useFakeTimers();
+    const env = await setupBackground();
+    await vi.advanceTimersByTimeAsync(10);
+    /* A sleeping or frozen tab: the script call and the message never settle. */
+    env.executeScript.mockImplementation(() => new Promise(() => undefined));
+    env.sendMessageToTab.mockImplementation(() => new Promise(() => undefined));
+
+    let started: { ok?: boolean } | undefined;
+    let stopped: { ok?: boolean } | undefined;
+    void sendRuntime(env, { type: "TEACHONCE_START", workflowName: "w" }).then((r) => (started = r as { ok: boolean }));
+    await vi.advanceTimersByTimeAsync(100);
+    void sendRuntime(env, { type: "TEACHONCE_STOP" }).then((r) => (stopped = r as { ok: boolean }));
+    await vi.advanceTimersByTimeAsync(20_000);
+
+    expect(started?.ok).toBe(true);
+    expect(stopped?.ok).toBe(true);
+  });
+
+  it("a screenshot that hangs does not block the next one, and the toolbar comes back", async () => {
+    vi.useFakeTimers();
+    const env = await setupBackground({ activeRec: makeActiveRec("rec-shot-hang") });
+    await vi.advanceTimersByTimeAsync(10);
+    env.captureVisibleTab.mockImplementationOnce(() => new Promise(() => undefined));
+    const from = { tab: { id: 1, windowId: 1, url: "https://app.test/" } as chrome.tabs.Tab };
+
+    const first = sendRuntime(env, { type: "TEACHONCE_CAPTURE" }, from);
+    const second = sendRuntime(env, { type: "TEACHONCE_CAPTURE" }, from);
+    await vi.advanceTimersByTimeAsync(6_000);
+
+    expect((await first) as { ok: boolean }).toMatchObject({ ok: false });
+    expect((await second) as { ok: boolean }).toMatchObject({ ok: true });
+    const shown = env.executeScript.mock.calls.filter(
+      (c) => (c as unknown as [{ args?: unknown[] }])[0].args?.[0] === true,
+    );
+    expect(shown.length).toBe(2);
+  });
+
+  it("a slow discard is never overtaken by the next Start", async () => {
+    vi.useFakeTimers();
+    const env = await setupBackground({ initialStorage: { "teachonce:saved-session-id": "old" } });
+    await vi.advanceTimersByTimeAsync(10);
+    const remove = (chrome.storage.local.remove as unknown as ReturnType<typeof vi.fn>);
+    const plain = remove.getMockImplementation() as (keys: string | string[]) => Promise<void>;
+    let slow = true;
+    remove.mockImplementation(async (keys: string | string[]) => {
+      if (slow && Array.isArray(keys) && keys.includes("teachonce:saved-session-id")) {
+        slow = false;
+        await new Promise((done) => setTimeout(done, 40_000));
+      }
+      return plain(keys);
+    });
+
+    const discarded = sendRuntime(env, { type: "TEACHONCE_DISCARD_RECORDING", sessionId: "old" });
+    await vi.advanceTimersByTimeAsync(10);
+    const started = sendRuntime(env, { type: "TEACHONCE_START", workflowName: "new" });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await Promise.all([discarded, started]);
+
+    expect((env.storage["teachonce:recorder-state"] as { status: string }).status).toBe("recording");
+  });
+
+  it("open tabs are told to record at once, even when injecting one never answers", async () => {
+    vi.useFakeTimers();
+    const env = await setupBackground();
+    await vi.advanceTimersByTimeAsync(10);
+    env.executeScript.mockImplementation((opts: { files?: string[] }) =>
+      opts.files ? new Promise(() => undefined) : Promise.resolve([{ result: false }]),
+    );
+
+    void sendRuntime(env, { type: "TEACHONCE_START", workflowName: "w" });
+    await vi.advanceTimersByTimeAsync(100);
+
+    const told = env.sendMessageToTab.mock.calls.filter(
+      (c) => (c as unknown as [number, { type: string }])[1].type === "TEACHONCE_RECORDING_STARTED",
+    );
+    expect(told.length).toBeGreaterThan(0);
+  });
+
   it("finding 2: password check fails closed on missing frame result or empty results", async () => {
     const rec = makeActiveRec("rec-pw-missing");
     const env = await setupBackground({ activeRec: rec });
