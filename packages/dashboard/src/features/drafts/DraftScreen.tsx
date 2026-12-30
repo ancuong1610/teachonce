@@ -98,7 +98,7 @@ function effectText(step: DraftStep): string {
 }
 
 /** The steps, and after a test what happened at each one, in a single list. */
-function Steps({ steps, results }: { steps: DraftStep[]; results?: TrialStep[] }) {
+export function Steps({ steps, results }: { steps: DraftStep[]; results?: TrialStep[] }) {
   return (
     <ol className={styles.steps} role="list">
       {steps.map((s, i) => {
@@ -111,6 +111,9 @@ function Steps({ steps, results }: { steps: DraftStep[]; results?: TrialStep[] }
             </span>
             <span className={styles.stepBody}>
               <span className={styles.stepLabel}>{s.label}</span>
+              {s.origin === "added" && (
+                <span className={styles.stepOrigin}>Added by TeachOnce</span>
+              )}
               {res && (
                 <span className={styles.outcome}>
                   <strong>{res.word}</strong>

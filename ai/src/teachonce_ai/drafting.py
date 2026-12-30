@@ -231,6 +231,7 @@ class DraftStepSummary(_DraftModel):
     label: str
     effect: Literal["read", "write", "send"]
     app: Literal["gmail", "excel", "sheets"] | None = None
+    origin: Literal["recorded", "added"] | None = None
 
 
 class DraftQuestion(_DraftModel):
@@ -1243,6 +1244,19 @@ def _step_label(step: DraftStep, spec: _StepSpec) -> str:
     return spec.label
 
 
+def _step_origin(step: DraftStep) -> Literal["recorded", "added"] | None:
+    if any(
+        p.kind in (ProvenanceKind.OBSERVED, ProvenanceKind.USER_EDIT)
+        for p in step.provenance
+    ):
+        return "recorded"
+    # ponytail: a workbook can be recorded on a host the catalog does not list,
+    # so an unobserved append is unknown (unmarked), never "added".
+    if step.capability in ("microsoft_excel.append_rows", "google_sheets.append_rows"):
+        return None
+    return "added"
+
+
 def _step_summaries(workflow_draft: WorkflowDraft) -> list[DraftStepSummary]:
     summaries: list[DraftStepSummary] = []
     for step in workflow_draft.steps:
@@ -1251,12 +1265,14 @@ def _step_summaries(workflow_draft: WorkflowDraft) -> list[DraftStepSummary]:
             raise DraftingError(
                 "UNKNOWN_CAPABILITY", "Workflow contains an unsupported step"
             )
+        origin = _step_origin(step)
         summaries.append(
             DraftStepSummary(
                 id=f"step_{step.sequence}",
                 label=_step_label(step, spec),
                 effect=spec.effect,
                 app=spec.app,
+                origin=origin,
             )
         )
     return summaries
