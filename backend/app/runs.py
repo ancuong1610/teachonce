@@ -11,7 +11,7 @@ from threading import Thread
 from typing import Annotated, Any, Callable, Literal, Protocol
 from uuid import uuid4
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from pydantic import Field
@@ -581,6 +581,38 @@ def _sheets_late_guard(
     return check
 
 
+def _notice_reconnect_callback(
+    collection,
+    run_id: str,
+    setup: LiveRunSettings,
+) -> Callable[[], None]:
+    """Mark matching Gmail binding and backfill reconnectApp on auth expiry."""
+    def _record() -> None:
+        try:
+            mark_reconnect(
+                "gmail",
+                container=setup.container,
+                credential_id=setup.gmail_credential_id,
+            )
+        except Exception:
+            logger.warning("Notice reconnect mark failed: run_id=%s", run_id)
+        try:
+            collection.update_one(
+                {
+                    "_id": run_id,
+                    "$or": [
+                        {"reconnectApp": {"$exists": False}},
+                        {"reconnectApp": None},
+                    ],
+                },
+                {"$set": {"reconnectApp": "gmail"}},
+            )
+        except Exception:
+            logger.warning("Notice reconnect receipt update failed: run_id=%s", run_id)
+
+    return _record
+
+
 def _maybe_send_failure_email(
     collection,
     run_id: str,
@@ -654,6 +686,7 @@ def _maybe_send_failure_email(
         }
         if before_execute is not None:
             kwargs["before_execute"] = before_execute
+        kwargs["on_auth_expired"] = _notice_reconnect_callback(collection, run_id, setup)
         sent = send_failure_email(**kwargs)
         if sent:
             collection.update_one({"_id": run_id}, {"$set": {"failureEmail": "sent"}})
@@ -715,6 +748,7 @@ def _maybe_send_no_new_invoices_email(
         }
         if before_execute is not None:
             kwargs["before_execute"] = before_execute
+        kwargs["on_auth_expired"] = _notice_reconnect_callback(collection, run_id, setup)
         if send_no_new_invoices_email(**kwargs):
             collection.update_one({"_id": run_id}, {"$set": {"noNewInvoicesEmail": "sent"}})
     except Exception:
@@ -1011,8 +1045,9 @@ def start_run(draft_id: str, body: StartRunRequest, background_tasks: Background
 
 
 @router.get("/runs/{run_id}")
-def get_run(run_id: str):
+def get_run(run_id: str, response: Response):
     _validate_id(run_id, "run")
+    response.headers["Cache-Control"] = "no-store"
     try:
         collection = runs_collection()
         run = collection.find_one({"_id": run_id})
@@ -1068,8 +1103,9 @@ def acknowledge_run(run_id: str):
 
 
 @router.get("/drafts/{draft_id}/runs")
-def list_runs(draft_id: str, limit: Annotated[int, Query(ge=1, le=100)] = 10):
+def list_runs(draft_id: str, response: Response, limit: Annotated[int, Query(ge=1, le=100)] = 10):
     _validate_id(draft_id, "draft")
+    response.headers["Cache-Control"] = "no-store"
     drafts = drafts_collection()
     draft = _get_draft_or_404(drafts, draft_id)
     try:

@@ -18,3 +18,13 @@ For per-email Google Sheets runs, `app.live_jobs.run_per_email` classifies expir
 - `summary_reconnect` reuses `_run_data`, `_node_error_objects`, and `_classify_structured_errors` on the summary Send node only; timeouts, unreadable output, raw stderr `401`, and non-auth errors return `None`.
 - When the summary Send node reports expired Gmail authorization, the matching Gmail binding (`container` and `credential_id`) is marked via `mark_reconnect` even if the per-email result already marked Sheets; replaced grants are never marked.
 - The run receipt preserves the first `reconnectApp` hint when both Sheets and summary Gmail hit expired authorization, while keeping original `status`, `error`, `counts`, `held`, `leaseHeld`, and `summaryEmail: "not_sent"` unchanged.
+
+## Fixed notice follow-up (#94)
+
+- `send_notification_email` (and its `send_failure_email` / `send_no_new_invoices_email` partials) accepts an optional `on_auth_expired: Callable[[], None] | None` callback while keeping its `bool` return type and single execution attempt.
+- The callback fires only when the same `DockerExecutionResult` contains a structured `auth_expired` error on the fixed Gmail Send node (`_node_error_objects` + `_classify_structured_errors`), including non-zero exits; timeouts, unreadable output, raw stderr `401`, wrong nodes, and non-auth errors never trigger it.
+- `_maybe_send_failure_email` and `_maybe_send_no_new_invoices_email` pass the callback only after existing consent and setup guards pass.
+- The callback marks the matching Gmail binding (`container` and `gmail_credential_id`) via `mark_reconnect` (replaced grants are untouched) and writes `reconnectApp: "gmail"` only when absent or `null`, preserving any prior `reconnectApp` (such as `"sheets"`), `status`, `error`, `counts`, `leaseHeld`, and durable claim fields.
+- Callback and DB failures are logged generically and never change the `bool`/sent semantics or trigger retries.
+- Fixed notices finish after the run becomes terminal, so `reconnectApp` can change from `null` to `"gmail"` on a later read. The first terminal receipt is not final for this field; refresh it and current connection status when the user returns to the screen.
+- Run detail and history GET responses use `Cache-Control: no-store`; this prevents caching stale/private receipts but does not itself schedule UI refreshes.

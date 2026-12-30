@@ -223,6 +223,34 @@ def test_terminal_success_has_redacted_counts_and_history(env, monkeypatch):
     ]
 
 
+def test_terminal_receipt_reads_are_uncached_and_show_late_reconnect(env, monkeypatch):
+    client, _, history = env
+    runner = Mock(return_value=runs.RunOutcome(
+        status="succeeded", counts=runs.RunCounts(found=1, written=1),
+    ))
+    monkeypatch.setattr(runs, "get_run_runner", lambda _: runner)
+    started = client.post(BASE, json={"revision": REVISION})
+    assert started.status_code == 202
+    run_id = started.json()["runId"]
+    detail_url = f"/api/v1/runs/{run_id}"
+    before = client.get(detail_url)
+    before_history = client.get(BASE)
+    assert before.json()["status"] == "succeeded"
+    assert before.json()["reconnectApp"] is None
+    assert before_history.json()[0]["reconnectApp"] is None
+
+    # A fixed notice may finish after the terminal outcome was first read.
+    row = next(row for row in history.rows if row["_id"] == run_id)
+    row["reconnectApp"] = "gmail"
+    after = client.get(detail_url)
+    after_history = client.get(BASE)
+    assert after.json() == {**before.json(), "reconnectApp": "gmail"}
+    assert after_history.json() == [after.json()]
+    for response in (before, before_history, after, after_history):
+        assert response.status_code == 200
+        assert response.headers.get("cache-control") == "no-store"
+
+
 def test_two_workers_can_only_reserve_one_run(env, monkeypatch):
     _, _, history = env
     barrier = Barrier(2)
