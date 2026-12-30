@@ -93,15 +93,15 @@ def test_step_origin_defaults_to_none():
 def test_step_origin_matches_provenance_in_created_draft():
     deps = _deps(DESCRIBED)
     draft = create_draft(packet(DESCRIPTION_WITH_ADDRESS), draft_id="d", dependencies=deps)
-    assert len(draft.steps) == len(draft.workflow_draft.steps)
-    for summary, step in zip(draft.steps, draft.workflow_draft.steps):
-        kinds = {p.kind for p in step.provenance}
-        expected = (
-            "recorded"
-            if ProvenanceKind.OBSERVED in kinds or ProvenanceKind.USER_EDIT in kinds
-            else "added"
-        )
-        assert summary.origin == expected
+    # the made-up recording only visits Gmail and Excel
+    expected = ["added", "recorded", "added", "recorded", "added", "added"]
+    assert [step.origin for step in draft.steps] == expected
+
+    after = answer_questions(
+        draft, [{"id": q.id, "value": q.suggested_answer} for q in draft.questions],
+        packet=packet(DESCRIPTION_WITH_ADDRESS), dependencies=deps,
+    )
+    assert [step.origin for step in after.steps] == expected
 
 
 def test_step_origin_for_observed_user_edit_and_non_recorded_provenance():
