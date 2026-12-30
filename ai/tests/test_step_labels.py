@@ -1,3 +1,4 @@
+import json
 from dataclasses import replace
 
 from intent_helpers import DESCRIBED, DESCRIPTION_WITH_ADDRESS, FakeIntentModel, packet
@@ -124,4 +125,15 @@ def test_step_origin_for_observed_user_edit_and_non_recorded_provenance():
     ]
     modified = draft.workflow_draft.model_copy(update={"steps": updated_steps})
     summaries = _step_summaries(modified)
-    assert [s.origin for s in summaries] == ["recorded", "recorded", "added", "added"]
+    assert [s.origin for s in summaries] == ["recorded", "recorded", "added", None]  # fourth is the append
+
+
+def test_unmatched_spreadsheet_host_is_unmarked_not_added():
+    # the user did open the workbook, but on a host the capability catalog does not list
+    p = json.loads(json.dumps(packet(DESCRIPTION_WITH_ADDRESS)).replace(
+        "excel.cloud.microsoft", "contoso.sharepoint.com"
+    ))
+    draft = create_draft(p, draft_id="d", dependencies=_deps(DESCRIBED))
+    assert [step.origin for step in draft.steps] == [
+        "added", "recorded", "added", None, "added", "added"
+    ]
