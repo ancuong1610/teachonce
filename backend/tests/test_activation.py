@@ -15,6 +15,8 @@ from test_schedules import ScheduleCollection, NOW, DUE, CONFIG, _inline
 
 BASE = f"/api/v1/drafts/{DRAFT_ID}"
 ORIGIN = {"Origin": "http://localhost:5173"}
+# Fingerprint saved by the old context for this fixture with env-only Gmail.
+LEGACY_MANUAL_FINGERPRINT = "ad5c53b1ebdcd28f4213a5984cdb7d1debb02e34784459aa6c35e1fba0f12030"
 
 
 @pytest.fixture
@@ -207,17 +209,62 @@ def test_activation_local_access_and_exact_mutation_origin(owner):
     assert "activation" not in draft
 
 
-def test_manual_binding_is_marked_unknown_and_reconnect_never_falls_back(owner):
+def test_manual_sheets_binding_is_marked_unknown_and_gmail_reconnect_never_falls_back(owner, monkeypatch):
     client, _, _, bindings, _, _, _ = owner
-    managed = bindings.rows.pop(0)
+    monkeypatch.setattr(settings, "live_run_sheets_credential_id", "manual-sheets")
+    managed_sheets = bindings.rows.pop(1)
     snapshot = preview(client)
-    assert snapshot["summary"]["accounts"][0] == {"app": "gmail", "account": None}
-    managed["grantStatus"] = "reconnect"
-    bindings.rows.append(managed)
+    assert snapshot["summary"]["accounts"][1] == {"app": "sheets", "account": None}
+    bindings.rows.append(managed_sheets)
+    managed_gmail = bindings.rows.pop(0)
+    managed_gmail["grantStatus"] = "reconnect"
+    bindings.rows.append(managed_gmail)
     response = client.get(BASE + f"/activation?revision={REVISION}")
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "connection_needed"
     assert response.json()["detail"]["app"] == "gmail"
+
+
+def test_get_activation_rejects_missing_gmail_binding_even_with_env_id_and_live_off(owner, monkeypatch):
+    client, draft, history, bindings, schedule, factory, email = owner
+    monkeypatch.setattr(settings, "live_run_enabled", False)
+    bindings.rows.pop(0)  # remove managed gmail binding; env live_run_gmail_credential_id is still set
+    response = client.get(BASE + f"/activation?revision={REVISION}")
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "connection_needed"
+    assert response.json()["detail"]["app"] == "gmail"
+    assert "activationSnapshot" not in draft
+    assert not history.rows and not schedule.rows
+    factory.assert_not_called()
+    email.assert_not_called()
+
+
+def test_activate_rejects_when_gmail_binding_removed_after_snapshot(owner):
+    client, draft, history, bindings, schedule, factory, email = owner
+    token = preview(client)["snapshotToken"]
+    bindings.rows.pop(0)  # remove managed gmail binding after snapshot capture
+    draft["activationSnapshot"]["fingerprint"] = LEGACY_MANUAL_FINGERPRINT
+    response = confirm(client, token)
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "connection_needed"
+    assert response.json()["detail"]["app"] == "gmail"
+    assert "activation" not in draft
+    assert not history.rows and not schedule.rows
+    factory.assert_not_called()
+    email.assert_not_called()
+
+
+def test_schedule_enable_rejects_legacy_env_only_gmail_activation(owner):
+    client, draft, history, bindings, schedule, factory, _ = owner
+    draft["activation"] = {"fingerprint": LEGACY_MANUAL_FINGERPRINT}
+    bindings.rows.pop(0)  # remove managed gmail binding; env live_run_gmail_credential_id is still set
+    response = client.put(BASE + "/schedule", json=CONFIG)
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "connection_needed"
+    assert response.json()["detail"]["app"] == "gmail"
+    assert not schedule.rows
+    assert not history.rows
+    factory.assert_not_called()
 
 
 def test_grant_changed_during_consent_cas_rejects_success(owner, monkeypatch):
