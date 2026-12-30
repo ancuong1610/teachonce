@@ -214,6 +214,7 @@ def test_terminal_success_has_redacted_counts_and_history(env, monkeypatch):
         "startedAt": history.rows[1]["startedAt"], "finishedAt": history.rows[1]["finishedAt"],
         "counts": {"found": 5, "written": 2, "skipped": 3}, "error": None,
         "needsReview": False,
+        "reconnectApp": None,
     }
     assert client.get(BASE + "?limit=1").json() == [detail]
     assert not any(row["leaseHeld"] for row in history.rows)
