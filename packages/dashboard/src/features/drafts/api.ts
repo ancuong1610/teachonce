@@ -23,6 +23,7 @@ export interface DraftStep {
   label: string;
   effect: StepEffect;
   app: StepApp;
+  origin?: "recorded" | "added" | null;
 }
 
 export type AnswerType =

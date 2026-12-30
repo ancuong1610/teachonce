@@ -45,6 +45,7 @@ const STATUSES: api.DraftStatus[] = [
 ];
 const step: Spec<api.DraftStep> = {
   id: str, label: str, effect: oneOf("read", "write", "send"), app: oneOf("gmail", "excel", "sheets", null),
+  origin: optional(nullable(oneOf("recorded", "added"))),
 };
 const stepOk: Check = (v) => (matches<api.DraftStep>(v, step), true);
 const question: Spec<api.DraftQuestion> = {

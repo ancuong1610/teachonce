@@ -231,6 +231,7 @@ class DraftStepSummary(_DraftModel):
     label: str
     effect: Literal["read", "write", "send"]
     app: Literal["gmail", "excel", "sheets"] | None = None
+    origin: Literal["recorded", "added"] | None = None
 
 
 class DraftQuestion(_DraftModel):
@@ -1251,12 +1252,21 @@ def _step_summaries(workflow_draft: WorkflowDraft) -> list[DraftStepSummary]:
             raise DraftingError(
                 "UNKNOWN_CAPABILITY", "Workflow contains an unsupported step"
             )
+        origin: Literal["recorded", "added"] = (
+            "recorded"
+            if any(
+                p.kind in (ProvenanceKind.OBSERVED, ProvenanceKind.USER_EDIT)
+                for p in step.provenance
+            )
+            else "added"
+        )
         summaries.append(
             DraftStepSummary(
                 id=f"step_{step.sequence}",
                 label=_step_label(step, spec),
                 effect=spec.effect,
                 app=spec.app,
+                origin=origin,
             )
         )
     return summaries
