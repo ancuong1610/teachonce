@@ -54,7 +54,10 @@
       "capabilityId": "microsoft_excel.append_rows",
       "version": "1",
       "risk": "write",
-      "applications": ["excel.cloud.microsoft", "onedrive.live.com"],
+      "applications": [
+        "excel.cloud.microsoft", "excel.office.com", "onedrive.live.com",
+        "office.live.com", "www.office.com", "www.microsoft365.com", "sharepoint.com"
+      ],
       "runtimeBindings": [{
         "runtime": "n8n",
         "nodeType": "n8n-nodes-base.microsoftExcel",

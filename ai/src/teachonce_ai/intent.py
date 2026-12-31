@@ -44,6 +44,13 @@ EXCEL_HOSTS = frozenset({
     "www.microsoft365.com",
     "sharepoint.com",
 })
+# Office pages that also show other things: only a workbook link (/:x:/) is evidence.
+GENERIC_OFFICE_HOSTS = frozenset({
+    "office.live.com",
+    "www.office.com",
+    "www.microsoft365.com",
+    "sharepoint.com",
+})
 SHEETS_HOSTS = frozenset({
     "docs.google.com",
     "sheets.google.com",
@@ -203,6 +210,12 @@ def _is_sheets_action(action) -> bool:
         path = (action.application.url.path or "").lower()
         return path in ("", "/") or path.startswith("/spreadsheets")
     return False
+
+
+def _is_landing_page(action) -> bool:
+    """A generic Office page with nothing showing that a workbook was open."""
+    path = (action.application.url.path or "").lower()
+    return _host(action) in GENERIC_OFFICE_HOSTS and not path.startswith("/:x:/")
 
 
 def recorded_sites(
@@ -440,7 +453,11 @@ def build_draft(
     apps = {c.capability_id: set(c.applications) for c in catalog.capabilities}
 
     def evidence(capability: str) -> list[str]:
-        return [a.action_id for a in packet.actions if _host(a) in apps.get(capability, set())]
+        return [
+            a.action_id
+            for a in packet.actions
+            if _host(a) in apps.get(capability, set()) and not _is_landing_page(a)
+        ]
 
     def step_provenance(capability: str, *, observed: bool) -> list[dict[str, Any]]:
         ids = evidence(capability) if observed else []
