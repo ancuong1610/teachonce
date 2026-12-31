@@ -29,6 +29,10 @@ Run with strict reconnect UI assertions:
 node backend/scripts/qa-reconnect-ui.mjs --url http://127.0.0.1:5181 --log-dir ../recorder-qa --require-reconnect-ui
 ```
 
+The five cases supersede the baseline in #97. Both modes check the UI.
+Strict mode exits 2 for a reconnect failure. Other failures exit 1, including
+blocked external traffic. Cases 3–5 require neither app to show a sign-in prompt.
+
 ## Safety Guarantees
 
 - Validates that `--url` uses `http:` on a loopback host only.
@@ -56,8 +60,7 @@ node backend/scripts/qa-reconnect-ui.mjs --url http://127.0.0.1:5181 --log-dir .
    (`written: 1`, `summaryEmail: "not_sent"`, `reconnectApp: "gmail"`),
    current Gmail `grantStatus: "reconnect"`. Asserts `Sign in to Gmail again`
    visible (`Google Sheets` absent), opens Apps panel to Gmail detail pane and
-   closes it, then dispatches `focus` with Gmail flipped to `granted` and
-   asserts a new `GET /api/v1/connections` removes the ask button.
+   closes it.
 2. **Sheets reconnect (held / needs review)** — failed run with
    `run_outcome_unknown`, `needsReview: true`, one held synthetic email,
    `reconnectApp: "sheets"`, current Sheets `grantStatus: "reconnect"`. Asserts
@@ -67,7 +70,8 @@ node backend/scripts/qa-reconnect-ui.mjs --url http://127.0.0.1:5181 --log-dir .
    `reconnectApp: "gmail"` while Gmail and Sheets are currently `granted`.
    Asserts no ask button initially, then dispatches `focus` with Gmail flipped
    to `reconnect` and asserts a new `GET /api/v1/connections` shows
-   `Sign in to Gmail again`.
+   `Sign in to Gmail again`. A second focus event restores `granted` and must
+   fetch connections again and remove the prompt. Apps stays closed throughout.
 4. **Zero-invoice (attempted)** — `counts: { found: 0, written: 0, skipped: 0 }`,
    `noNewInvoicesEmail: "attempted"`. Asserts `no new invoices` and exact
    unconfirmed wording:

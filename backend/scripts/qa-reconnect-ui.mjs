@@ -103,7 +103,7 @@ function buildCases() {
   return [
     {
       id: "case-1-gmail-reconnect",
-      description: "Gmail reconnect success + unsent summary; Apps detail pane; focus refresh reconnect->granted",
+      description: "Gmail reconnect success + unsent summary; Apps detail pane",
       draft: makeDraft("qa-draft-gmail", "QA synthetic workflow (Gmail reconnect)"),
       connections: makeConnections({ gmail: "reconnect", sheets: "granted" }),
       runs: [
@@ -127,11 +127,6 @@ function buildCases() {
         reconnectButtonLabel: "Sign in to Gmail again",
         absentButtonLabel: "Sign in to Google Sheets again",
         appsDetailHeading: "Gmail",
-        focusTransition: {
-          nextConnections: makeConnections({ gmail: "granted", sheets: "granted" }),
-          expectButtonVisible: false,
-          buttonLabel: "Sign in to Gmail again",
-        },
       },
       makeListItem,
     },
@@ -172,7 +167,7 @@ function buildCases() {
     },
     {
       id: "case-3-historical-hint-current-granted",
-      description: "Historical gmail hint currently granted (no ask); focus refresh granted->reconnect",
+      description: "Historical Gmail hint; focus refresh granted->reconnect->granted",
       draft: makeDraft("qa-draft-granted", "QA synthetic workflow (historical hint, current granted)"),
       connections: makeConnections({ gmail: "granted", sheets: "granted" }),
       runs: [
@@ -195,11 +190,15 @@ function buildCases() {
         summaryEmailNotSent: true,
         reconnectButtonLabel: null,
         absentButtonLabel: "Sign in to Gmail again",
-        focusTransition: {
+        focusTransitions: [{
           nextConnections: makeConnections({ gmail: "reconnect", sheets: "granted" }),
           expectButtonVisible: true,
           buttonLabel: "Sign in to Gmail again",
-        },
+        }, {
+          nextConnections: makeConnections(),
+          expectButtonVisible: false,
+          buttonLabel: "Sign in to Gmail again",
+        }],
       },
       makeListItem,
     },
@@ -403,28 +402,32 @@ async function runCase(browser, origin, fixture) {
       await btn.click();
       const dialog = page.locator("dialog[aria-labelledby='apps-h']");
       await dialog.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
-      await dialog.getByText("TeachOnce uses it to").waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
       const dialogOpen = await dialog.isVisible();
+      if (dialogOpen) {
+        await dialog.getByText("TeachOnce uses it to").waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
+      }
       const dialogText = dialogOpen ? await dialog.innerText() : "";
       const hasAppDetail =
         dialogText.includes(fixture.expect.appsDetailHeading) &&
         /TeachOnce uses it to/i.test(dialogText) &&
         /TeachOnce's access has ended\. Press Sign in again\./i.test(dialogText);
       const closeBtn = dialog.getByRole("button", { name: "Close", exact: true });
-      await closeBtn.click();
-      await dialog.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
+      if (dialogOpen && await closeBtn.isVisible()) {
+        await closeBtn.click({ timeout: 3000 }).catch(() => {});
+        await dialog.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
+      }
       const closed = !(await dialog.isVisible());
       appsDetailPaneOk = dialogOpen && hasAppDetail && closed;
     }
   } else if (fixture.expect.absentButtonLabel) {
-    const absentCount = await page.getByRole("button", { name: fixture.expect.absentButtonLabel, exact: true }).count();
-    reconnectButtonOk = absentCount === 0;
+    const asks = page.getByRole("button", { name: /^Sign in to (Gmail|Google Sheets) again$/ });
+    reconnectButtonOk = connectionsGets > 0 && (await asks.count()) === 0;
   }
 
   let focusRefreshOk = true;
   let focusRefreshConnectionsDelta = 0;
-  if (fixture.expect.focusTransition) {
-    const { nextConnections, expectButtonVisible, buttonLabel } = fixture.expect.focusTransition;
+  // Use a case that never opens Apps, so its close event cannot satisfy a focus check.
+  for (const { nextConnections, expectButtonVisible, buttonLabel } of fixture.expect.focusTransitions ?? []) {
     const beforeGets = connectionsGets;
     currentConnections = nextConnections;
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
@@ -436,8 +439,11 @@ async function runCase(browser, origin, fixture) {
       await targetBtn.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
       focusRefreshOk = (await targetBtn.count()) === 0;
     }
-    focusRefreshConnectionsDelta = connectionsGets - beforeGets;
-    if (focusRefreshConnectionsDelta < 1) focusRefreshOk = false;
+    focusRefreshConnectionsDelta += connectionsGets - beforeGets;
+    if (!focusRefreshOk || connectionsGets === beforeGets) {
+      focusRefreshOk = false;
+      break;
+    }
   }
 
   const passed =
@@ -449,6 +455,7 @@ async function runCase(browser, origin, fixture) {
     reconnectButtonOk &&
     appsDetailPaneOk &&
     focusRefreshOk &&
+    blockedExternal.length === 0 &&
     unexpectedApi.length === 0 &&
     jsErrors.length === 0 &&
     mutatingRequests.length === 0;
@@ -520,11 +527,11 @@ async function main() {
       `reconnect-ui: ${summary.reconnectUiCoverage}, log: ${logPath}`,
   );
 
-  if (!allPassed) process.exit(1);
   if (requireReconnectUi && !reconnectChecksPassed) {
     console.error("[qa-reconnect-ui] --require-reconnect-ui set, and reconnect UI checks failed.");
     process.exit(2);
   }
+  if (!allPassed) process.exit(1);
 }
 
 main().catch((err) => {
