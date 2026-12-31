@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 /**
- * Isolated synthetic QA harness for issue #96 (reconnect UI baseline).
+ * Isolated synthetic QA harness for reconnect UI (#100/#102) and zero-invoice notices.
  * Uses root Playwright devDependency via createRequire; no absolute personal paths.
  * Strictly GET-only synthetic /api/v1 fixtures; blocks service workers, external
- * traffic, and other loopback ports. Never clicks Run/Try/Turn on/schedule/send.
+ * traffic, and other loopback ports. Never clicks Run/Try/Turn on/schedule/send
+ * or connect/sign-in/disconnect controls inside the Apps panel.
  */
 
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -56,6 +57,14 @@ function validateLoopbackHttpUrl(raw) {
   return parsed.origin;
 }
 
+function makeConnections({ gmail = "granted", sheets = "granted" } = {}) {
+  return [
+    { app: "gmail", status: "connected", grantStatus: gmail, account: "qa-user@example.invalid" },
+    { app: "sheets", status: "connected", grantStatus: sheets, account: "qa-user@example.invalid" },
+    { app: "excel", status: "not_connected" },
+  ];
+}
+
 function buildCases() {
   const nowIso = new Date().toISOString();
   const baseSteps = [
@@ -94,13 +103,9 @@ function buildCases() {
   return [
     {
       id: "case-1-gmail-reconnect",
-      description: "Approved draft; succeeded receipt written:1, summaryEmail:not_sent, hint:gmail / current Gmail reconnect",
+      description: "Gmail reconnect success + unsent summary; Apps detail pane",
       draft: makeDraft("qa-draft-gmail", "QA synthetic workflow (Gmail reconnect)"),
-      connections: [
-        { app: "gmail", status: "connected", grantStatus: "reconnect", account: "qa-user@example.invalid" },
-        { app: "sheets", status: "connected", grantStatus: "granted", account: "qa-user@example.invalid" },
-        { app: "excel", status: "not_connected" },
-      ],
+      connections: makeConnections({ gmail: "reconnect", sheets: "granted" }),
       runs: [
         {
           runId: "qa-run-1",
@@ -118,18 +123,18 @@ function buildCases() {
       expect: {
         lastRunPattern: /1 email added/i,
         needsReview: false,
+        summaryEmailNotSent: true,
+        reconnectButtonLabel: "Sign in to Gmail again",
+        absentButtonLabel: "Sign in to Google Sheets again",
+        appsDetailHeading: "Gmail",
       },
       makeListItem,
     },
     {
       id: "case-2-sheets-reconnect-held",
-      description: "Failed unknown needsReview:true with one held synthetic email, hint:Sheets / current Sheets reconnect",
+      description: "Sheets reconnect held/unknown needsReview:true; Apps detail pane",
       draft: makeDraft("qa-draft-sheets", "QA synthetic workflow (Sheets reconnect)"),
-      connections: [
-        { app: "gmail", status: "connected", grantStatus: "granted", account: "qa-user@example.invalid" },
-        { app: "sheets", status: "connected", grantStatus: "reconnect", account: "qa-user@example.invalid" },
-        { app: "excel", status: "not_connected" },
-      ],
+      connections: makeConnections({ gmail: "granted", sheets: "reconnect" }),
       runs: [
         {
           runId: "qa-run-2",
@@ -153,18 +158,18 @@ function buildCases() {
       expect: {
         lastRunPattern: /We could not tell if this run finished/i,
         needsReview: true,
+        summaryEmailNotSent: true,
+        reconnectButtonLabel: "Sign in to Google Sheets again",
+        absentButtonLabel: "Sign in to Gmail again",
+        appsDetailHeading: "Google Sheets",
       },
       makeListItem,
     },
     {
       id: "case-3-historical-hint-current-granted",
-      description: "Historical reconnect hint with current Gmail & Sheets granted",
+      description: "Historical Gmail hint; focus refresh granted->reconnect->granted",
       draft: makeDraft("qa-draft-granted", "QA synthetic workflow (historical hint, current granted)"),
-      connections: [
-        { app: "gmail", status: "connected", grantStatus: "granted", account: "qa-user@example.invalid" },
-        { app: "sheets", status: "connected", grantStatus: "granted", account: "qa-user@example.invalid" },
-        { app: "excel", status: "not_connected" },
-      ],
+      connections: makeConnections({ gmail: "granted", sheets: "granted" }),
       runs: [
         {
           runId: "qa-run-3",
@@ -182,19 +187,89 @@ function buildCases() {
       expect: {
         lastRunPattern: /1 email added/i,
         needsReview: false,
+        summaryEmailNotSent: true,
+        reconnectButtonLabel: null,
+        absentButtonLabel: "Sign in to Gmail again",
+        focusTransitions: [{
+          nextConnections: makeConnections({ gmail: "reconnect", sheets: "granted" }),
+          expectButtonVisible: true,
+          buttonLabel: "Sign in to Gmail again",
+        }, {
+          nextConnections: makeConnections(),
+          expectButtonVisible: false,
+          buttonLabel: "Sign in to Gmail again",
+        }],
+      },
+      makeListItem,
+    },
+    {
+      id: "case-4-zero-invoice-attempted",
+      description: "Zero-invoice run with noNewInvoicesEmail: attempted (unconfirmed wording)",
+      draft: makeDraft("qa-draft-zero-attempted", "QA synthetic workflow (zero invoices attempted)"),
+      connections: makeConnections({ gmail: "granted", sheets: "granted" }),
+      runs: [
+        {
+          runId: "qa-run-4",
+          draftId: "qa-draft-zero-attempted",
+          trigger: "manual",
+          status: "succeeded",
+          startedAt: nowIso,
+          finishedAt: nowIso,
+          counts: { found: 0, written: 0, skipped: 0 },
+          error: null,
+          noNewInvoicesEmail: "attempted",
+        },
+      ],
+      expect: {
+        lastRunPattern: /no new invoices/i,
+        needsReview: false,
+        summaryEmailNotSent: false,
+        noNewInvoicesText: "The email saying there was nothing new is not confirmed as sent.",
+        noNewInvoicesAbsentText: "TeachOnce emailed you that there was nothing new.",
+        reconnectButtonLabel: null,
+        absentButtonLabel: "Sign in to Gmail again",
+      },
+      makeListItem,
+    },
+    {
+      id: "case-5-zero-invoice-sent",
+      description: "Zero-invoice run with noNewInvoicesEmail: sent",
+      draft: makeDraft("qa-draft-zero-sent", "QA synthetic workflow (zero invoices sent)"),
+      connections: makeConnections({ gmail: "granted", sheets: "granted" }),
+      runs: [
+        {
+          runId: "qa-run-5",
+          draftId: "qa-draft-zero-sent",
+          trigger: "manual",
+          status: "succeeded",
+          startedAt: nowIso,
+          finishedAt: nowIso,
+          counts: { found: 0, written: 0, skipped: 0 },
+          error: null,
+          noNewInvoicesEmail: "sent",
+        },
+      ],
+      expect: {
+        lastRunPattern: /no new invoices/i,
+        needsReview: false,
+        summaryEmailNotSent: false,
+        noNewInvoicesText: "TeachOnce emailed you that there was nothing new.",
+        noNewInvoicesAbsentText: "The email saying there was nothing new is not confirmed as sent.",
+        reconnectButtonLabel: null,
+        absentButtonLabel: "Sign in to Gmail again",
       },
       makeListItem,
     },
   ];
 }
 
-function resolveApiFixture(pathname, fixture) {
-  const { draft, connections, runs, makeListItem } = fixture;
+function resolveApiFixture(pathname, fixture, currentConnections) {
+  const { draft, runs, makeListItem } = fixture;
   if (pathname === "/api/v1/drafts") return { status: 200, body: [makeListItem(draft)] };
   if (pathname === `/api/v1/drafts/${encodeURIComponent(draft.draftId)}` || pathname === `/api/v1/drafts/${draft.draftId}`) {
     return { status: 200, body: draft };
   }
-  if (pathname === "/api/v1/connections") return { status: 200, body: connections };
+  if (pathname === "/api/v1/connections") return { status: 200, body: currentConnections };
   if (
     pathname === `/api/v1/drafts/${encodeURIComponent(draft.draftId)}/runs` ||
     pathname === `/api/v1/drafts/${draft.draftId}/runs`
@@ -229,6 +304,8 @@ async function runCase(browser, origin, fixture) {
   const apiHits = [];
   const unexpectedApi = [];
   const expected404Urls = new Set();
+  let currentConnections = fixture.connections;
+  let connectionsGets = 0;
 
   await context.routeWebSocket("**/*", (socket) => {
     const url = new URL(socket.url());
@@ -251,7 +328,8 @@ async function runCase(browser, origin, fixture) {
     }
 
     if (url.pathname.startsWith("/api/v1/") || url.pathname === "/api/v1") {
-      const res = resolveApiFixture(url.pathname, fixture);
+      if (url.pathname === "/api/v1/connections") connectionsGets += 1;
+      const res = resolveApiFixture(url.pathname, fixture, currentConnections);
       if (res.unmatched) unexpectedApi.push(url.pathname);
       apiHits.push({ path: url.pathname, status: res.status });
       if (res.status === 404 && !res.unmatched) expected404Urls.add(req.url());
@@ -294,15 +372,90 @@ async function runCase(browser, origin, fixture) {
   const hasLastRun = fixture.expect.lastRunPattern.test(bodyText);
   const hasNeedsReviewBanner = /Rows may already be in your file/i.test(bodyText);
   const needsReviewOk = fixture.expect.needsReview ? hasNeedsReviewBanner : !hasNeedsReviewBanner;
-  const summaryNoteOk = /The summary email may not have been sent/i.test(bodyText);
+  const summaryNoteOk = fixture.expect.summaryEmailNotSent
+    ? /The summary email may not have been sent/i.test(bodyText)
+    : !/The summary email may not have been sent/i.test(bodyText);
   const heldNoteOk = !fixture.runs[0].held?.length ||
     (/1 email held back/i.test(bodyText) && bodyText.includes("Synthetic invoice #1"));
+
+  let noNewInvoicesOk = true;
+  if (fixture.expect.noNewInvoicesText) {
+    const hasExpected = bodyText.includes(fixture.expect.noNewInvoicesText);
+    const lacksWrong = !fixture.expect.noNewInvoicesAbsentText ||
+      !bodyText.includes(fixture.expect.noNewInvoicesAbsentText);
+    noNewInvoicesOk = hasExpected && lacksWrong;
+  }
+
+  let reconnectButtonOk = true;
+  let appsDetailPaneOk = true;
+  if (fixture.expect.reconnectButtonLabel) {
+    const btn = page.getByRole("button", { name: fixture.expect.reconnectButtonLabel, exact: true });
+    await btn.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
+    const isVisible = await btn.isVisible();
+    const absentVisible = fixture.expect.absentButtonLabel
+      ? await page.getByRole("button", { name: fixture.expect.absentButtonLabel, exact: true }).isVisible()
+      : false;
+    reconnectButtonOk = isVisible && !absentVisible;
+
+    if (isVisible && fixture.expect.appsDetailHeading) {
+      // Click only the card's Sign in button to open the Apps panel (never click Sign in again inside the panel).
+      await btn.click();
+      const dialog = page.locator("dialog[aria-labelledby='apps-h']");
+      await dialog.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
+      const dialogOpen = await dialog.isVisible();
+      if (dialogOpen) {
+        await dialog.getByText("TeachOnce uses it to").waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
+      }
+      const dialogText = dialogOpen ? await dialog.innerText() : "";
+      const hasAppDetail =
+        dialogText.includes(fixture.expect.appsDetailHeading) &&
+        /TeachOnce uses it to/i.test(dialogText) &&
+        /TeachOnce's access has ended\. Press Sign in again\./i.test(dialogText);
+      const closeBtn = dialog.getByRole("button", { name: "Close", exact: true });
+      if (dialogOpen && await closeBtn.isVisible()) {
+        await closeBtn.click({ timeout: 3000 }).catch(() => {});
+        await dialog.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
+      }
+      const closed = !(await dialog.isVisible());
+      appsDetailPaneOk = dialogOpen && hasAppDetail && closed;
+    }
+  } else if (fixture.expect.absentButtonLabel) {
+    const asks = page.getByRole("button", { name: /^Sign in to (Gmail|Google Sheets) again$/ });
+    reconnectButtonOk = connectionsGets > 0 && (await asks.count()) === 0;
+  }
+
+  let focusRefreshOk = true;
+  let focusRefreshConnectionsDelta = 0;
+  // Use a case that never opens Apps, so its close event cannot satisfy a focus check.
+  for (const { nextConnections, expectButtonVisible, buttonLabel } of fixture.expect.focusTransitions ?? []) {
+    const beforeGets = connectionsGets;
+    currentConnections = nextConnections;
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    const targetBtn = page.getByRole("button", { name: buttonLabel, exact: true });
+    if (expectButtonVisible) {
+      await targetBtn.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
+      focusRefreshOk = await targetBtn.isVisible();
+    } else {
+      await targetBtn.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
+      focusRefreshOk = (await targetBtn.count()) === 0;
+    }
+    focusRefreshConnectionsDelta += connectionsGets - beforeGets;
+    if (!focusRefreshOk || connectionsGets === beforeGets) {
+      focusRefreshOk = false;
+      break;
+    }
+  }
 
   const passed =
     hasLastRun &&
     needsReviewOk &&
     summaryNoteOk &&
     heldNoteOk &&
+    noNewInvoicesOk &&
+    reconnectButtonOk &&
+    appsDetailPaneOk &&
+    focusRefreshOk &&
+    blockedExternal.length === 0 &&
     unexpectedApi.length === 0 &&
     jsErrors.length === 0 &&
     mutatingRequests.length === 0;
@@ -317,11 +470,17 @@ async function runCase(browser, origin, fixture) {
       needsReviewStateOk: needsReviewOk,
       unsentSummaryRendered: summaryNoteOk,
       heldEmailRendered: heldNoteOk,
+      noNewInvoicesOk,
+      reconnectButtonOk,
+      appsDetailPaneOk,
+      focusRefreshOk,
+      focusRefreshConnectionsDelta,
       unexpectedApi: unexpectedApi.length,
       jsErrors: jsErrors.length,
       mutatingRequests: mutatingRequests.length,
     },
     apiHitsCount: apiHits.length,
+    connectionsGets,
     blockedExternalCount: blockedExternal.length,
     jsErrors,
     mutatingRequests,
@@ -343,17 +502,19 @@ async function main() {
     await browser.close();
   }
 
-  const allBaselinePassed = results.every((r) => r.passed);
-  const reconnectUiImplemented = false;
+  const allPassed = results.every((r) => r.passed);
+  const reconnectChecksPassed = results.every(
+    (r) => r.checks.reconnectButtonOk && r.checks.appsDetailPaneOk && r.checks.focusRefreshOk,
+  );
   const summary = {
-    mode: "baseline-mock-contract",
-    reconnectUiCoverage: "pending (not implemented)",
+    mode: "reconnect-ui-and-notices-mock-contract",
+    reconnectUiCoverage: reconnectChecksPassed ? "PASS" : "FAIL",
     requireReconnectUi,
     origin,
     totalCases: results.length,
     passedCases: results.filter((r) => r.passed).length,
     failedCases: results.filter((r) => !r.passed).length,
-    baselinePassed: allBaselinePassed,
+    baselinePassed: allPassed,
     results,
   };
 
@@ -361,16 +522,16 @@ async function main() {
   writeFileSync(logPath, JSON.stringify(summary, null, 2), "utf8");
 
   console.log(
-    `[qa-reconnect-ui] baseline: ${allBaselinePassed ? "PASS" : "FAIL"} ` +
+    `[qa-reconnect-ui] result: ${allPassed ? "PASS" : "FAIL"} ` +
       `(${summary.passedCases}/${summary.totalCases} cases), ` +
-      `reconnect-ui: PENDING, log: ${logPath}`,
+      `reconnect-ui: ${summary.reconnectUiCoverage}, log: ${logPath}`,
   );
 
-  if (!allBaselinePassed) process.exit(1);
-  if (requireReconnectUi && !reconnectUiImplemented) {
-    console.error("[qa-reconnect-ui] --require-reconnect-ui set, but reconnect UI coverage is pending.");
+  if (requireReconnectUi && !reconnectChecksPassed) {
+    console.error("[qa-reconnect-ui] --require-reconnect-ui set, and reconnect UI checks failed.");
     process.exit(2);
   }
+  if (!allPassed) process.exit(1);
 }
 
 main().catch((err) => {
