@@ -110,8 +110,17 @@ start time. Meta, clicks, input and explicit submit markers become actions.
 A click on a known submit control indicates intent, not successful delivery.
 Consecutive inputs on the same field in one phase collapse to one action.
 
-Only known application hosts and control tags are used. Unknown sites map
-to unknown.invalid. The extension supplies no locale or timezone, so the
+Unknown sites map to `unknown.invalid`. SharePoint tenant names are replaced
+with `sharepoint.com`. For reviewed recordings allowed for AI, the packet
+can identify an Excel workbook on SharePoint, office.live.com, www.office.com
+or www.microsoft365.com with a fixed marker such as `https://sharepoint.com/:x:/`.
+This is a synthetic application identifier. It cannot open the original workbook.
+It requires HTTPS and either a `/:x:/` path prefix or a `/_layouts/15/Doc.aspx`
+suffix with one `file` parameter ending in `.xlsx` or `.xlsm`. Generic library
+pages and ambiguous links keep only the host. The marker indicates workbook
+context and gives no permission to write.
+
+The extension supplies no locale or timezone, so the
 packet uses und and UTC. No connection grants are inferred. Screenshots,
 DOM content, URL paths and typed values stay out of the preview.
 Task and phase names, descriptions and control labels are filtered
