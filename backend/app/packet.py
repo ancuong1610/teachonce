@@ -2,7 +2,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 from app.recordings import RecordedSession
 
@@ -143,14 +143,38 @@ def description_text(value, limit=1000):
     return cleaned
 
 
-def application(url):
+GENERIC_OFFICE_HOSTS = {"sharepoint.com", "office.live.com", "www.office.com", "www.microsoft365.com"}
+
+
+def _excel_workbook(parts):
+    if parts.scheme != "https" or parts.username is not None:
+        return False
+    if parts.path.startswith("/:x:/"):
+        return True
+    if not parts.path.lower().endswith("/_layouts/15/doc.aspx"):
+        return False
     try:
-        host = urlsplit(url).hostname if isinstance(url, str) else None
+        params = parse_qsl(parts.query, keep_blank_values=True, max_num_fields=100)
     except ValueError:
-        host = None
+        return False
+    files = [value for key, value in params if key.lower() == "file"]
+    return len(files) == 1 and files[0].lower().endswith((".xlsx", ".xlsm"))
+
+
+def application(url, *, allowed=False):
+    try:
+        parts = urlsplit(url if isinstance(url, str) else "")
+        host = parts.hostname
+    except ValueError:
+        return "unknown.invalid"
     if host and host.endswith(".sharepoint.com"):
-        return "sharepoint.com"
-    return host if host in APPLICATIONS else "unknown.invalid"
+        host = "sharepoint.com"
+    elif host not in APPLICATIONS:
+        return "unknown.invalid"
+    # Emit a constant marker, never the source path, tenant or file name.
+    if allowed and host in GENERIC_OFFICE_HOSTS and _excel_workbook(parts):
+        return f"https://{host}/:x:/"
+    return host
 
 
 def iso(ms):
@@ -316,7 +340,7 @@ def phase_cut_id(event):
 
 
 def interactions(session, allowed):
-    host = application(session.href)
+    host = application(session.href, allowed=allowed)
     nodes = {}
     pos = 0
     previous_input = None
@@ -354,7 +378,7 @@ def interactions(session, allowed):
         data = event.data
         if event.type == 4:  # Meta
             nodes.clear()
-            host = application(data.get("href", session.href))
+            host = application(data.get("href", session.href), allowed=allowed)
             previous_input = None
             yield pos, index, event.timestamp, host, "navigate", "page"
         elif event.type == 2:  # FullSnapshot
