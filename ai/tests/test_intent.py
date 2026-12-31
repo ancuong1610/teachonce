@@ -346,15 +346,26 @@ def test_recording_without_both_sites_is_refused_before_any_model_call(missing):
     assert model.calls == []
 
 
-def test_other_excel_hosts_count_but_are_not_cited_as_evidence():
+@pytest.mark.parametrize(("url", "origin"), [
+    ("excel.office.com", "recorded"),
+    ("https://sharepoint.com/:x:/", "recorded"),
+    ("https://www.office.com/:x:/", "recorded"),
+    ("sharepoint.com", None),
+    ("office.live.com", None),
+    ("www.office.com", None),
+    ("www.microsoft365.com", None),
+    ("https://sharepoint.com/:w:/", None),
+])
+def test_excel_append_is_recorded_only_with_workbook_evidence(url, origin):
     p = packet(DESCRIPTION_WITH_ADDRESS)
     for action in p["actions"]:
         if action["application"] == "excel.cloud.microsoft":
-            action["application"] = "excel.office.com"
+            action["application"] = url
     deps, _ = _deps(DESCRIBED)
     draft = create_draft(p, draft_id="d", dependencies=deps)
+    assert draft.steps[3].origin == origin
     step = next(s for s in draft.workflow_draft.steps if s.step_id == "step_excel_append")
-    assert {x.kind.value for x in step.provenance} == {"inferred", "policy"}
+    assert ("observed" in {x.kind.value for x in step.provenance}) is (origin == "recorded")
 
 
 def test_stored_old_style_drafts_still_load_and_answer():
